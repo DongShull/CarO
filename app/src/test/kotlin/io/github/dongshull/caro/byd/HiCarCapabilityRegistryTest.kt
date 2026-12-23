@@ -15,9 +15,9 @@ class HiCarCapabilityRegistryTest {
             500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511,
             514, 515, 516, 517, 518, 519, 521, 522,
             523, 524, 525, 526, 527,
-            528, 529, 530, 531, 532, 533, 535, 537, 546, 555, 556,
+            528, 529, 530, 531, 532, 533, 535, 536, 537, 542, 545, 546, 550, 555, 556, 561,
         )
-        assertEquals(37, types.size)
+        assertEquals(42, types.size)
         assertEquals(expected, types)
         assertFalse(17 in types)
         assertFalse(512 in types)
@@ -30,20 +30,44 @@ class HiCarCapabilityRegistryTest {
         val entries = HiCarCapabilityRegistry.entries.value
         val integrated = entries.filter(::isIntegratedHiCarEntry)
         val unsupported = entries.filterNot(::isIntegratedHiCarEntry)
-        assertEquals(22, integrated.size)
+        assertEquals(32, integrated.size)
+        assertTrue(integrated.any { it.type == 542 })
+        assertTrue(integrated.any { it.type == 545 })
+        assertTrue(integrated.any { it.type == 508 })
+        assertTrue(integrated.any { it.type == 509 })
+        assertTrue(integrated.any { it.type == 511 })
+        assertTrue(integrated.any { it.type == 521 })
+        assertTrue(integrated.any { it.type == 522 })
         assertTrue(integrated.any { it.type == 528 })
         assertTrue(integrated.any { it.type == 529 })
         assertTrue(integrated.any { it.type == 532 })
         assertTrue(integrated.any { it.type == 533 })
         assertTrue(integrated.any { it.type == 546 })
-        assertEquals(15, unsupported.size)
-        assertEquals(37, integrated.size + unsupported.size)
+        assertTrue(integrated.any { it.type == 555 })
+        assertTrue(integrated.any { it.type == 556 })
+        assertEquals(10, unsupported.size)
+        assertEquals(42, integrated.size + unsupported.size)
+        assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 516 }.state)
+        assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 517 }.state)
+        assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 536 }.state)
+        assertEquals(HiCarCapabilityRegistry.Availability.RESERVED, entries.first { it.type == 561 }.state)
+        assertTrue(HiCarCapabilityRegistry.isPlugged(550))
+        assertTrue(integrated.any { it.type == 550 })
+        assertFalse(HiCarCapabilityRegistry.isPlugged(509))
+        assertFalse(HiCarCapabilityRegistry.isPlugged(511))
+        assertFalse(HiCarCapabilityRegistry.isPlugged(555))
+        assertFalse(HiCarCapabilityRegistry.isPlugged(556))
         assertTrue(integrated.any { it.type == 506 })
         assertTrue(integrated.any { it.type == 501 })
         assertTrue(integrated.any { it.type == 502 })
         assertTrue(integrated.any { it.type == 2 })
         assertTrue(unsupported.any { it.type == 500 })
         assertTrue(unsupported.any { it.type == 510 })
+        for (reservedType in 524..527) {
+            val entry = entries.first { it.type == reservedType }
+            assertEquals(HiCarCapabilityRegistry.Availability.RESERVED, entry.state)
+            assertTrue("华为官方预留、无定义" in entry.whatIsIt)
+        }
     }
 
     @Test

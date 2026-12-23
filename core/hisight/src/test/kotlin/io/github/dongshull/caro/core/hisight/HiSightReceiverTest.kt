@@ -137,6 +137,30 @@ class HiSightReceiverTest {
     }
 
     @Test
+    fun virtualKeysUseSingleCategoryThreeFrameWithZeroCoordinates() {
+        val phone = Phone()
+        val s = session(HiSightConfig(640, 480, 640, 480, 30, 160, touchInput = true, virtualKeyInput = true))
+        negotiate(s, phone, "RTP/AVP/TCP;unicast;server_port=5000;remotectl_port=5001",
+            uibc = "input_category_list=GENERIC;generic_cap_list=left_point_down, left_point_up, left_move;" +
+                "vendor_cap_list=virtualkey_back,virtualkey_home;")
+        assertTrue(s.sendVirtualKeyEvent(1) == null)
+        s.onVideoConnected()
+        s.onRemoteControlConnected()
+        for ((action, body) in listOf(0 to "0200050000000000", 1 to "0300050000000000")) {
+            val frame = checkNotNull(s.sendVirtualKeyEvent(action))
+            assertEquals(HiSightChannel.REMOTE_CONTROL, frame.channel)
+            assertEquals(34, frame.bytes.size)
+            assertEquals("00030022", frame.bytes.copyOfRange(0, 4).toHex())
+            assertEquals("ffffffffffff$body", phone.ctr.open(frame.bytes.copyOfRange(4, 34)).toHex())
+        }
+        assertEquals(null, s.sendVirtualKeyEvent(2))
+        assertEquals(null, s.sendVirtualKeyEvent(4))
+        assertTrue(s.releaseInputs().isEmpty())
+        s.shutdown()
+        assertEquals(null, s.sendVirtualKeyEvent(1))
+    }
+
+    @Test
     fun inputsFlowOnlyWhenRemoteIsOpenAndAreReleasedOnShutdown() {
         val phone = Phone()
         val config = HiSightConfig(640, 480, 640, 480, 30, 160, touchInput = true, keyInput = true)

@@ -834,6 +834,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                         KeyEvent.KEYCODE_DPAD_CENTER,
                         KeyEvent.KEYCODE_ENTER,
                         -> active.sendKnob(AirPlayKnobState(select = isDown), momentary = false)
+                        KeyEvent.KEYCODE_HOME -> active.sendKnob(AirPlayKnobState(home = isDown), momentary = false)
                         KeyEvent.KEYCODE_BACK -> active.sendKnob(AirPlayKnobState(back = isDown), momentary = false)
                     }
                 }

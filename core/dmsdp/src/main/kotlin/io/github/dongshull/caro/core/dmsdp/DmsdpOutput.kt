@@ -302,12 +302,20 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "AppOperationResult(respCode=$respCode, appPackage=$appPackage)"
     }
 
-    /** 手机发来的 532 融合桌面投屏前后台切换通知（Background:bool，车机按规格回 ProjectActionResp）。 */
+    /**
+     * 手机发来的 532 融合桌面投屏前后台/授权通知（支持 ProjectAction{Background,RespCode} 与 AuthorizedData{Authorized} 双形态，
+     * 含嵌套对象与字符串化 JSON；对照比亚迪 PhoneCar SDK 原厂不发 532 回包）。
+     */
     class ScreenCastBackgroundChanged(
         val background: Boolean?,
         val rawPreview: String,
+        val form: String? = null,
+        val respCode: String? = null,
+        val authorized: Boolean? = null,
+        val stringified: Boolean = false,
     ) : DmsdpEvent() {
-        override fun toString() = "ScreenCastBackgroundChanged(background=$background)"
+        override fun toString() =
+            "ScreenCastBackgroundChanged(form=$form, background=$background, authorized=$authorized, respCode=$respCode, stringified=$stringified)"
     }
 
     /** 融合档收到的 module=1 / type=17 管理通道消息（全文文本 + Base64 留痕，不自行脱敏）。 */
@@ -338,18 +346,40 @@ sealed class DmsdpEvent : DmsdpOutput {
         val id: Int?,
         val title: String?,
         val rawPreview: String,
+        val appName: String? = null,
+        val mainText: String? = null,
+        val subText: String? = null,
+        val optText: String? = null,
+        val appPackage: String? = null,
+        val button1: String? = null,
+        val button2: String? = null,
+        val button3: String? = null,
+        val autoReplied: Boolean = true,
     ) : DmsdpEvent() {
-        override fun toString() = "MessageMetaDataReceived(type=$msgType, status=$status, id=$id)"
+        override fun toString() =
+            "MessageMetaDataReceived(type=$msgType, status=$status, id=$id, autoReplied=$autoReplied)"
     }
 
-    /** 手机发来的 533 前台娱乐应用通知（如视频应用前后台切换）。 */
+    /** 手机发来的 533 前台应用通知（对齐比亚迪 SDK：回包 RespCode 为字符串 "100000"/"-100000"）。 */
     class ForegroundAppUpdated(
         val status: Int?,
         val appType: String?,
         val appName: String?,
         val rawPreview: String,
+        val replyPayload: String? = null,
     ) : DmsdpEvent() {
-        override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName)"
+        override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName, reply=$replyPayload)"
+    }
+
+    /** 手机发来的 542 导航接力地址（对照比亚迪 SDK HicarHandoffSdk$4：latitude/longitude/address，回 errorCode="100000"）。 */
+    class NavRelayReceived(
+        val address: String?,
+        val latitude: Double?,
+        val longitude: Double?,
+        val rawPreview: String,
+        val replyPayload: String? = null,
+    ) : DmsdpEvent() {
+        override fun toString() = "NavRelayReceived(address=$address, lat=$latitude, lng=$longitude, reply=$replyPayload)"
     }
 
     /** 手机发来的 535 车机解码能力支持通知（isSupport）；为 true 时允许车机在拥塞降码率/恢复时上报 isBlocking。 */
@@ -380,6 +410,21 @@ sealed class DmsdpEvent : DmsdpOutput {
         val rawPreview: String = "",
     ) : DmsdpEvent() {
         override fun toString() = "MediaMetadataUpdated(title=$title, artist=$artist, rawStatus=$rawStatus, playing=$playing)"
+    }
+
+    /** 手机发来的 556 媒体播放状态及支持的播控指令响应（module 1，type 556）。 */
+    class MediaPlaybackStateReceived(
+        val isCanPlayPrevious: Boolean?,
+        val isCanPlayNext: Boolean?,
+        val isCanPlay: Boolean?,
+        val isCanLoopMode: Boolean?,
+        val isCanFavor: Boolean?,
+        val isCanSeek: Boolean?,
+        val loopMode: Int?,
+        val isFavorite: Boolean?,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "MediaPlaybackStateReceived(loopMode=$loopMode, isFavorite=$isFavorite)"
     }
 
     // ---------- 文件分享 ----------

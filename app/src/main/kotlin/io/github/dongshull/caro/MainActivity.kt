@@ -264,6 +264,8 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private var projectionHome: (() -> Boolean)? = null
+
     /**
      * 在 Compose/DecorView 之前拦截方向盘和硬件媒体键：
      * HiCar 与 CarPlay 等全部扩展协议均统一接入 [io.github.dongshull.caro.input.MediaKeys]（含自定义学习映射与比亚迪私有键码）。
@@ -274,6 +276,10 @@ class MainActivity : ComponentActivity() {
         if (action == android.view.KeyEvent.ACTION_DOWN || action == android.view.KeyEvent.ACTION_UP) {
             val down = action == android.view.KeyEvent.ACTION_DOWN
             if (io.github.dongshull.caro.input.MediaKeys.onWindowKey(event)) return true
+            if (event.keyCode == MediaKeyForwarder.KEYCODE_HOME && projectionHome != null) {
+                if (down || event.isCanceled) return true
+                if (projectionHome?.invoke() == true) return true
+            }
             if (down && event.repeatCount == 0 && !event.isPrintingKey && event.keyCode >= 80 &&
                 MediaKeyForwarder.normalizeKeyCode(event.keyCode) !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES &&
                 isAnyProjectionActive()
@@ -424,6 +430,7 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
                     LaunchTransition(animateLaunch) { markModifier, launching ->
                         AppRoot(
+                            setProjectionHome = { projectionHome = it },
                             controller = controller,
                             settings = settings,
                             identity = identity,
@@ -680,6 +687,7 @@ private enum class Screen { HOME, SETTINGS, FUSION_HOME, PROJECTION }
 
 @Composable
 private fun AppRoot(
+    setProjectionHome: ((() -> Boolean)?) -> Unit,
     controller: ConnectionController,
     settings: AppSettings,
     identity: IdentityLoader.Result,
@@ -858,8 +866,32 @@ private fun AppRoot(
         wireless.onSettingsClosed()
         route = Screen.HOME
     }
-    // 返回键：设置页、投屏页都回首页；投屏时连接保持，可以再回到投屏画面。
+    // 仅投屏画面前台接管方向盘导航键（返回 / 主页 / 多任务 / 快捷设置 / 焦点确认），融合桌面、设置页及后台均交还车机；
+    // 应用直达快捷键（509 地图 / 音乐 / 电话）在 CarO 非设置页前台可用，切到设置页或原车应用自动交还车机。
+    val phoneKeys = screen == Screen.PROJECTION && videoReady &&
+        projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id
+    val navKeysActive = activityForeground && screen == Screen.PROJECTION && (
+        phoneKeys ||
+            (projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id && projectingExt != null)
+        )
+    val shortcutKeysActive = activityForeground && screen != Screen.SETTINGS
+    fun sendNavigationKey(code: Int) =
+        if (projectionWireless) wireless.sendNavigationKey(code) else controller.sendNavigationKey(code)
+
+    androidx.compose.runtime.DisposableEffect(navKeysActive) {
+        io.github.dongshull.caro.input.MediaKeys.setNavigationActive(navKeysActive)
+        onDispose { io.github.dongshull.caro.input.MediaKeys.setNavigationActive(false) }
+    }
+    androidx.compose.runtime.DisposableEffect(shortcutKeysActive) {
+        io.github.dongshull.caro.input.MediaKeys.setShortcutActive(shortcutKeysActive)
+        onDispose { io.github.dongshull.caro.input.MediaKeys.setShortcutActive(false) }
+    }
+    androidx.compose.runtime.DisposableEffect(phoneKeys, projectionWireless, controller, wireless) {
+        if (phoneKeys) setProjectionHome { sendNavigationKey(MediaKeyForwarder.KEYCODE_HOME) }
+        onDispose { setProjectionHome(null) }
+    }
     BackHandler(enabled = screen != Screen.HOME) {
+        if (phoneKeys && sendNavigationKey(MediaKeyForwarder.KEYCODE_BACK)) return@BackHandler
         Log.i("CarO-App", "系统返回 $screen 来源=${fusion?.projectionSource ?: projectionProtocolId} → HOME，保持连接")
         if (screen == Screen.SETTINGS) closeSettings() else homeFromFusion("系统返回")
     }
@@ -1066,7 +1098,33 @@ private fun AppRoot(
                         if (projectionWireless) wireless.fusionShowProjection(fusion.attempt)
                         else controller.fusionShowProjection(fusion.attempt)
                     },
-                    onBackHome = { homeFromFusion("点击回首页") },
+                    onBackHome = { homeFromFusion("点击回首页 来源=左上角房子按钮") },
+                    onReply531Message = { message, btnIndex, btnLabel ->
+                        if (projectionWireless) wireless.fusionReply531Message(fusion.attempt, message, btnIndex, btnLabel)
+                        else controller.fusionReply531Message(fusion.attempt, message, btnIndex, btnLabel)
+                    },
+                    onNavigateRelay = { relay ->
+                        val query = android.net.Uri.encode(relay.title)
+                        val geoUri = if (relay.hasValidCoords) {
+                            "geo:${relay.latitude},${relay.longitude}?q=${relay.latitude},${relay.longitude}($query)"
+                        } else {
+                            "geo:0,0?q=$query"
+                        }
+                        Log.i("CarO-App", "[点击] 542 导航接力跳转地图 uri=$geoUri title=${relay.title}")
+                        runCatching {
+                            val navIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(geoUri))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(navIntent)
+                        }.onFailure { err ->
+                            Log.w("CarO-App", "542 跳转本地地图失败(${err.javaClass.simpleName}: ${err.message})")
+                        }
+                        if (projectionWireless) wireless.fusionDismissNavRelay(fusion.attempt)
+                        else controller.fusionDismissNavRelay(fusion.attempt)
+                    },
+                    onDismissNavRelay = {
+                        if (projectionWireless) wireless.fusionDismissNavRelay(fusion.attempt)
+                        else controller.fusionDismissNavRelay(fusion.attempt)
+                    },
                 )
             },
             modifier = Modifier.fillMaxSize(),

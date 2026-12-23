@@ -287,12 +287,31 @@ class RealLayersFlowTest {
         val reply = Json.parseToJsonElement(out.filterIsInstance<HiCarAuthAction.Send>().single().bytes.text()).jsonObject
         assertEquals(Synthetic.ENVELOPE_VERSION, reply.getValue("version").jsonPrimitive.content)
         assertEquals(pin, reply.getValue("pin_code").jsonPrimitive.content)
+        assertEquals("false", reply.getValue("is_manual_reconnect").toString())
+        assertEquals(pin, reply.getValue("plain_pin_code").jsonPrimitive.content)
         val info = Json.parseToJsonElement(reply.getValue("data").jsonPrimitive.content).jsonObject
+        val infoMap = info.mapValues { it.value.jsonPrimitive.content }
+        val expectedRates = config.dmsdpDisplay().resolvedBitrates()
         assertEquals(
-            mapOf("CONNECT_ABILITY_KEY" to "2", "CAR_MODE_ID" to "ABCDEF01", "CAR_BRAND" to "CarO 测试"),
-            info.mapValues { it.value.jsonPrimitive.content },
+            mapOf(
+                "CONNECT_ABILITY_KEY" to "2",
+                "CAR_MODE_ID" to "ABCDEF01",
+                "CAR_BRAND" to "CarO 测试",
+                "isSupportRoundCorner" to "1",
+                "FPS" to config.display.fps.toString(),
+                "WIDTH" to config.display.width.toString(),
+                "HEIGHT" to config.display.height.toString(),
+                "BITRATE" to expectedRates.defaultBitrate.toString(),
+                "CODECS" to "1",
+                "MIN_BITRATE" to expectedRates.minBitrate.toString(),
+                "MAX_BITRATE" to expectedRates.maxBitrate.toString(),
+                "DPI" to config.display.dpi.toString(),
+                "SCREEN_WIDTH" to config.display.width.toString(),
+                "SCREEN_HEIGHT" to config.display.height.toString(),
+                "ENABLE_INTEGRATION" to "true",
+            ),
+            infoMap,
         )
-        assertEquals(listOf("CONNECT_ABILITY_KEY", "CAR_MODE_ID", "CAR_BRAND"), info.keys.toList())
     }
 
     @Test

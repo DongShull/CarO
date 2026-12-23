@@ -109,6 +109,44 @@ class WirelessRunnerBridge(
 
     fun sendCallAvailable(available: Boolean): List<SessionOutput> = route(session.sendCallAvailable(available))
 
+    fun sendServiceChannelInfo(
+        permission: String,
+        carBrand: String,
+        carModel: String,
+        version: String,
+    ): List<SessionOutput> = route(session.sendServiceChannelInfo(permission, carBrand, carModel, version))
+
+    fun sendServiceChannelDataToApp(dataToApp: String): List<SessionOutput> =
+        route(session.sendServiceChannelDataToApp(dataToApp))
+
+    fun sendServiceChannelResponse(
+        sessionId: String,
+        result: String,
+        responseInfo: String = "",
+        channelInfo: String = "",
+    ): List<SessionOutput> = route(session.sendServiceChannelResponse(sessionId, result, responseInfo, channelInfo))
+
+    fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean = false): List<SessionOutput> =
+        route(session.sendNetServiceRequest(enable, allowWhenUnplugged))
+
+    fun sendShortcutKey(keyCode: String, allowWhenUnplugged: Boolean = false): List<SessionOutput> =
+        route(session.sendShortcutKey(keyCode, allowWhenUnplugged))
+
+    /** null 表示未生成按键包。排队成功时 route 也可能返回空列表，不能再补发 UIBC。 */
+    fun sendVirtualKeyEvent(actionCode: Int, onWritten: (() -> Unit)? = null): List<SessionOutput>? =
+        session.sendVirtualKeyEvent(actionCode, onWritten).takeIf { it.isNotEmpty() }?.let(::route)
+
+    fun sendMediaControl(
+        command: String,
+        seekPositionMs: Long? = null,
+        progressPercentage: Double? = null,
+    ): List<SessionOutput> = route(session.sendMediaControl(command, seekPositionMs, progressPercentage))
+
+    fun sendMediaPlaybackStateQuery(
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_REGISTER,
+        allowWhenUnplugged: Boolean = false,
+    ): List<SessionOutput> = route(session.sendMediaPlaybackStateQuery(action, allowWhenUnplugged))
+
     fun sendSensorData(
         timestampMs: Long,
         speedKmh: Int? = null,
@@ -121,10 +159,9 @@ class WirelessRunnerBridge(
         route(session.sendCodecBlocking(blocking, allowWhenUnplugged))
 
     fun sendMetaDataAbilityRequest(
-        requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
         allowWhenUnplugged: Boolean = false,
-    ): List<SessionOutput> = route(session.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged))
+    ): List<SessionOutput> = route(session.sendMetaDataAbilityRequest(abilityMask, allowWhenUnplugged))
 
     fun sendAppsListRequest(
         requestCaller: String,

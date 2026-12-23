@@ -37,7 +37,7 @@ import io.github.dongshull.caro.projection.toProjectionInput
 
 /**
  * 全屏投屏页（协议无关）：手机画面铺满屏幕（藏起状态栏和导航栏），触摸换算为通用 [ProjectionInput] 交给 [onInput]。
- * 返回键回首页、连接保持（由调用方处理），首页可以再点「回到投屏画面」。
+ * 画面上不再叠加 CarO 自绘导航图标，保留手机原厂悬浮按钮；返回与主页由方向盘按键及系统键对接 550。
  */
 @Composable
 internal fun ProjectionScreen(

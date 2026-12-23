@@ -143,9 +143,13 @@ class FusionDesktopControllerTest {
         assertEquals(home, flow.value!!.projectionSource)
         ctrl.onProjectionPaused()
         assertNull(flow.value!!.projectionSource)
+        // 532 Background=true 取消本次 529 启动回到融合页；随后无 529 启动时收到 532 Background=false 应无条件揭开投屏层
         ctrl.on529Queued(ctrl.beginLaunch(home), true, true)
         ctrl.on532BackgroundChanged(true)
+        assertNull(flow.value!!.projectionSource)
         ctrl.on532BackgroundChanged(false)
+        assertEquals(FusionDesktopController.EXTERNAL_FOREGROUND_SOURCE, flow.value!!.projectionSource)
+        ctrl.on532BackgroundChanged(true)
         assertNull(flow.value!!.projectionSource)
 
         ctrl.on529Queued(ctrl.beginLaunch("a"), true, true)
@@ -187,20 +191,54 @@ class FusionDesktopControllerTest {
         assertFalse(ctrl.hasApps)
     }
 
-    @Test fun foregroundAndInvalidPackagesNeverOpenProjection() {
+    @Test fun foreground532AndShakeToCastRevealProjectionWhileInvalidListDoesNot() {
         val flow = MutableStateFlow<FusionPresentation?>(null)
         val ctrl = FusionDesktopController(1, null, flow) { true }
         ctrl.on532BackgroundChanged(true)
         ctrl.onDmsdp528Received("""[{"package":123}]""".encodeToByteArray(), null)
         assertFalse(ctrl.hasApps)
-        ctrl.on532BackgroundChanged(false)
-        ctrl.onDmsdp528Received("""[{"packageName":"com.example.nav"}]""".encodeToByteArray(), null)
         assertNull(flow.value!!.projectionSource)
-        flow.value = flow.value!!.copy(projectionSource = FusionDesktopController.HICAR_DESKTOP_PACKAGE)
+        // 532 AuthorizedData：Authorized=false（未授权）拉起投屏页，Authorized=true（已授权）回融合页
+        ctrl.on532BackgroundChanged(
+            background = false,
+            rawPayload = """{"AuthorizedData":"{\"Authorized\":false}"}""",
+            form = "AuthorizedData",
+            authorized = false,
+        )
+        assertEquals(FusionDesktopController.EXTERNAL_FOREGROUND_SOURCE, flow.value!!.projectionSource)
+        ctrl.on532BackgroundChanged(
+            background = true,
+            rawPayload = """{"AuthorizedData":"{\"Authorized\":true}"}""",
+            form = "AuthorizedData",
+            authorized = true,
+        )
+        assertNull(flow.value!!.projectionSource)
+        // 532 Background=false 无条件揭开投屏层
+        ctrl.on532BackgroundChanged(false, """{"ProjectAction":{"Background":false}}""")
+        assertEquals(FusionDesktopController.EXTERNAL_FOREGROUND_SOURCE, flow.value!!.projectionSource)
+        // Background=true 保留回融合页逻辑
+        ctrl.on532BackgroundChanged(true, """{"ProjectAction":{"Background":true}}""")
+        assertNull(flow.value!!.projectionSource)
+        // 摇一摇流转：手机侧直接把高德推到前台（533/537）无条件揭开投屏层
+        ctrl.onExternalForegroundApp("com.amap.hmapp", source = "533", enteringForeground = true)
+        assertEquals("com.amap.hmapp", flow.value!!.projectionSource)
+        ctrl.onDmsdp528Received("""[{"packageName":"com.example.nav"}]""".encodeToByteArray(), null)
+        assertEquals("com.amap.hmapp", flow.value!!.projectionSource)
+        ctrl.returnHomeIfShowing("com.example.old", "旧 Home 超时")
+        assertEquals("com.amap.hmapp", flow.value!!.projectionSource)
+        ctrl.returnHomeIfShowing("com.amap.hmapp", "550 Home 超时")
+        assertNull(flow.value!!.projectionSource)
+        ctrl.onExternalForegroundApp("com.amap.hmapp", source = "533", enteringForeground = true)
         ctrl.showOverlay(2)
-        assertEquals(FusionDesktopController.HICAR_DESKTOP_PACKAGE, flow.value!!.projectionSource)
+        assertEquals("com.amap.hmapp", flow.value!!.projectionSource)
         ctrl.showOverlay(1)
         assertNull(flow.value!!.projectionSource)
+        // 537 前台应用切换 JSON 解析与揭层
+        val (pkg537, entering537) = FusionDesktopController.parse537ForegroundChange("""{"AppPackage":"com.amap.hmapp","Status":1}""")
+        assertEquals("com.amap.hmapp", pkg537)
+        assertTrue(entering537)
+        ctrl.onExternalForegroundApp(pkg537, source = "537", enteringForeground = entering537)
+        assertEquals("com.amap.hmapp", flow.value!!.projectionSource)
     }
 
     @Test fun longDmsdpListUsesFullPayloadEvenWhenPreviewIsTruncated() {
@@ -255,15 +293,270 @@ class FusionDesktopControllerTest {
         val frame = FusionAppSocketProbe.FrameReport(1, 528, 64, "BE", "", "", 64, "", "", listOf(valid))
         fun feed(f: FusionAppSocketProbe.FrameReport) =
             ctrl.onSocketData(FusionAppSocketProbe.FeedReport(84, "", listOf(f), 0))
-        assertTrue(feed(frame.copy(attempts = listOf(valid.copy(succeeded = false)))).isEmpty())
-        assertTrue(feed(frame.copy(frameType = 529)).isEmpty())
-        assertTrue(feed(frame.copy(frameType = 515)).isEmpty())
+        assertTrue(feed(frame.copy(attempts = listOf(valid.copy(succeeded = false)))).receipts528.isEmpty())
+        assertTrue(feed(frame.copy(frameType = 529)).receipts528.isEmpty())
+        assertTrue(feed(frame.copy(frameType = 515)).receipts528.isEmpty())
         assertTrue(flow.value!!.receivedMedia)
         assertFalse(ctrl.hasApps)
         assertFalse(ctrl.listLoaded)
-        assertEquals(listOf("all"), feed(frame))
+        assertEquals(listOf("all"), feed(frame).receipts528)
         assertTrue(ctrl.listLoaded)
         assertTrue(ctrl.hasApps)
+    }
+
+    @Test fun parsesFusionSocket515MediaWithIncrementalProgressAndCover() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(12, null, flow) { true }
+        ctrl.activateIfFusion()
+        assertNull(flow.value!!.media)
+
+        fun feed515(seq: Int, json: String): FusionSocketDispatch {
+            val dec = FusionAppSocketProbe.DecryptAttempt(
+                FusionAppSocketProbe.CipherMode.AES_GCM_128, true, true, json, "", null, null,
+            )
+            val frame = FusionAppSocketProbe.FrameReport(seq, 515, json.length, "BE", "", "", json.length, "", "", listOf(dec))
+            return ctrl.onSocketData(FusionAppSocketProbe.FeedReport(json.length + 20, "", listOf(frame), 0))
+        }
+
+        // 首帧曲目：Status=3 播放中
+        val r1 = feed515(1, """{"MediaData":{"Name":"晴天","Artist":"周杰伦","Status":3,"TotalTime":269,"ElapsedTime":12,"AppName":"华为音乐"}}""")
+        assertEquals(1, r1.media515.size)
+        assertTrue(r1.media515.single().trackChanged)
+        assertTrue(r1.media515.single().trackOrStatusChanged)
+        val m1 = flow.value!!.media!!
+        assertEquals("晴天", m1.name)
+        assertEquals("周杰伦", m1.artist)
+        assertEquals(3, m1.status)
+        assertTrue(m1.playing)
+        assertEquals(12, m1.elapsedSec)
+        assertEquals(269, m1.totalSec)
+        assertNull(m1.coverBytes)
+
+        // 第二帧封面（Base64）+ 进度，保留歌名/歌手/总时长
+        val fakeCover = ByteArray(32) { (it + 7).toByte() }
+        val coverB64 = Base64.encode(fakeCover)
+        val r2 = feed515(2, """{"MediaData":{"ElapsedTime":13,"AlbumArtIcon":"$coverB64"}}""")
+        assertFalse(r2.media515.single().trackChanged)
+        val m2 = flow.value!!.media!!
+        assertEquals("晴天", m2.name)
+        assertEquals(13, m2.elapsedSec)
+        assertEquals(269, m2.totalSec)
+        assertTrue(m2.coverBytes?.contentEquals(fakeCover) == true)
+
+        // 第三帧纯进度，保留封面
+        feed515(3, """{"MediaData":{"ElapsedTime":14}}""")
+        assertEquals(14, flow.value!!.media!!.elapsedSec)
+        assertTrue(flow.value!!.media!!.coverBytes?.contentEquals(fakeCover) == true)
+
+        // 复现实测酷狗场景：同曲后续状态帧带全量键但 AlbumArtIcon=[]（0字节），绝不能把已收到封面清成 null
+        feed515(
+            4,
+            """{"MediaData":{"Name":"晴天","Artist":"周杰伦","AlbumName":"叶惠美","AlbumArtURL":"https://img.example/cover.jpg","Status":3,"TotalTime":269,"ElapsedTime":15,"AppName":"酷狗音乐","AppPackageName":"com.kugou.hmmusic","AlbumArtIcon":[],"AppIcon":[]}}""",
+        )
+        assertTrue(flow.value!!.media!!.coverBytes?.contentEquals(fakeCover) == true)
+        assertEquals("https://img.example/cover.jpg", flow.value!!.media!!.albumArtUrl)
+        assertEquals("com.kugou.hmmusic", flow.value!!.media!!.appPackage)
+
+        // 切新歌且新歌帧暂未带封面（AlbumArtIcon=[]）：清空旧歌封面，避免张冠李戴
+        feed515(
+            5,
+            """{"MediaData":{"Name":"七里香","Artist":"周杰伦","Status":3,"TotalTime":299,"ElapsedTime":0,"AlbumArtIcon":[]}}""",
+        )
+        assertEquals("七里香", flow.value!!.media!!.name)
+        assertNull(flow.value!!.media!!.coverBytes)
+
+        // 停止：Status=1 -> playing=false
+        val r6 = feed515(6, """{"MediaData":{"Status":1}}""")
+        assertTrue(r6.media515.single().trackOrStatusChanged)
+        assertFalse(flow.value!!.media!!.playing)
+        assertEquals(1, flow.value!!.media!!.status)
+
+        // 无任务：Status=0 -> 清空媒体栏不留假数据
+        feed515(7, """{"MediaData":{"Status":0}}""")
+        assertNull(flow.value!!.media)
+    }
+
+    @Test fun onlyIdentical531PhoneDataRequestsReuseConsentOnBothChannels() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        var granted = false
+        val ctrl = FusionDesktopController(13, null, flow, hasPhoneDataGrant = { granted }) { true }
+        ctrl.activateIfFusion()
+        val scope = "允许后，HUAWEI HiCar连接中的设备 (如仪表/中控屏) 可访问手机通话、位置信息、日程日历数据。"
+        fun receive(sub: String = scope, first: String = "允许", canReply: Boolean = true) =
+            ctrl.onDmsdp531Message(
+                1000, 2, 0, "HUAWEI HiCar", null, "是否允许访问手机数据？", sub, null,
+                "com.huawei.hmos.hicar", first, "暂不", "不再提醒", canReply,
+            )
+        assertEquals(Message531Decision.ASK, receive())
+        assertTrue(flow.value!!.messages.single().isPhoneDataRequest)
+        granted = true
+        assertEquals(Message531Decision.ALLOW_REMEMBERED, receive())
+        assertTrue(flow.value!!.messages.isEmpty())
+        assertEquals(Message531Decision.ASK, receive(sub = "请求新增权限"))
+        assertEquals(Message531Decision.ASK, receive(first = "拒绝"))
+        assertEquals(Message531Decision.ASK, receive(canReply = false))
+
+        fun socket(pkg: String): FusionMessage531Event {
+            val json = """{"MessageData":{"Status":0,"Type":2,"Id":1000,"AppName":"HUAWEI HiCar","AppPackage":"$pkg","MainText":"是否允许访问手机数据？","SubText":"$scope","Button1":"允许","Button2":"暂不","Button3":"不再提醒"}}"""
+            val decoded = FusionAppSocketProbe.DecryptAttempt(
+                FusionAppSocketProbe.CipherMode.AES_GCM_128, true, true, json, "", null, null,
+            )
+            val frame = FusionAppSocketProbe.FrameReport(1, 531, json.length, "BE", "", "", json.length, "", "", listOf(decoded))
+            return ctrl.onSocketData(FusionAppSocketProbe.FeedReport(json.length + 20, "", listOf(frame), 0)).message531.single()
+        }
+        assertFalse(socket("other.app").remembered)
+        assertTrue(socket("com.huawei.hmos.hicar").remembered)
+        assertTrue(flow.value!!.messages.isEmpty())
+        granted = false
+        assertFalse(socket("com.huawei.hmos.hicar").remembered)
+        assertTrue(flow.value!!.messages.single().needsUserConfirmation)
+    }
+
+    @Test fun parsesFusionSocket530SceneAnd531AuthDialog() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(13, null, flow) { true }
+        ctrl.activateIfFusion()
+
+        fun feedFrame(seq: Int, type: Int, json: String): FusionSocketDispatch {
+            val dec = FusionAppSocketProbe.DecryptAttempt(
+                FusionAppSocketProbe.CipherMode.AES_GCM_128, true, true, json, "", null, null,
+            )
+            val frame = FusionAppSocketProbe.FrameReport(seq, type, json.length, "BE", "", "", json.length, "", "", listOf(dec))
+            return ctrl.onSocketData(FusionAppSocketProbe.FeedReport(json.length + 20, "", listOf(frame), 0))
+        }
+
+        // 530 天气场景创建 + 应答 JSON
+        val s1 = feedFrame(
+            1,
+            530,
+            """{"ScenceData":{"Type":2,"Status":0,"Id":7867,"AppName":"天气","AppPackage":"com.huawei.hicar","MainText":"26℃","SubText":"多云 28℃/19℃","OptText":"南山区","AppIcon":[1,2,3,4]}}""",
+        )
+        assertEquals(1, s1.scene530.size)
+        assertEquals(1, flow.value!!.scenes.size)
+        assertTrue(flow.value!!.scenes.single().hasDisplayInfo)
+        assertEquals("26℃", flow.value!!.scenes.single().mainText)
+        assertEquals("南山区", flow.value!!.scenes.single().optText)
+        assertEquals(4, flow.value!!.scenes.single().appIconBytesLen)
+        // 日历场景(Type=1) 与天气并存，移除天气后仅保留日历
+        feedFrame(
+            10,
+            530,
+            """{"ScenceData":{"Type":1,"Status":0,"Id":9001,"Title":"周例会","MainText":"周例会","SubText":"14:00-15:00","OptText":"A栋301"}}""",
+        )
+        assertEquals(2, flow.value!!.scenes.size)
+        assertEquals(
+            """{"ScenceDataResp":{"RespCode":100000,"Id":7867,"Type":2,"CardClick":false}}""",
+            FusionScene530Parser.buildRespJson(7867, 2, cardClick = false),
+        )
+        // 530 Status=1 移除
+        feedFrame(2, 530, """{"ScenceData":{"Type":2,"Status":1,"Id":7867}}""")
+        assertEquals(1, flow.value!!.scenes.size)
+        assertEquals(1, flow.value!!.scenes.single().type)
+
+        // 531 Type=2 授权确认弹框（官方 String 按钮与对象按钮均兼容，兼容实测 Title 为空但带 AppName/AppIcon 场景）
+        val m1 = feedFrame(
+            3,
+            531,
+            """{"MessageData":{"Status":0,"Type":2,"Id":1020,"AppName":"HUAWEI HiCar","AppPackage":"com.huawei.hmos.hicar","MainText":"是否允许访问手机数据？","SubText":"允许后车机可显示通话信息","Button1":"允许","Button2":"暂不","Button3":"不再提醒"}}""",
+        )
+        assertEquals(1, m1.message531.size)
+        val item = flow.value!!.messages.single()
+        assertTrue(item.needsUserConfirmation)
+        assertEquals("HUAWEI HiCar", item.appName)
+        assertEquals("允许", item.button1)
+        assertEquals("暂不", item.button2)
+        assertEquals("不再提醒", item.button3)
+        assertEquals(
+            """{"MessageDataResp":{"RespCode":100000,"Id":1020,"Type":2,"Button1":true,"Button2":false,"Button3":false}}""",
+            FusionMessage531Parser.buildRespJson(1020, 2, clickedButtonIndex = 1),
+        )
+        ctrl.dismissMessage531(1020)
+        assertTrue(flow.value!!.messages.isEmpty())
+
+        // 531 Type=1 普通通知或 Type=2 无按钮均不弹窗（needsUserConfirmation=false）
+        feedFrame(
+            4,
+            531,
+            """{"MessageData":{"Status":0,"Type":1,"Id":1021,"Title":"低电量提醒","MainText":"手机电量不足10%"}}""",
+        )
+        assertFalse(flow.value!!.messages.single().needsUserConfirmation)
+        ctrl.dismissMessage531(1021)
+
+        // DMSDP 531 确认弹框同步入队与 Status=1 移除
+        assertEquals(
+            Message531Decision.ASK,
+            ctrl.onDmsdp531Message(
+                id = 1022,
+                msgType = 2,
+                status = 0,
+                appName = "HUAWEI HiCar",
+                title = null,
+                mainText = "是否允许访问手机数据？",
+                subText = null,
+                optText = null,
+                appPackage = "com.huawei.hmos.hicar",
+                button1 = "允许",
+                button2 = "暂不",
+                button3 = null,
+            ),
+        )
+        assertEquals(1022, flow.value!!.messages.single().id)
+        assertEquals(
+            Message531Decision.IGNORE,
+            ctrl.onDmsdp531Message(
+                id = 1022,
+                msgType = 2,
+                status = 1,
+                appName = null,
+                title = null,
+                mainText = null,
+                subText = null,
+                optText = null,
+                appPackage = null,
+                button1 = null,
+                button2 = null,
+                button3 = null,
+            ),
+        )
+        assertTrue(flow.value!!.messages.isEmpty())
+    }
+
+    @Test fun policy533MatchesBydHicarDesktopSdkBranches() {
+        val mapsInstalled = HiCar533Policy.evaluate(status = 1, appType = "video", huaweiCarMapsInstalled = true)
+        assertEquals(30, mapsInstalled.delayBuffer)
+        assertTrue(mapsInstalled.huaweiCarMapsInstalled)
+
+        val videoFg = HiCar533Policy.evaluate(status = 1, appType = "video", huaweiCarMapsInstalled = false)
+        assertEquals(5, videoFg.delayBuffer)
+        assertTrue(videoFg.isVideoForeground)
+
+        val nonVideo = HiCar533Policy.evaluate(status = 1, appType = "music", huaweiCarMapsInstalled = false)
+        assertEquals(20, nonVideo.delayBuffer)
+        assertFalse(nonVideo.isVideoForeground)
+
+        val videoExit = HiCar533Policy.evaluate(status = 0, appType = "video", huaweiCarMapsInstalled = false)
+        assertEquals(20, videoExit.delayBuffer)
+        assertFalse(videoExit.isVideoForeground)
+    }
+
+    @Test fun reset545ClearsAppsIconsAndTriggersRefresh() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(14, null, flow) { true }
+        ctrl.activateIfFusion()
+        ctrl.onDmsdp528Received("""{"RequestAppResp":{"TotalNum":2,"App":[{"AppPackage":"a","AppName":"甲"},{"AppPackage":"b","AppName":"乙"}]}}""".encodeToByteArray(), null)
+        assertEquals(2, flow.value!!.apps.size)
+        assertTrue(flow.value!!.listLoaded)
+
+        var refreshed = false
+        val (beforeApps, beforeIcons) = ctrl.onResetSdkData(
+            clearMemoryIcons = { 7 },
+            onRefreshApps = { refreshed = true },
+        )
+        assertEquals(2, beforeApps)
+        assertEquals(7, beforeIcons)
+        assertTrue(refreshed)
+        assertTrue(flow.value!!.apps.isEmpty())
+        assertFalse(flow.value!!.listLoaded)
     }
 
     @Test fun parsesAppIconFromJsonByteArrayAndStringifiedArray() {

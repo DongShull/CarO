@@ -178,6 +178,36 @@ class HiCarAuthSessionTest {
     }
 
     @Test
+    fun reconnectEnvelopeFieldsFollowOemRules() {
+        val store = pairedStore()
+        // 首次输码配对（has_pin=true）：is_manual_reconnect=false 且携带 6 位 plain_pin_code。
+        val pinSession = HiCarAuthSession(
+            HiCarAuthConfig(
+                Synthetic.SERVICE, Synthetic.CAR_ID, env["version"]!!.jsonPrimitive.content,
+                pin = Synthetic.PIN, usbConnection = false, fusionEnvelopeFields = true, isManualReconnect = false,
+            ),
+            KotlinAccessoryAuthenticator.factory(InMemoryTrustStore(), SequenceRandom("pair")),
+            SecureRandom(),
+        ) { carInfo }
+        val pinReply = pinSession.feed(bytes(handshake(hasPin = true, usb = false))).sentText().single()
+        assertTrue(pinReply.contains("\"is_manual_reconnect\":false"), pinReply)
+        assertTrue(pinReply.contains("\"plain_pin_code\":\"${Synthetic.PIN}\""), pinReply)
+
+        // 免码手动回连（has_pin=false, manual=true）：is_manual_reconnect=true 且 plain_pin_code 缺席（原厂 null 移除）。
+        val manualReconnectSession = HiCarAuthSession(
+            HiCarAuthConfig(
+                Synthetic.SERVICE, Synthetic.CAR_ID, env["version"]!!.jsonPrimitive.content,
+                pin = Synthetic.PIN, usbConnection = false, fusionEnvelopeFields = true, isManualReconnect = true,
+            ),
+            KotlinAccessoryAuthenticator.factory(store, SequenceRandom("sts")),
+            SecureRandom(),
+        ) { carInfo }
+        val reconnectReply = manualReconnectSession.feed(bytes(handshake(hasPin = false, usb = false))).sentText().single()
+        assertTrue(reconnectReply.contains("\"is_manual_reconnect\":true"), reconnectReply)
+        assertFalse(reconnectReply.contains("\"plain_pin_code\""), reconnectReply)
+    }
+
+    @Test
     fun diagnosticNotesCarryFlagsAndCodesOnly() {
         val s = session(InMemoryTrustStore(), Vectors.string(Vectors.scenario("pair"), "carSeed"))
         val first = s.feed(bytes(handshake(true)))

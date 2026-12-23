@@ -44,8 +44,49 @@ class DmsdpConfig(
     val fileShare: FileShare? = null,
     /** 仅融合档启用：对 module=1 / type=17 执行融合前置五包回包束与列表 socket 握手；经典/镜像恒关。 */
     val fusionManagement: Boolean = false,
+    /**
+     * 是否在 101 `properties` 补齐 `1017/1028/1029`（默认/最大/最小码率），与 `carDetail` 的
+     * `BITRATE/MAX_BITRATE/MIN_BITRATE` 严格同源同值；默认 false 保持 core/dmsdp 跨实现旧向量不变。
+     */
+    val includeBitrateRange: Boolean = false,
     /** 融合档 type=17 cmdId=1 硬件信息（17 键扁平全字符串）；未提供时自动按空串兜底，仅融合档使用。 */
     val hardwareProfile: HardwareProfile = HardwareProfile(),
+    /**
+     * 101 `properties["5042"]`（`DEVICE_SUPPORT_MEDIA_BUTTON_BOOLEAN` / `allowMediaButton`）：
+     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo`（Boolean）。null 表示不写入（保持旧向量兼容）。
+     */
+    val allowMediaButton: Boolean? = null,
+    /**
+     * 101 `properties["5044"]`（`DEVICE_IS_ABANDON_AUDIOFOCUS_BOOLEAN`）：
+     * 查证自 BYD PhoneCar SDK `CarConfig$Builder` 默认 `false`、`DmsdpAdapter.addAudioProperties`（Boolean）。null 表示不写入。
+     */
+    val abandonAudioFocus: Boolean? = null,
+    /**
+     * 101 `properties["5007"]`（`DEVICE_SUPPORTUSB_BOOLEAN` / `isSupportUsb`）：
+     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo`（Boolean），按本机真实 USB 能力填。null 表示不写入。
+     */
+    val supportUsb: Boolean? = null,
+    /**
+     * 101 `properties["1020"]`（`DISPLAY_CONFIG_FLAG_INT` / `codecConfigureFlag`）：
+     * 查证自 BYD PhoneCar SDK `HiCarCarAdapter` 默认 0、`DmsdpAdapter.addInitProperty` 仅 `> 0` 时写入；0 或 null 缺席。
+     */
+    val codecConfigureFlag: Int? = null,
+    /**
+     * 101 `properties["5017"]`（`DEVICE_IGNORE_ANDROID_CAMERA_BOOLEAN`）：
+     * 查证自 BYD PhoneCar SDK `HiCarCarAdapter` 无相机形态默认 `true`（配合 `2015` 缺席）。null 时仅融合档沿用 true。
+     */
+    val ignoreAndroidCamera: Boolean? = null,
+    /**
+     * 101 `properties["2015"]`（`CAMERA_CUSTOM_ON_DEVICE` / `cameraCustomDefine`，JSON 字符串）：
+     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo`：无相机形态为 null 缺席（配合 5017=true）。
+     */
+    val cameraCustomDefine: String? = null,
+    /**
+     * 101 `properties["2028"]`（`SOFT_AP_CONFIG` / `softApConfig`，`SoftApConfig` JSON 字符串）：
+     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo` + `SoftApConfig`；仅拿得到本机真实热点信息时填入，
+     * 拿不到为 null 缺席（禁止编造 SSID/密码），日志脱敏仅记长度。
+     */
+    val softApConfig: String? = null,
     /** OPTIONS 里是否声明支持 UDP 保活（`UdpKA: 1`）。最终用哪种由手机选。 */
     val advertiseUdpKeepAlive: Boolean = true,
     /**
@@ -117,9 +158,26 @@ class DmsdpConfig(
             require(bitrate == null || bitrate > 0) { "bitrate 必须是正整数" }
         }
 
+        /** 默认/最大/最小码率的同源计算结果：101 `properties`（1017/1028/1029）与 `carDetail`（BITRATE/MAX_BITRATE/MIN_BITRATE）共用。 */
+        data class ResolvedBitrates(
+            val defaultBitrate: Int,
+            val maxBitrate: Int,
+            val minBitrate: Int,
+        )
+
+        /** 统一码率夹取与推导（查证自原厂范围 500kbps..20Mbps），保证 101 properties 与 carDetail 严格同源同值。 */
+        fun resolvedBitrates(): ResolvedBitrates {
+            val target = (bitrate ?: DEFAULT_BITRATE_BPS).coerceIn(MIN_BITRATE_LEGAL_BPS, MAX_BITRATE_LEGAL_BPS)
+            val min = (target / 3).coerceAtLeast(MIN_BITRATE_LEGAL_BPS).coerceAtMost(target)
+            return ResolvedBitrates(defaultBitrate = target, maxBitrate = target, minBitrate = min)
+        }
+
         companion object {
             const val CODEC_H264 = 1
             const val CODEC_H265 = 2
+            const val DEFAULT_BITRATE_BPS = 12_000_000
+            const val MIN_BITRATE_LEGAL_BPS = 500_000
+            const val MAX_BITRATE_LEGAL_BPS = 20_000_000
         }
     }
 

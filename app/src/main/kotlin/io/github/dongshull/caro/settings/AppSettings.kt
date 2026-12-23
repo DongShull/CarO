@@ -29,9 +29,12 @@ class AppSettings(context: Context) {
             if (saved != null) return DesktopMode.fromKey(saved) ?: DesktopMode.CLASSIC
             return if (prefs.getBoolean(KEY_MIRROR_DESKTOP, false)) DesktopMode.MIRROR else DesktopMode.CLASSIC
         }
-        set(value) = prefs.edit {
-            putString(KEY_DESKTOP_MODE, value.key)
-            putBoolean(KEY_MIRROR_DESKTOP, value == DesktopMode.MIRROR)
+        set(value) {
+            prefs.edit {
+                putString(KEY_DESKTOP_MODE, value.key)
+                putBoolean(KEY_MIRROR_DESKTOP, value == DesktopMode.MIRROR)
+            }
+            _meta514RequestMaskState.value = resolveMeta514RequestMask(value).mask
         }
 
     /** 兼容旧布尔读写：映射到 [desktopMode] 的镜像档与经典档。 */
@@ -97,6 +100,46 @@ class AppSettings(context: Context) {
             Log.i("CarO-HiCarCaps", "融合图标 $fusionIconSizeDp → ${next}dp")
             prefs.edit { putInt(KEY_FUSION_ICON_SIZE, next) }
             iconSize.intValue = next
+        }
+
+    private fun maskKey(mode: DesktopMode) = "${KEY_META_514_MASK}_${mode.key}"
+
+    // 旧版只有一个手动配置，归入升级时选中的桌面，避免融合档的 63 带到经典档。
+    init {
+        if (prefs.contains(KEY_META_514_MASK)) synchronized(prefs) {
+            val old = prefs.all[KEY_META_514_MASK]
+            val key = maskKey(desktopMode)
+            prefs.edit {
+                if (!prefs.contains(key) && old is Int && validMask(old)) putInt(key, old)
+                remove(KEY_META_514_MASK)
+            }
+        }
+    }
+
+    private fun validMask(value: Int) = value == META_514_MASK_MEDIA_ONLY || value == META_514_MASK_ALL
+
+    data class Meta514MaskConfig(val mask: Int, val source: String)
+
+    fun resolveMeta514RequestMask(mode: DesktopMode = desktopMode): Meta514MaskConfig {
+        val fallback = if (mode == DesktopMode.FUSION) META_514_MASK_ALL else META_514_MASK_MEDIA_ONLY
+        val raw = prefs.all[maskKey(mode)]
+        if (raw is Int && validMask(raw)) return Meta514MaskConfig(raw, "${mode.label}配置")
+        if (raw != null) Log.w("CarO-HiCarCaps", "514 mask config invalid value=$raw fallback=$fallback")
+        return Meta514MaskConfig(fallback, "${mode.label}默认")
+    }
+
+    /** 按桌面分别保存手动选择，下次连接生效。 */
+    var meta514RequestMask: Int
+        get() = resolveMeta514RequestMask().mask.also { _meta514RequestMaskState.value = it }
+        set(value) {
+            val mode = desktopMode
+            val key = maskKey(mode)
+            prefs.edit {
+                if (validMask(value)) putInt(key, value) else remove(key)
+            }
+            val mask = resolveMeta514RequestMask(mode).mask
+            Log.i("CarO-HiCarCaps", "[点击] 华为HiCar规范 ${mode.label} 514 掩码保存为 $mask（下次连接生效）")
+            _meta514RequestMaskState.value = mask
         }
 
     /** 一期探针：仅经典档生效，连接就绪后额外发一包 528 请求验证手机是否回应用列表，默认关。 */
@@ -273,9 +316,39 @@ class AppSettings(context: Context) {
             }
         }
 
+    /**
+     * 用户手动配置的 8 位十六进制 ModelId 覆盖值（键 `model_id_override`，默认空串 = 使用身份原值）。
+     * 保存时统一转为大写（与 [io.github.dongshull.caro.core.common.identity.HostIdentity.fullModel] 一致）；
+     * 非法值拒绝保存。下次连接生效，已连接不断开。
+     */
+    var modelIdOverride: String
+        get() = ModelIdPolicy.normalize(prefs.getString(KEY_MODEL_ID_OVERRIDE, "")) ?: ""
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed.isEmpty()) {
+                prefs.edit { remove(KEY_MODEL_ID_OVERRIDE) }
+                return
+            }
+            val normalized = ModelIdPolicy.normalize(trimmed) ?: return
+            prefs.edit { putString(KEY_MODEL_ID_OVERRIDE, normalized) }
+        }
+
     companion object {
         private val _redactLogsState = kotlinx.coroutines.flow.MutableStateFlow(true)
         val redactLogsState: kotlinx.coroutines.flow.StateFlow<Boolean> = _redactLogsState
+
+        private val _meta514RequestMaskState = kotlinx.coroutines.flow.MutableStateFlow(META_514_MASK_MEDIA_ONLY)
+        val meta514RequestMaskState: kotlinx.coroutines.flow.StateFlow<Int> = _meta514RequestMaskState
+
+        fun observeMeta514RequestMask(context: Context): kotlinx.coroutines.flow.StateFlow<Int> {
+            _meta514RequestMaskState.value = AppSettings(context.applicationContext ?: context).meta514RequestMask
+            return meta514RequestMaskState
+        }
+
+        const val META_514_MASK_MEDIA_ONLY = 1
+        const val META_514_MASK_ALL = 63
+        const val KEY_META_514_MASK = "meta514_request_mask"
+        const val KEY_MODEL_ID_OVERRIDE = "model_id_override"
 
         /** 读取并同步脱敏眼睛开关的响应式流，供首页/蓝牙设置/规范页/诊断页实时联动。 */
         fun observeRedactLogs(context: Context): kotlinx.coroutines.flow.StateFlow<Boolean> {

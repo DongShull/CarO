@@ -589,6 +589,71 @@ class WirelessReceiverSession internal constructor(
         return w.sendCallAvailable(available).map { WirelessOutput.Common(it) }
     }
 
+    fun sendServiceChannelInfo(
+        permission: String,
+        carBrand: String,
+        carModel: String,
+        version: String,
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendServiceChannelInfo(permission, carBrand, carModel, version).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendServiceChannelDataToApp(dataToApp: String): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendServiceChannelDataToApp(dataToApp).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendServiceChannelResponse(
+        sessionId: String,
+        result: String,
+        responseInfo: String = "",
+        channelInfo: String = "",
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendServiceChannelResponse(sessionId, result, responseInfo, channelInfo).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean = false): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendNetServiceRequest(enable, allowWhenUnplugged).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendShortcutKey(keyCode: String, allowWhenUnplugged: Boolean = false): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendShortcutKey(keyCode, allowWhenUnplugged).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendVirtualKeyEvent(actionCode: Int, onWritten: (() -> Unit)? = null): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendVirtualKeyEvent(actionCode, onWritten).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendMediaControl(
+        command: String,
+        seekPositionMs: Long? = null,
+        progressPercentage: Double? = null,
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendMediaControl(command, seekPositionMs, progressPercentage).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendMediaPlaybackStateQuery(
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_REGISTER,
+        allowWhenUnplugged: Boolean = false,
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendMediaPlaybackStateQuery(action, allowWhenUnplugged).map { WirelessOutput.Common(it) }
+    }
+
     fun sendSensorData(
         timestampMs: Long,
         speedKmh: Int? = null,
@@ -608,13 +673,12 @@ class WirelessReceiverSession internal constructor(
     }
 
     fun sendMetaDataAbilityRequest(
-        requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
         allowWhenUnplugged: Boolean = false,
     ): List<WirelessOutput> {
         if (ended) return emptyList()
         val w = wired ?: return emptyList()
-        return w.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged).map { WirelessOutput.Common(it) }
+        return w.sendMetaDataAbilityRequest(abilityMask, allowWhenUnplugged).map { WirelessOutput.Common(it) }
     }
 
     /** 向 HiCar 手机发送 528 融合桌面应用列表请求（默认带 RequestCode=-57），规则同 [ReceiverSession.sendAppsListRequest]；WiFi 阶段之前返回空列表。 */
@@ -989,11 +1053,32 @@ class WirelessReceiverSession internal constructor(
     private fun startWifiPhase(nowMillis: Long, out: Out) {
         val net = checkNotNull(networkInfo)
         val key = checkNotNull(sessionKey) { "认证成功之前不该进 WiFi 阶段" }
-        val phaseConfig = config.wifiPhaseConfig(net.localIp)
+        val phaseConfig = config.wifiPhaseConfig(net.localIp, softApConfig = encodeSoftApConfig(net))
         wired = ReceiverSession(phaseConfig, videoSink, layers.wifiPhase(phaseConfig), ControlLink.wifi(net.localIp, key, phoneVersion), ids)
         // 内嵌的编排器已经拿到自己的副本。
         wipeKey()
         routeWired(nowMillis, out) { it.start(nowMillis) }
+    }
+
+    /**
+     * 按原厂 `com.huawei.nearbysdk.SoftApConfig` FastJSON 形态编码 101 `properties["2028"]`：
+     * 仅在热点模式（非 WiFi 直连）且真实 SSID/BSSID/密码/频段均有效时生成；拿不到真实值返回 null（缺席不发，绝不编造）。
+     */
+    private fun encodeSoftApConfig(net: WifiNetwork): String? {
+        if (net.mode != WifiMode.HOTSPOT) return null
+        val mac = net.bssid.trim().uppercase()
+        if (net.ssid.isBlank() || mac.isEmpty() || mac == "02:00:00:00:00:00" || net.passphrase.isEmpty() || net.frequencyMhz <= 0) {
+            return null
+        }
+        return kotlinx.serialization.json.buildJsonObject {
+            put("enabled", kotlinx.serialization.json.JsonPrimitive(true))
+            put("frequency", kotlinx.serialization.json.JsonPrimitive(net.frequencyMhz))
+            put("hardwareAddress", kotlinx.serialization.json.JsonPrimitive(mac))
+            put("ipAddressEnabled", kotlinx.serialization.json.JsonPrimitive(false))
+            put("passphrase", kotlinx.serialization.json.JsonPrimitive(net.passphrase))
+            put("ssid", kotlinx.serialization.json.JsonPrimitive(net.ssid))
+            put("valid", kotlinx.serialization.json.JsonPrimitive(true))
+        }.toString()
     }
 
     /** WiFi 上的控制监听开好了：向手机要 MAC，开始等手机连进来。 */

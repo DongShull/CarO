@@ -32,21 +32,29 @@
     <string name="settings_wheel_service_adb_ok">已通过本地 ADB 启用全局方向盘按键服务</string>
     <string name="settings_wheel_service_adb_fail">本地 ADB 不可用或未授权，请点「系统无障碍」手动开启 CarO 方向盘按键监听</string>
 
-    <!-- 自定义方向盘按键映射 -->
-    <string name="settings_wheel_map_title">自定义方向盘按键映射（通用）</string>
-    <string name="settings_wheel_map_summary">将方向盘上任意空闲物理键学习绑定为 HiCar / CarPlay 快捷动作，无需重连立即生效</string>
-    <string name="settings_wheel_map_badge_default">默认识别</string>
-    <string name="settings_wheel_map_badge_count">已自定义 %1$d 项</string>
-    <string name="settings_wheel_map_unbound">默认内置识别</string>
+    <!-- 方向盘场景预设与自定义按键映射 -->
+    <string name="settings_wheel_preset_title">方向盘预设方案</string>
+    <string name="settings_wheel_preset_summary">不写死单一按键布局，先选一套接近的预设，再在下方按需学习替换任意方向盘键</string>
+    <string name="settings_wheel_preset_custom_note">当前为「自定义方案」（已绑定 %1$d 项自定义按键）；点上方预设可一键切换，或直接在下方继续调整。</string>
+    <string name="settings_wheel_preset_toast_applied">已套用「%1$s」预设，可在下方继续自由学习按键</string>
+    <string name="settings_wheel_map_title">自定义学习按键</string>
+    <string name="settings_wheel_map_summary">将 550 虚拟导航、音乐媒体、语音通话与 509 应用直达等功能自由绑定到方向盘任意键</string>
+    <string name="settings_wheel_map_badge_default">%1$d 项可选</string>
+    <string name="settings_wheel_map_badge_count">已绑定 %1$d 项</string>
+    <string name="settings_wheel_map_category_title">按功能筛选</string>
+    <string name="settings_wheel_map_unbound">未绑定（保留默认识别，点击可学习任意方向盘键）</string>
     <string name="settings_wheel_map_bound">已绑定：%1$s</string>
     <string name="settings_wheel_map_learn">学习按键</string>
     <string name="settings_wheel_map_clear">清除</string>
-    <string name="settings_wheel_map_reset_all">全部恢复默认</string>
+    <string name="settings_wheel_map_reset_all">清空全部自定义绑定</string>
     <string name="settings_wheel_map_dialog_title">请按下方向盘按键</string>
-    <string name="settings_wheel_map_dialog_body">正在为「%1$s」录制物理按键（10 秒内按下方向盘目标键即可自动绑定）。\n注：音量键、主页键与电源键受系统保护不会被误绑。</string>
+    <string name="settings_wheel_map_dialog_body">正在为「%1$s」录制物理按键（10 秒内按下方向盘目标键即可自动绑定）。\n功能说明：%2$s\n注：音量键、系统主页键与电源键受保护不会被误绑。</string>
     <string name="settings_wheel_map_dialog_cancel">取消</string>
     <string name="settings_wheel_map_toast_bound">已将 %1$s 绑定到「%2$s」</string>
+    <string name="settings_wheel_map_toast_bound_replaced">已将 %1$s 绑定到「%2$s」（已从「%3$s」解绑）</string>
     <string name="settings_wheel_map_toast_protected">该按键为系统保护键（如音量/主页/电源），不能绑定</string>
     <string name="settings_wheel_map_toast_timeout">10 秒内未检测到方向盘按键，已取消学习</string>
-    <string name="settings_wheel_map_toast_reset">已恢复全部方向盘按键为默认内置识别</string>
+    <string name="settings_wheel_map_toast_reset">已清空全部自定义方向盘绑定</string>
+    <string name="settings_wheel_voice_detail_title">语音与星键细节（高级）</string>
+    <string name="settings_wheel_voice_detail_summary">语音双击/仅长按、屏蔽原车小迪与星键单双击长按手势</string>
 </resources>

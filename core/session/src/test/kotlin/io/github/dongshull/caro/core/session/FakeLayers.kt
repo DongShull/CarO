@@ -343,6 +343,9 @@ internal class FakeHiSight(private val calls: MutableList<String>) : HiSightLaye
         return end(HiSightEndReason.REMOTE_CONTROL_CLOSED)
     }
 
+    override fun sendVirtualKeyEvent(actionCode: Int) =
+        HiSightOutput.Send(HiSightChannel.REMOTE_CONTROL, "virtual-$actionCode".bytes())
+
     override fun sendInput(input: HiSightInput): List<HiSightOutput> {
         calls += "hisight.sendInput"
         return listOf(HiSightOutput.Send(HiSightChannel.REMOTE_CONTROL, "input".bytes()))

@@ -96,6 +96,10 @@ class ReceiverConfig(
     val desktop: DesktopSession? = null,
     /** 仅融合档 type=17 cmdId=1 硬件信息使用；默认空串兜底。 */
     val hardwareProfile: DmsdpConfig.HardwareProfile = DmsdpConfig.HardwareProfile(),
+    /** 本机真实 USB 能力（101 `properties["5007"]`）；有线连接默认 true，无线由上层按真实硬件探测传入。 */
+    val supportsUsb: Boolean = true,
+    /** 本机真实 SoftAp 热点配置 JSON（101 `properties["2028"]`）；拿不到真实值时为 null（缺席不发）。 */
+    val softApConfig: String? = null,
 ) {
     /** 本机 deviceId（64 位大写十六进制）：认证里的本机身份、设备会话里的本机标识都用它。 */
     val deviceId: String = NearbySession.deviceId(identity.host, bluetoothAddress)
@@ -131,7 +135,9 @@ class ReceiverConfig(
         envelopeVersion = authEnvelopeVersion,
         pin = pin,
         usbConnection = true,
-        fusionEnvelopeFields = desktop?.mode == DesktopMode.FUSION,
+        // 按 BYD PhoneCar SDK NearbyConnectControl.getSendData：三档均发外层信封键；有线 USB 连接非手动无线回连，恒为 false。
+        fusionEnvelopeFields = true,
+        isManualReconnect = false,
         traceEnvelope = traceHiCar,
     )
 
@@ -142,25 +148,36 @@ class ReceiverConfig(
     private val effectiveDensity: Double
         get() = if (desktop?.mode == DesktopMode.FUSION) desktop.fusionDpi / FUSION_BASE_DPI else display.density
 
+    /** 与 101 properties 与 carDetail 共用的显示参数源，确保 1005/1006/1011/1012/1013/1014/1015/1017/1028/1029 同源同值。 */
+    internal fun dmsdpDisplay(): DmsdpConfig.Display = DmsdpConfig.Display(
+        width = display.width,
+        height = display.height,
+        density = effectiveDensity,
+        dpi = effectiveDpi,
+        fps = display.fps,
+        gop = display.gop,
+        bitrate = display.bitrate,
+    )
+
     internal fun dmsdpConfig(phoneIp: String, phoneVersion: String? = null): DmsdpConfig = DmsdpConfig(
         host = identity.host,
         deviceId = deviceId,
         bluetoothMac = bluetoothText,
         localIp = localIp,
         phoneIp = phoneIp,
-        display = DmsdpConfig.Display(
-            width = display.width,
-            height = display.height,
-            density = effectiveDensity,
-            dpi = effectiveDpi,
-            fps = display.fps,
-            gop = display.gop,
-            bitrate = display.bitrate,
-        ),
+        display = dmsdpDisplay(),
         speaker = audio?.let { DmsdpConfig.Speaker(it.transport, it.codec, it.multiBus, it.aacPhones, it.udpPhones) },
         mic = mic?.let { DmsdpConfig.Mic(it.profile) },
         fusionManagement = desktop?.mode == DesktopMode.FUSION,
+        includeBitrateRange = true,
         hardwareProfile = hardwareProfile,
+        allowMediaButton = true,
+        abandonAudioFocus = false,
+        supportUsb = supportsUsb,
+        codecConfigureFlag = 0,
+        ignoreAndroidCamera = true,
+        cameraCustomDefine = null,
+        softApConfig = softApConfig,
         phoneVersion = phoneVersion,
         traceHiCar = traceHiCar,
         isDataTypePlugged = isDataTypePlugged,
@@ -179,6 +196,8 @@ class ReceiverConfig(
         touchInput = touchInput,
         keyInput = keyInput,
         mediaKeyInput = mediaKeyInput,
+        // 协商时声明能力，实际发送时再检查可热切换的 550 开关。
+        virtualKeyInput = touchInput && mediaKeyInput,
         // 实车 0.3.71 证实：停流后关旧视频口并重发 SETUP 会立刻触发鸿蒙 5 手机 PEER_TEARDOWN 断连，默认关闭。
         allowZeroFrameSetupRenegotiation = false,
     )
@@ -194,11 +213,16 @@ class ReceiverConfig(
     ).apply {
         onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
         initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
-        if (desktop?.mode == DesktopMode.FUSION) {
-            appendFusionCarDetailKeys(this, display, desktop.fusionDpi, traceHiCar)
-        }
+        appendCarDetailKeys(this, dmsdpDisplay())
         if (phone != null) desktop?.declare(phone, this, traceHiCar)
-        if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
+        // 照原厂比亚迪 HiCarCarAdapter.withIsEnableIntegration(true) + CarAuthentication.setCarDetail：经典/镜像/融合三档常发 "true"。
+        // 注意：不改动经典/镜像档 DESKTOP_INFO_KEY 及桌面协商逻辑，仅补此键。
+        put("ENABLE_INTEGRATION", "true")
+        // 照原厂 CarInfo.setCarDetail（TextUtils.isEmpty(key)||TextUtils.isEmpty(value) 直接拒绝）：兜底剔除任何空值键，杜绝发出 ""。
+        removeEmptyCarDetailEntries(this, traceHiCar)
+        if (phone != null) {
+            traceCarDetail("有线", desktop, this, traceHiCar)
+        }
     }
 
     override fun toString() =
@@ -213,33 +237,66 @@ class ReceiverConfig(
         internal val VALID_DAY_NIGHT_MODES = setOf("day", "night", "pending", "notsupport")
 
         /**
-         * 仅融合档在 `oper_type=1 carDetail` 补齐原厂圆角与 10 个显示参数键（全字符串，画布真值；
-         * `MIN_BITRATE`/`MAX_BITRATE` 由单码率推算并注明推断）。经典/镜像不调用此方法。
+         * 照原厂 `com.huawei.hicarsdk.CarAuthentication.setCarDetail` + `HiCarCarAdapter` 在 `oper_type=1 carDetail`
+         * 补齐圆角（`isSupportRoundCorner="1"`）与 10 个显示参数键（全字符串），与 101 `properties`
+         * （`1015/1005/1006/1017/1014/1029/1028/1011/1012/1013`）同源同值，三档（经典/镜像/融合）均发。
          */
-        internal fun appendFusionCarDetailKeys(
+        internal fun appendCarDetailKeys(
             target: MutableMap<String, String>,
-            display: DisplaySettings,
-            fusionDpi: Int,
-            trace: (String) -> Unit,
+            display: DmsdpConfig.Display,
         ) {
-            val bitrate = display.bitrate ?: DEFAULT_FUSION_BITRATE_BPS
-            val minBitrate = (bitrate / 3).coerceAtLeast(MIN_FUSION_BITRATE_BPS)
+            val rates = display.resolvedBitrates()
             target["isSupportRoundCorner"] = "1"
             target["FPS"] = display.fps.toString()
-            target["WIDTH"] = display.width.toString()
-            target["HEIGHT"] = display.height.toString()
-            target["BITRATE"] = bitrate.toString()
-            target["MIN_BITRATE"] = minBitrate.toString()
-            target["MAX_BITRATE"] = bitrate.toString()
-            target["CODECS"] = "1"
-            target["DPI"] = fusionDpi.toString()
-            trace("融合 carDetail TX DPI=${target["DPI"]}（本次连接）")
+            target["WIDTH"] = display.videoWidth.toString()
+            target["HEIGHT"] = display.videoHeight.toString()
+            target["BITRATE"] = rates.defaultBitrate.toString()
+            target["CODECS"] = display.codec.toString()
+            target["MIN_BITRATE"] = rates.minBitrate.toString()
+            target["MAX_BITRATE"] = rates.maxBitrate.toString()
+            target["DPI"] = display.dpi.toString()
             target["SCREEN_WIDTH"] = display.width.toString()
             target["SCREEN_HEIGHT"] = display.height.toString()
         }
 
-        private const val DEFAULT_FUSION_BITRATE_BPS = 12_000_000
-        private const val MIN_FUSION_BITRATE_BPS = 2_000_000
+        /** 对齐原厂 `CarInfo.setCarDetail`：过滤任何空键或空串值，防止空字符串触发手机认证 Peer(17) 失败。 */
+        internal fun removeEmptyCarDetailEntries(
+            target: MutableMap<String, String>,
+            trace: (String) -> Unit,
+        ) {
+            val emptyKeys = target.entries.filter { (k, v) -> k.isBlank() || v.isEmpty() }.map { it.key }
+            if (emptyKeys.isNotEmpty()) {
+                for (key in emptyKeys) target.remove(key)
+                trace("carDetail 拦截并移除空值键=$emptyKeys（对齐原厂 CarInfo.setCarDetail 禁发空串规则）")
+            }
+        }
+
+        internal fun traceCarDetail(
+            linkLabel: String,
+            desktop: DesktopSession?,
+            info: Map<String, String>,
+            trace: (String) -> Unit,
+        ) {
+            val json = kotlinx.serialization.json.JsonObject(
+                info.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) },
+            )
+            val desktopKeyVal = info["DESKTOP_INFO_KEY"]
+            val desktopKeySource = when {
+                desktop == null -> "无桌面会话不发"
+                desktopKeyVal != null -> "多桌面协商"
+                desktop.mode == DesktopMode.CLASSIC -> "经典档不发"
+                desktop.mode == DesktopMode.FUSION && desktop.fusionActive -> "单桌面融合按原厂规范不发"
+                else -> "协商未声明不发"
+            }
+            trace(
+                "carDetail TX($linkLabel) mode=${desktop?.mode?.key ?: "default"} " +
+                    "currentDesktop=${desktop?.activeDesktop ?: "无"} " +
+                    "DESKTOP_INFO_KEY=${desktopKeyVal ?: "缺席"} 来源=$desktopKeySource " +
+                    "ENABLE_INTEGRATION=${info["ENABLE_INTEGRATION"]} isSupportRoundCorner=${info["isSupportRoundCorner"]} " +
+                    "DPI=${info["DPI"]} data=$json",
+            )
+        }
+
         private const val FUSION_BASE_DPI = 160.0
 
         private const val UNAVAILABLE_BLUETOOTH = "02:00:00:00:00:00"

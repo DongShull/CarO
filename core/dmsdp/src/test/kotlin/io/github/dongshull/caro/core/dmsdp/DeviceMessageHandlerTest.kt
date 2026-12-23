@@ -132,6 +132,38 @@ class DeviceMessageHandlerTest {
         assertTrue(p2022.isString, "2022 必须是 String(JSON)")
         assertEquals("""{"profiles":[],"extendInfo":{"MIC":"1",}}""", p2022.content)
         assertEquals("20", fusionProps["1046"].toString())
+
+        val traces = mutableListOf<String>()
+        val declaredConfig = DmsdpConfig(
+            host = Synthetic.host(),
+            deviceId = Synthetic.SELF_ID,
+            bluetoothMac = Synthetic.MAC,
+            localIp = Synthetic.LOCAL_IP,
+            phoneIp = Synthetic.PHONE_IP,
+            display = DmsdpConfig.Display(width = 1920, height = 1080, density = 1.5, dpi = 240, fps = 60, bitrate = 8_000_000),
+            allowMediaButton = true,
+            abandonAudioFocus = false,
+            supportUsb = true,
+            codecConfigureFlag = 0,
+            ignoreAndroidCamera = true,
+            cameraCustomDefine = null,
+            softApConfig = """{"enabled":true,"frequency":5745,"hardwareAddress":"AA:BB:CC:DD:EE:FF","ipAddressEnabled":false,"passphrase":"secret1234","ssid":"CarO-AP","valid":true}""",
+            traceHiCar = { traces += it },
+        )
+        val declaredHandler = DeviceMessageHandler(declaredConfig)
+        declaredHandler.run(hex(CrossVectors.PHONE_101))
+        val declaredProps = declaredHandler.localDeviceObject()["properties"] as JsonObject
+        assertEquals("true", declaredProps["5042"].toString(), "5042 allowMediaButton 必须为 Boolean true")
+        assertEquals("false", declaredProps["5044"].toString(), "5044 abandonAudioFocus 原厂默认 false")
+        assertEquals("true", declaredProps["5007"].toString(), "5007 supportUsb 为本机真实 Boolean")
+        assertEquals("true", declaredProps["5017"].toString(), "5017 无相机形态为 true")
+        assertFalse("1020" in declaredProps, "1020 为 0 时按原厂 SDK 规则过滤缺席")
+        assertFalse("2015" in declaredProps, "2015 无相机形态为 null 缺席")
+        assertTrue((declaredProps["2028"] as JsonPrimitive).isString, "2028 为 String(JSON)")
+        val txLog = traces.first { it.startsWith("101 TX ") }
+        assertTrue("5042" in txLog && "5044" in txLog && "5007" in txLog, "101 TX 日志全键打印")
+        assertTrue("<redacted len=" in txLog, "2028 日志脱敏仅记长度")
+        assertFalse("secret1234" in txLog || "CarO-AP" in txLog, "2028 日志不得含明文 SSID/密码")
     }
 
     /** 扩展点：显示以外的服务按各自的服务类型位回应，显示在前。 */

@@ -72,6 +72,24 @@ internal class FusionAppCache(private val directory: File) {
         }.onFailure { Log.w(TAG, "融合缓存写入失败", it) }
     }
 
+    /** 545 重置 SDK 数据：清空本地 528 应用列表索引与磁盘图标文件，并回调清理前条目数用于全量日志。 */
+    fun clear(onCleared: (beforeApps: Int, beforeDiskIcons: Int) -> Unit = { _, _ -> }) = io.execute {
+        var beforeApps = 0
+        var beforeIcons = 0
+        runCatching {
+            if (index.baseFile.exists()) {
+                val saved = Json.parseToJsonElement(index.readFully().decodeToString()).jsonObject
+                beforeApps = saved["apps"]?.jsonArray?.size ?: 0
+            }
+            beforeIcons = directory.listFiles()?.count { digest.matches(it.name) } ?: 0
+            if (directory.exists()) {
+                directory.deleteRecursively()
+            }
+            Log.i(TAG, "545 融合磁盘缓存已清空：清理前 应用=$beforeApps 磁盘图标=$beforeIcons -> 清理后 应用=0 磁盘图标=0")
+        }.onFailure { Log.w(TAG, "545 融合磁盘缓存清理失败", it) }
+        onCleared(beforeApps, beforeIcons)
+    }
+
     private fun save(file: AtomicFile, bytes: ByteArray) {
         val stream = file.startWrite()
         try {

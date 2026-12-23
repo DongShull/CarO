@@ -273,8 +273,13 @@ sealed class SessionEvent : SessionOutput {
     class ScreenCastBackgroundChanged(
         val background: Boolean?,
         val rawPreview: String,
+        val form: String? = null,
+        val respCode: String? = null,
+        val authorized: Boolean? = null,
+        val stringified: Boolean = false,
     ) : SessionEvent() {
-        override fun toString() = "ScreenCastBackgroundChanged(background=$background)"
+        override fun toString() =
+            "ScreenCastBackgroundChanged(form=$form, background=$background, authorized=$authorized, respCode=$respCode, stringified=$stringified)"
     }
 
     /** 融合档 module=1 / type=17 管理通道消息（全文文本 + Base64 留痕）。 */
@@ -324,8 +329,18 @@ sealed class SessionEvent : SessionOutput {
         val id: Int?,
         val title: String?,
         val rawPreview: String,
+        val appName: String? = null,
+        val mainText: String? = null,
+        val subText: String? = null,
+        val optText: String? = null,
+        val appPackage: String? = null,
+        val button1: String? = null,
+        val button2: String? = null,
+        val button3: String? = null,
+        val autoReplied: Boolean = true,
     ) : SessionEvent() {
-        override fun toString() = "MessageMetaDataReceived(type=$msgType, status=$status, id=$id)"
+        override fun toString() =
+            "MessageMetaDataReceived(type=$msgType, status=$status, id=$id, autoReplied=$autoReplied)"
     }
 
     class ForegroundAppUpdated(
@@ -333,8 +348,19 @@ sealed class SessionEvent : SessionOutput {
         val appType: String?,
         val appName: String?,
         val rawPreview: String,
+        val replyPayload: String? = null,
     ) : SessionEvent() {
-        override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName)"
+        override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName, reply=$replyPayload)"
+    }
+
+    class NavRelayReceived(
+        val address: String?,
+        val latitude: Double?,
+        val longitude: Double?,
+        val rawPreview: String,
+        val replyPayload: String? = null,
+    ) : SessionEvent() {
+        override fun toString() = "NavRelayReceived(address=$address, lat=$latitude, lng=$longitude, reply=$replyPayload)"
     }
 
     class CodecAbilityReceived(
@@ -362,6 +388,20 @@ sealed class SessionEvent : SessionOutput {
         val rawPreview: String = "",
     ) : SessionEvent() {
         override fun toString() = "MediaMetadataUpdated(title=$title, artist=$artist, rawStatus=$rawStatus, playing=$playing)"
+    }
+
+    class MediaPlaybackStateReceived(
+        val isCanPlayPrevious: Boolean?,
+        val isCanPlayNext: Boolean?,
+        val isCanPlay: Boolean?,
+        val isCanLoopMode: Boolean?,
+        val isCanFavor: Boolean?,
+        val isCanSeek: Boolean?,
+        val loopMode: Int?,
+        val isFavorite: Boolean?,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "MediaPlaybackStateReceived(loopMode=$loopMode, isFavorite=$isFavorite)"
     }
 
     /** 未被内置模块消费的设备数据报文（如 HiCar 融合桌面应用数据通道）。 */

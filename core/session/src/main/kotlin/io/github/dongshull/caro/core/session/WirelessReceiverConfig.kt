@@ -62,6 +62,12 @@ class WirelessReceiverConfig(
     val brandDisabled: Boolean = false,
     val desktop: DesktopSession? = null,
     val hardwareProfile: DmsdpConfig.HardwareProfile = DmsdpConfig.HardwareProfile(),
+    /**
+     * 本次无线连接是否为用户手动触发的回连（写进认证外层信封 `is_manual_reconnect`）：
+     * - true：用户手动点击回连 / 手动点开始并拨已配对手机；
+     * - false：自动后台回连、蓝牙触发自动拨号、扫码配对。
+     */
+    val manualReconnect: Boolean = false,
 ) {
     /** 本机 deviceId（64 位大写十六进制），与有线同一算法。 */
     val deviceId: String
@@ -84,7 +90,7 @@ class WirelessReceiverConfig(
      * WiFi 阶段内嵌的有线编排器用的配置：本机地址是车机在 WiFi 上的地址。它的控制监听由 [ControlLink.wifi] 决定
      * （随机端口），这里的控制端口只为满足 [ReceiverConfig] 的取值检查，不会用到。
      */
-    internal fun wifiPhaseConfig(localIp: String): ReceiverConfig = ReceiverConfig(
+    internal fun wifiPhaseConfig(localIp: String, softApConfig: String? = null): ReceiverConfig = ReceiverConfig(
         identity = identity,
         bluetoothAddress = bluetoothAddress,
         localIp = localIp,
@@ -110,6 +116,8 @@ class WirelessReceiverConfig(
         fusionDesktop = fusionDesktop,
         desktop = desktop,
         hardwareProfile = hardwareProfile,
+        supportsUsb = supportsUsb,
+        softApConfig = softApConfig,
     )
 
     internal fun authConfig(pinCode: String): HiCarAuthConfig = HiCarAuthConfig(
@@ -118,14 +126,17 @@ class WirelessReceiverConfig(
         envelopeVersion = authEnvelopeVersion,
         pin = pinCode,
         usbConnection = false,
-        fusionEnvelopeFields = desktop?.mode == DesktopMode.FUSION,
+        // 按 BYD PhoneCar SDK NearbyConnectControl.getSendData：三档均发外层信封键，is_manual_reconnect 如实区分手动/自动回连。
+        fusionEnvelopeFields = true,
+        isManualReconnect = manualReconnect,
         traceEnvelope = traceHiCar,
     )
 
     /**
      * 认证握手应答里回给手机的车机信息：连接能力（经典/镜像按 supportsUsb 发 1/3；融合无线按原厂发 "1"）、
      * 完整车型编号、品牌，以及按 HiCar InitialConfig 规范声明的行车娱乐限制（`isOnlyParkAllow`）与初始深浅模式（`DAY_NIGHT_MODE`）。
-     * 融合档额外补齐 `isSupportRoundCorner="1"` 与 10 个显示参数键；经典/镜像逐字节不变。
+     * 三档（经典/镜像/融合）统一补齐 `isSupportRoundCorner="1"`、10 个显示参数键（与 101 properties 同源同值）与
+     * `ENABLE_INTEGRATION="true"`（不改变经典/镜像桌面协商与 DESKTOP_INFO_KEY 逻辑）。
      */
     internal fun authDeviceInfo(phone: io.github.dongshull.caro.core.auth.PhoneHandshake? = null): Map<String, String> {
         val isFusion = desktop?.mode == DesktopMode.FUSION
@@ -134,6 +145,7 @@ class WirelessReceiverConfig(
             supportsUsb -> CONNECT_ABILITY_BOTH
             else -> CONNECT_ABILITY_WIRELESS
         }
+        val dmsdpDisplay = wifiPhaseConfig(ReceiverConfig.WILDCARD).dmsdpDisplay()
         return linkedMapOf(
             "CONNECT_ABILITY_KEY" to ability,
             "CAR_MODE_ID" to identity.host.fullModel,
@@ -141,16 +153,19 @@ class WirelessReceiverConfig(
         ).apply {
             onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
             initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
-            if (desktop?.mode == DesktopMode.FUSION) {
-                ReceiverConfig.appendFusionCarDetailKeys(this, display, desktop.fusionDpi, traceHiCar)
-            }
+            ReceiverConfig.appendCarDetailKeys(this, dmsdpDisplay)
             if (phone != null) desktop?.declare(phone, this, traceHiCar)
-            if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
-            if (phone != null && isFusion) {
-                traceHiCar(
-                    "桌面 无线蓝牙/WiFi阶段两键核验：DESKTOP_INFO_KEY=${this["DESKTOP_INFO_KEY"] ?: "无"} " +
-                        "ENABLE_INTEGRATION=${this["ENABLE_INTEGRATION"]?.let { "\"$it\"(String)" } ?: "无"}",
-                )
+            // 照原厂比亚迪 HiCarCarAdapter.withIsEnableIntegration(true) + CarAuthentication.setCarDetail：经典/镜像/融合三档常发 "true"。
+            put("ENABLE_INTEGRATION", "true")
+            ReceiverConfig.removeEmptyCarDetailEntries(this, traceHiCar)
+            if (phone != null) {
+                ReceiverConfig.traceCarDetail("无线蓝牙", desktop, this, traceHiCar)
+                if (isFusion) {
+                    traceHiCar(
+                        "桌面 无线蓝牙/WiFi阶段两键核验：DESKTOP_INFO_KEY=${this["DESKTOP_INFO_KEY"] ?: "缺席"} " +
+                            "ENABLE_INTEGRATION=${this["ENABLE_INTEGRATION"]?.let { "\"$it\"(String)" } ?: "无"}",
+                    )
+                }
             }
         }
     }

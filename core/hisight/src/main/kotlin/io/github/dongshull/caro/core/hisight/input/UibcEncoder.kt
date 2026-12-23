@@ -15,7 +15,7 @@ import java.security.SecureRandom
  * 0x00 | 类别(1) | BE16 包总长 | IV16 || AES-CTR( FF×6 || 正文 )
  * ```
  *
- * 类别：通用输入（触摸、按键）为 0，成文输入为 2。正文：
+ * 类别：通用输入（触摸、按键）为 0，成文输入为 2，虚拟键为 3。正文：
  * - 触摸：动作(1：0 按下/1 抬起/2 移动) | BE16 (1 + 5N + 补齐) | N | N×(编号 1, BE16 x, BE16 y) | 补齐；
  *   `4 + 5N` 为奇数时末尾补一个 0。触点按编号升序。
  * - 按键：动作(1：3 按下/4 抬起) | BE16 9 | 0 | BE16 键码 | BE16 0 | BE32 修饰位。键码是安卓键码。
@@ -185,6 +185,23 @@ internal class UibcEncoder(
         return packet
     }
 
+    /**
+     * DiLink 5 HiSight.apk y0.a.r/j/I/i: virtual key type 8 → category 3.
+     * RemoteCtrlVirtualKeyEvent(int) sets both coordinates to zero. The length includes
+     * the final alignment byte. This single event never participates in pressedKeys.
+     */
+    fun virtualKey(action: Int): ByteArray? {
+        val capability = VIRTUAL_KEYS.getOrNull(action) ?: return null
+        if (capability !in vendors) return null
+        val bodySize = 8
+        val packet = allocateFrame(CATEGORY_VIRTUAL_KEY, bodySize)
+        packet[BODY_OFFSET] = (action + 2).toByte()
+        putBe16(packet, BODY_OFFSET + 1, 5)
+        // BE16 X, BE16 Y and one pad byte are already zero.
+        sealFrameInPlace(packet, bodySize)
+        return packet
+    }
+
     private fun text(text: String): ByteArray {
         require(canText) { "成文输入未经本次协商允许" }
         require('\u0000' !in text) { "成文输入不能含 NUL" }
@@ -241,6 +258,8 @@ internal class UibcEncoder(
 
         private const val CATEGORY_GENERIC = 0
         private const val CATEGORY_VENDOR = 2
+        private const val CATEGORY_VIRTUAL_KEY = 3
+        val VIRTUAL_KEYS = listOf("virtualkey_back", "virtualkey_home", "virtualkey_recent_app", "virtualkey_quick_setting")
         private const val PLAIN_OFFSET = 20
         private const val BODY_OFFSET = 26
         private const val MAX_POINTS = 10

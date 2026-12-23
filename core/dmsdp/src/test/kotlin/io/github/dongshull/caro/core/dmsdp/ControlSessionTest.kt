@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -519,14 +520,20 @@ class ControlSessionTest {
     @Test
     fun metaDataAbility514SendsOfficialRequestAndParsesResponse() {
         val plain = DmsdpSession(Synthetic.config(), Synthetic.KEY, SequenceRandom())
-        assertTrue(plain.sendMetaDataAbilityRequest("00010001").isEmpty())
+        assertTrue(plain.sendMetaDataAbilityRequest().isEmpty())
 
         val (session, _) = encryptedSession()
-        val reqFrame = session.sendMetaDataAbilityRequest("00010001", 7).only<DmsdpAction.Send>().bytes
+        val defaultFrame = session.sendMetaDataAbilityRequest().only<DmsdpAction.Send>().bytes
+        val defaultRecord = DeviceRecords.parseAll(phone.openControlFrame(defaultFrame)).single()
+        assertEquals(1L, defaultRecord.module)
+        assertEquals(514, defaultRecord.type)
+        assertEquals("""{"RequestAAData":1}""", defaultRecord.data.decodeToString())
+
+        val reqFrame = session.sendMetaDataAbilityRequest(63).only<DmsdpAction.Send>().bytes
         val reqRecord = DeviceRecords.parseAll(phone.openControlFrame(reqFrame)).single()
         assertEquals(1L, reqRecord.module)
         assertEquals(514, reqRecord.type)
-        assertEquals("""{"RequestAAData":7,"RequestCaller":"00010001"}""", reqRecord.data.decodeToString())
+        assertEquals("""{"RequestAAData":63}""", reqRecord.data.decodeToString())
 
         val resp = """{"ResponseAAData":{"MEDIA":true,"CALL":false,"NAVIGATION":true,"IOT":false}}""".toByteArray()
         val ev = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 514, resp))
@@ -554,9 +561,36 @@ class ControlSessionTest {
         assertEquals(1, ev533.status)
         assertEquals("video", ev533.appType)
         assertEquals("tv.danmaku.bili", ev533.appName)
+        assertEquals("""{"RespCode":"100000"}""", ev533.replyPayload)
         val reply533 = DeviceRecords.parseAll(phone.openControlFrame(out533.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(533, reply533.type)
-        assertEquals("""{"RespCode":100000}""", reply533.data.decodeToString())
+        assertEquals("""{"RespCode":"100000"}""", reply533.data.decodeToString())
+
+        // 533 畸形报文：按比亚迪 SDK response533(false) 回字符串 "-100000"
+        val bad533 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 533, "not-json".toByteArray()))
+        val evBad533 = bad533.filterIsInstance<DmsdpEvent.ForegroundAppUpdated>().single()
+        assertEquals("""{"RespCode":"-100000"}""", evBad533.replyPayload)
+        val replyBad533 = DeviceRecords.parseAll(phone.openControlFrame(bad533.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals("""{"RespCode":"-100000"}""", replyBad533.data.decodeToString())
+
+        // 542 导航接力：解析 latitude/longitude/address 并按比亚迪原厂回字符串 errorCode="100000"
+        val nav542 = """{"latitude":22.5431,"longitude":114.0579,"address":"市民中心|深圳市福田区福中三路"}""".toByteArray()
+        val out542 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 542, nav542))
+        val ev542 = out542.filterIsInstance<DmsdpEvent.NavRelayReceived>().single()
+        assertEquals(22.5431, ev542.latitude)
+        assertEquals(114.0579, ev542.longitude)
+        assertEquals("市民中心|深圳市福田区福中三路", ev542.address)
+        assertEquals("""{"errorCode":"100000"}""", ev542.replyPayload)
+        val reply542 = DeviceRecords.parseAll(phone.openControlFrame(out542.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals(542, reply542.type)
+        assertEquals("""{"errorCode":"100000"}""", reply542.data.decodeToString())
+
+        // 545 重置 SDK 数据：单向通知无回包
+        val out545 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 545, "{}".toByteArray()))
+        val ev545 = out545.only<DmsdpEvent.ControlDataHandled>()
+        assertEquals(545, ev545.type)
+        assertEquals("RESET_SDK_DATA", ev545.name)
+        assertTrue(out545.none { it is DmsdpAction.Send })
     }
 
     @Test
@@ -663,8 +697,96 @@ class ControlSessionTest {
         val reply530 = DeviceRecords.parseAll(phone.openControlFrame(out530.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals("""{"ScenceDataResp":{"RespCode":100000,"Id":7867,"Type":2,"CardClick":false}}""", reply530.data.decodeToString())
 
+        // 509 快捷键与 555 媒体控制发送/回包、556 播放状态注册/响应
+        val req509 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendShortcutKey("MEDIA").only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(509, req509.type)
+        assertEquals("""{"KEYCODE":"MEDIA"}""", req509.data.decodeToString())
+
+        val req555 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendMediaControl("playNext").only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(555, req555.type)
+        assertEquals("""{"command":"playNext","parameter":{}}""", req555.data.decodeToString())
+
+        val req556 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendMediaPlaybackStateQuery().only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(556, req556.type)
+        assertEquals("""{"MediaDataReq":{"action":"registerMediaControlCommandChange"}}""", req556.data.decodeToString())
+
+        val out556 = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(
+                1,
+                556,
+                """{"validCommands":{"isCanPlayPrevious":true,"isCanPlayNext":true,"isCanPlay":true,"isCanLoopMode":false,"isCanFavor":true,"isCanSeek":false},"playbackState":{"loopMode":2,"isFavorite":true}}""".toByteArray(),
+            ),
+        )
+        val ev556 = out556.only<DmsdpEvent.MediaPlaybackStateReceived>()
+        assertEquals(true, ev556.isCanPlayNext)
+        assertEquals(false, ev556.isCanLoopMode)
+        assertEquals(2, ev556.loopMode)
+        assertEquals(true, ev556.isFavorite)
+
+        // 508 车服务发送接口与接收不伪造回包
+        val req508 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendServiceChannelDataToApp("ping").only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(508, req508.type)
+        assertEquals("""{"dataToApp":"ping"}""", req508.data.decodeToString())
+
+        // 511 共享上网协商请求与手机取消确认
+        val req511 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendNetServiceRequest(enable = true).only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(511, req511.type)
+        assertEquals("""{"service":"net","subService":"internetShare","command":0,"data":{"enable":1}}""", req511.data.decodeToString())
+        val stop511 = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 511, """{"service":"net","subService":"internetShare","command":1,"data":{"enable":0}}""".toByteArray()),
+        )
+        val reply511 = DeviceRecords.parseAll(phone.openControlFrame(stop511.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals("""{"service":"net","subService":"internetShare","command":1,"errorCode":100000}""", reply511.data.decodeToString())
+
+        // 521 息屏亮屏：能力查询回 isSupportAbility=-1，控制指令回 response=100004
+        val q521 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 521, """{"queryScreenState":"state"}""".toByteArray()))
+        val r521q = DeviceRecords.parseAll(phone.openControlFrame(q521.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals("""{"isSupportAbility":-1}""", r521q.data.decodeToString())
+        val c521 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 521, """{"deviceScreenOper":2}""".toByteArray()))
+        val r521c = DeviceRecords.parseAll(phone.openControlFrame(c521.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals("""{"response":100004}""", r521c.data.decodeToString())
+
+        // 522 摄像头拍照：能力查询与拍照指令均按官方回 errorCode=100004
+        val q522 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 522, """{"service":"photo","subService":"capability","command":0}""".toByteArray()))
+        val r522q = DeviceRecords.parseAll(phone.openControlFrame(q522.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals("""{"service":"photo","subService":"capability","command":0,"errorCode":100004}""", r522q.data.decodeToString())
+
+        // 523 virtualModem capability：按比亚迪原厂回 errorCode=100003/showCallUI=0
+        val q523 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 523, """{"service":"virtualModem","subService":"capability","command":0}""".toByteArray()))
+        val r523q = DeviceRecords.parseAll(phone.openControlFrame(q523.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals(523, r523q.type)
+        assertEquals(
+            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":0}}""",
+            r523q.data.decodeToString(),
+        )
+        assertEquals(
+            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":0}}""",
+            q523.filterIsInstance<DmsdpEvent.ControlDataHandled>().single().replyPayload,
+        )
+
+        // 561 queryRemaining：官方与比亚迪 SDK 均未查到定义，仅探针记录不编造回包
+        val q561 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 561, """{"queryRemaining":{}}""".toByteArray()))
+        val e561 = q561.only<DmsdpEvent.ControlDataHandled>()
+        assertEquals(561, e561.type)
+        assertEquals("QUERY_REMAINING_561", e561.name)
+        assertEquals("""{"queryRemaining":{}}""", e561.rawPreview)
+        assertEquals(null, e561.replyPayload)
+        assertTrue(q561.none { it is DmsdpAction.Send }, "type=561 未查到定义不应编造回包")
+
         // 其余观测通知与明确不支持/暂缓类型：均显式分类且不伪造回复
-        for (t in listOf(503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 537, 555, 556)) {
+        for (t in listOf(503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 537, 555)) {
             val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, t, "{}".toByteArray()))
             assertEquals(t, out.only<DmsdpEvent.ControlDataHandled>().type)
             assertTrue(out.none { it is DmsdpAction.Send }, "type=$t 不应伪造响应")
@@ -732,24 +854,52 @@ class ControlSessionTest {
         )
         assertEquals(100002, out529Fail.only<DmsdpEvent.AppOperationResult>().respCode)
 
-        // 532 前后台切换：手机发 Background:bool，车机回 ProjectActionResp 100000
+        // 532 双形态（ProjectAction 与 AuthorizedData，兼容嵌套与字符串化 JSON）：对照比亚迪原厂 SDK 不发 532 回包
         val out532Fg = session.feed(
             DmsdpChannel.CONTROL,
-            phone.encryptedRecord(1, 532, """{"ProjectAction":{"Background":false}}""".toByteArray()),
+            phone.encryptedRecord(1, 532, """{"ProjectAction":{"Background":false,"RespCode":"100000"}}""".toByteArray()),
         )
-        assertEquals(false, out532Fg.filterIsInstance<DmsdpEvent.ScreenCastBackgroundChanged>().single().background)
-        val reply532Fg = DeviceRecords.parseAll(phone.openControlFrame(out532Fg.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
-        assertEquals(532, reply532Fg.type)
-        assertEquals("""{"ProjectActionResp":{"RespCode":100000}}""", reply532Fg.data.decodeToString())
+        val ev532Fg = out532Fg.only<DmsdpEvent.ScreenCastBackgroundChanged>()
+        assertEquals(false, ev532Fg.background)
+        assertEquals("ProjectAction", ev532Fg.form)
+        assertEquals("100000", ev532Fg.respCode)
+        assertFalse(ev532Fg.stringified)
+        assertTrue(out532Fg.none { it is DmsdpAction.Send })
 
-        val out532Bg = session.feed(
+        val out532BgStr = session.feed(
             DmsdpChannel.CONTROL,
-            phone.encryptedRecord(1, 532, """{"ProjectAction":{"Background":true}}""".toByteArray()),
+            phone.encryptedRecord(1, 532, """{"ProjectAction":"{\"Background\":true,\"RespCode\":\"100000\"}"}""".toByteArray()),
         )
-        assertEquals(true, out532Bg.filterIsInstance<DmsdpEvent.ScreenCastBackgroundChanged>().single().background)
-        assertEquals(1, out532Bg.filterIsInstance<DmsdpAction.Send>().size)
+        val ev532BgStr = out532BgStr.only<DmsdpEvent.ScreenCastBackgroundChanged>()
+        assertEquals(true, ev532BgStr.background)
+        assertEquals("ProjectAction", ev532BgStr.form)
+        assertTrue(ev532BgStr.stringified)
+        assertTrue(out532BgStr.none { it is DmsdpAction.Send })
 
-        // 插头拔出阻断：528/529 不发，532 不回包但仍抛出事件供诊断记录
+        // AuthorizedData 对照比亚迪 DesktopSdkManager.onAuthed：Authorized=true -> finishActivity(回融合页 background=true)，false -> toHiCarActivityAuth(拉投屏页 background=false)
+        val out532AuthTrue = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 532, """{"AuthorizedData":"{\"Authorized\":true}"}""".toByteArray()),
+        )
+        val ev532AuthTrue = out532AuthTrue.only<DmsdpEvent.ScreenCastBackgroundChanged>()
+        assertEquals(true, ev532AuthTrue.background)
+        assertEquals(true, ev532AuthTrue.authorized)
+        assertEquals("AuthorizedData", ev532AuthTrue.form)
+        assertTrue(ev532AuthTrue.stringified)
+        assertTrue(out532AuthTrue.none { it is DmsdpAction.Send })
+
+        val out532AuthFalse = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 532, """{"AuthorizedData":{"Authorized":false}}""".toByteArray()),
+        )
+        val ev532AuthFalse = out532AuthFalse.only<DmsdpEvent.ScreenCastBackgroundChanged>()
+        assertEquals(false, ev532AuthFalse.background)
+        assertEquals(false, ev532AuthFalse.authorized)
+        assertEquals("AuthorizedData", ev532AuthFalse.form)
+        assertFalse(ev532AuthFalse.stringified)
+        assertTrue(out532AuthFalse.none { it is DmsdpAction.Send })
+
+        // 插头拔出阻断：528/529 不发，532 仍抛出事件供诊断记录且不回包
         plugged.clear()
         assertTrue(session.sendAppsListRequest("00010001").isEmpty())
         assertTrue(session.sendAppOperation("com.example.music").isEmpty())
@@ -794,11 +944,11 @@ class ControlSessionTest {
         assertFailsWith<IllegalArgumentException> { session.sendDrivingMode(0, allowWhenUnplugged = true) }
 
         val close514 = DeviceRecords.parseAll(
-            phone.openControlFrame(session.sendMetaDataAbilityRequest("00010001", abilityMask = 0, allowWhenUnplugged = true).only<DmsdpAction.Send>().bytes),
+            phone.openControlFrame(session.sendMetaDataAbilityRequest(abilityMask = 0, allowWhenUnplugged = true).only<DmsdpAction.Send>().bytes),
         ).single()
         assertEquals(514, close514.type)
-        assertEquals("""{"RequestAAData":0,"RequestCaller":"00010001"}""", close514.data.decodeToString())
-        assertFailsWith<IllegalArgumentException> { session.sendMetaDataAbilityRequest("00010001", abilityMask = 63, allowWhenUnplugged = true) }
+        assertEquals("""{"RequestAAData":0}""", close514.data.decodeToString())
+        assertFailsWith<IllegalArgumentException> { session.sendMetaDataAbilityRequest(abilityMask = 63, allowWhenUnplugged = true) }
 
         // 535 拔出期间收到 isSupport=true 仍缓存能力，重插即可发 isBlocking=true，拔出仅允许发 isBlocking=false 释放
         session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 535, """{"isSupport":true}""".toByteArray()))
@@ -821,5 +971,54 @@ class ControlSessionTest {
         val reply531 = DeviceRecords.parseAll(phone.openControlFrame(out531.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(531, reply531.type)
         assertEquals("""{"MessageDataResp":{"RespCode":100000,"Id":1020,"Type":2}}""", reply531.data.decodeToString())
+
+        // 524-527 官方预留：插通时探针记录前200字节且不回编造ACK；拔出后只记一条已中断，后续彻底静默
+        for (reservedType in 524..527) {
+            plugged.add(reservedType)
+            val probeOut = session.feed(
+                DmsdpChannel.CONTROL,
+                phone.encryptedRecord(1, reservedType, """{"probe":"hello_$reservedType"}""".toByteArray()),
+            )
+            val probeEv = probeOut.only<DmsdpEvent.ControlDataHandled>()
+            assertEquals(reservedType, probeEv.type)
+            assertTrue("hello_$reservedType" in probeEv.rawPreview)
+            assertTrue(probeOut.none { it is DmsdpAction.Send }, "预留通道 $reservedType 不得回编造 ACK")
+
+            plugged.remove(reservedType)
+            val firstStop = session.feed(
+                DmsdpChannel.CONTROL,
+                phone.encryptedRecord(1, reservedType, """{"probe":"blocked_1"}""".toByteArray()),
+            )
+            assertEquals(1, firstStop.filterIsInstance<DmsdpEvent.ControlDataHandled>().size)
+            assertTrue("已中断" in firstStop.only<DmsdpEvent.ControlDataHandled>().disposition)
+            val secondStop = session.feed(
+                DmsdpChannel.CONTROL,
+                phone.encryptedRecord(1, reservedType, """{"probe":"blocked_2"}""".toByteArray()),
+            )
+            assertTrue(secondStop.isEmpty(), "拔出后第二条预留报文应彻底停止日志探针")
+        }
+    }
+
+    @Test
+    fun fusionMessage531WithButtonsDefersReplyForUserDialog() {
+        val fusionConfig = DmsdpConfig(
+            host = Synthetic.host(),
+            deviceId = Synthetic.SELF_ID,
+            bluetoothMac = Synthetic.MAC,
+            localIp = Synthetic.LOCAL_IP,
+            phoneIp = Synthetic.PHONE_IP,
+            display = Synthetic.DISPLAY,
+            fusionManagement = true,
+        )
+        val (session, _) = encryptedSession(config = fusionConfig)
+        val confirm531 = """{"MessageData":{"Status":0,"Type":2,"Id":1025,"AppName":"HUAWEI HiCar","MainText":"是否允许访问手机数据？","Button1":"允许","Button2":"暂不"}}""".toByteArray()
+        val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 531, confirm531))
+        val ev = out.filterIsInstance<DmsdpEvent.MessageMetaDataReceived>().single()
+        assertEquals(1025, ev.id)
+        assertEquals("HUAWEI HiCar", ev.appName)
+        assertEquals("允许", ev.button1)
+        assertEquals("暂不", ev.button2)
+        assertFalse(ev.autoReplied)
+        assertTrue(out.filterIsInstance<DmsdpAction.Send>().isEmpty())
     }
 }

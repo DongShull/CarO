@@ -109,6 +109,37 @@ internal interface DmsdpLayer {
 
     fun sendCallAvailable(available: Boolean): List<DmsdpOutput> = emptyList()
 
+    fun sendServiceChannelInfo(
+        permission: String,
+        carBrand: String,
+        carModel: String,
+        version: String,
+    ): List<DmsdpOutput> = emptyList()
+
+    fun sendServiceChannelDataToApp(dataToApp: String): List<DmsdpOutput> = emptyList()
+
+    fun sendServiceChannelResponse(
+        sessionId: String,
+        result: String,
+        responseInfo: String = "",
+        channelInfo: String = "",
+    ): List<DmsdpOutput> = emptyList()
+
+    fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean = false): List<DmsdpOutput> = emptyList()
+
+    fun sendShortcutKey(keyCode: String, allowWhenUnplugged: Boolean = false): List<DmsdpOutput> = emptyList()
+
+    fun sendMediaControl(
+        command: String,
+        seekPositionMs: Long? = null,
+        progressPercentage: Double? = null,
+    ): List<DmsdpOutput> = emptyList()
+
+    fun sendMediaPlaybackStateQuery(
+        action: String = DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_REGISTER,
+        allowWhenUnplugged: Boolean = false,
+    ): List<DmsdpOutput> = emptyList()
+
     fun sendSensorData(
         timestampMs: Long,
         speedKmh: Int? = null,
@@ -120,7 +151,6 @@ internal interface DmsdpLayer {
     fun sendCodecBlocking(blocking: Boolean, allowWhenUnplugged: Boolean = false): List<DmsdpOutput> = emptyList()
 
     fun sendMetaDataAbilityRequest(
-        requestCaller: String,
         abilityMask: Int = DmsdpSession.META_ABILITY_DEFAULT_MASK,
         allowWhenUnplugged: Boolean = false,
     ): List<DmsdpOutput> = emptyList()
@@ -153,6 +183,7 @@ internal interface HiSightLayer {
     fun onVideoClosed(): List<HiSightOutput>
     fun feedRemoteControl(data: ByteArray, offset: Int, length: Int)
     fun onRemoteControlClosed(): List<HiSightOutput>
+    fun sendVirtualKeyEvent(actionCode: Int): HiSightOutput.Send? = null
     fun sendInput(input: HiSightInput): List<HiSightOutput>
     fun keepAlive(wallClockMillis: Long): List<HiSightOutput> = emptyList()
     fun requestRecovery(wallClockMillis: Long): List<HiSightOutput> = emptyList()
@@ -208,6 +239,27 @@ internal class ProductionLayers(
             override fun sendNavFocusPolicy(policy: Int) = session.sendNavFocusPolicy(policy)
             override fun sendNavFocus(navFocus: String) = session.sendNavFocus(navFocus)
             override fun sendCallAvailable(available: Boolean) = session.sendCallAvailable(available)
+            override fun sendServiceChannelInfo(
+                permission: String,
+                carBrand: String,
+                carModel: String,
+                version: String,
+            ) = session.sendServiceChannelInfo(permission, carBrand, carModel, version)
+            override fun sendServiceChannelDataToApp(dataToApp: String) = session.sendServiceChannelDataToApp(dataToApp)
+            override fun sendServiceChannelResponse(
+                sessionId: String,
+                result: String,
+                responseInfo: String,
+                channelInfo: String,
+            ) = session.sendServiceChannelResponse(sessionId, result, responseInfo, channelInfo)
+            override fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean) =
+                session.sendNetServiceRequest(enable, allowWhenUnplugged)
+            override fun sendShortcutKey(keyCode: String, allowWhenUnplugged: Boolean) =
+                session.sendShortcutKey(keyCode, allowWhenUnplugged)
+            override fun sendMediaControl(command: String, seekPositionMs: Long?, progressPercentage: Double?) =
+                session.sendMediaControl(command, seekPositionMs, progressPercentage)
+            override fun sendMediaPlaybackStateQuery(action: String, allowWhenUnplugged: Boolean) =
+                session.sendMediaPlaybackStateQuery(action, allowWhenUnplugged)
             override fun sendSensorData(
                 timestampMs: Long,
                 speedKmh: Int?,
@@ -218,10 +270,9 @@ internal class ProductionLayers(
             override fun sendCodecBlocking(blocking: Boolean, allowWhenUnplugged: Boolean) =
                 session.sendCodecBlocking(blocking, allowWhenUnplugged)
             override fun sendMetaDataAbilityRequest(
-                requestCaller: String,
                 abilityMask: Int,
                 allowWhenUnplugged: Boolean,
-            ) = session.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged)
+            ) = session.sendMetaDataAbilityRequest(abilityMask, allowWhenUnplugged)
             override fun sendAppsListRequest(requestCaller: String, requestData: String, requestCode: Int?) =
                 session.sendAppsListRequest(requestCaller, requestData, requestCode)
             override fun sendAppOperation(appPackage: String, action: String) =
@@ -246,6 +297,7 @@ internal class ProductionLayers(
             override fun feedRemoteControl(data: ByteArray, offset: Int, length: Int) =
                 receiver.feedRemoteControl(data, offset, length)
             override fun onRemoteControlClosed() = receiver.onRemoteControlClosed()
+            override fun sendVirtualKeyEvent(actionCode: Int) = receiver.sendVirtualKeyEvent(actionCode)
             override fun sendInput(input: HiSightInput) = receiver.sendInput(input)
             override fun keepAlive(wallClockMillis: Long) = receiver.keepAlive(wallClockMillis)
             override fun requestRecovery(wallClockMillis: Long) = receiver.requestRecovery(wallClockMillis)

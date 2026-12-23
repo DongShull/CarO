@@ -44,6 +44,8 @@ class HiSightConfig(
     val deviceType: Int = 4,
     /** 仅融合档兜底启用：在零帧停流期间手机重复触发 SETUP 时重置媒体通道并重新走 SETUP/PLAY；经典/镜像恒关。 */
     val allowZeroFrameSetupRenegotiation: Boolean = false,
+    /** 可选的 HiCar 550 虚拟键，独立于普通 Android 键码。 */
+    val virtualKeyInput: Boolean = false,
 ) {
     init {
         for ((name, value) in listOf(

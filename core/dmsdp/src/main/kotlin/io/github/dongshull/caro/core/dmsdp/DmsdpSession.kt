@@ -7,10 +7,12 @@ import io.github.dongshull.caro.core.dmsdp.audio.CarAudioFocus
 import io.github.dongshull.caro.core.dmsdp.audio.MicStreamListener
 import io.github.dongshull.caro.core.dmsdp.audio.PhoneAudioFocus
 import io.github.dongshull.caro.core.dmsdp.audio.PhoneStateMessages
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import java.security.SecureRandom
 
@@ -100,6 +102,12 @@ class DmsdpSession(
 
     /** 手机是否经 535(CODEC_ABILITY) 宣告支持动态调帧（仅 true 时允许上报 isBlocking）。 */
     private var codecAbilitySupported = false
+
+    /** 最近一次 515 音频元数据的 (Name, Artist, Status)，用于仅 ElapsedTime 变化时静默。 */
+    private var lastMedia515Key: Triple<String?, String?, Int?>? = null
+
+    /** 524-527 官方预留项在拔出后是否已记过唯一一条「已中断」日志（重插后再拔出可重新记一次）。 */
+    private val reservedProbeInterruptedLogged = HashSet<Int>()
 
     /** 下一次希望被 [onTick] 调用的时间；null 表示目前没有定时任务。 */
     val nextTickAtMillis: Long?
@@ -332,21 +340,19 @@ class DmsdpSession(
     }
 
     /**
-     * 向 HiCar 手机发送 514 元数据能力请求（控制通道 module 1，type 514，`{"RequestAAData":<bitmask>,"RequestCaller":"<fullModel>"}`）。
-     * 位定义：Bit1(1)=MEDIA, Bit2(2)=CALL, Bit3(4)=NAVIGATION, Bit4(8)=CALENDAR, Bit5(16)=WEATHER, Bit6(32)=INTELLIGENT；0 表示关闭全部元数据请求。
+     * 向 HiCar 手机发送 514 元数据能力请求（控制通道 module 1，type 514，`{"RequestAAData":<bitmask>}`，不带 RequestCaller，与比亚迪原厂抓包一致）。
+     * 荣耀/华为手机侧位定义：Bit1(1)=MEDIA, Bit2(2)=CALL, Bit3(4)=NAVIGATION, Bit4(8)=CALENDAR, Bit5(16)=WEATHER, Bit6(32)=INTELLIGENT, Bit7(64)=IOT；
+     * 默认 1（仅媒体原厂），可选 63（全请），0 表示关闭全部元数据请求。
      * [allowWhenUnplugged] 仅允许在 [abilityMask] == 0 时生效，用于 514 熔断拔出前通知手机停止推送。
      */
     fun sendMetaDataAbilityRequest(
-        requestCaller: String,
         abilityMask: Int = META_ABILITY_DEFAULT_MASK,
         allowWhenUnplugged: Boolean = false,
     ): List<DmsdpOutput> {
-        require(requestCaller.isNotBlank()) { "RequestCaller 不能为空" }
         require(abilityMask >= 0) { "RequestAAData 掩码不能为负: $abilityMask" }
         if (allowWhenUnplugged) require(abilityMask == 0) { "514 拔出放行仅允许发送 RequestAAData=0" }
         if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
-        val escaped = requestCaller.replace("\\", "\\\\").replace("\"", "\\\"")
-        val payload = """{"RequestAAData":$abilityMask,"RequestCaller":"$escaped"}""".toByteArray(Charsets.UTF_8)
+        val payload = """{"RequestAAData":$abilityMask}""".toByteArray(Charsets.UTF_8)
         val out = Outputs()
         sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_META_DATA_ABILITY, payload, out, allowWhenUnplugged = allowWhenUnplugged)
         return out.list
@@ -455,6 +461,149 @@ class DmsdpSession(
         val payload = """{"isCallAvailable":$available}""".toByteArray(Charsets.UTF_8)
         val out = Outputs()
         sendRecord(PhoneStateMessages.MODULE_CONTROL, PhoneStateMessages.TYPE_CALL_STATE, payload, out)
+        return out.list
+    }
+
+    /**
+     * 508 SERVICE_CHANNEL：车服务通道上报权限信息（车→手）。
+     * 来源：docs/huawei-hicar/02-types-2-509.md（vehicle-service-access-0000001199330039）及华为开发者文档《车服务通道》。
+     */
+    fun sendServiceChannelInfo(
+        permission: String,
+        carBrand: String,
+        carModel: String,
+        version: String,
+    ): List<DmsdpOutput> {
+        require(permission.isNotBlank()) { "serviceInfo.permission 不能为空" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = (
+            """{"serviceInfo":{"permission":${JsonPrimitive(permission)},""" +
+                """"carBrand":${JsonPrimitive(carBrand)},""" +
+                """"carModel":${JsonPrimitive(carModel)},""" +
+                """"version":${JsonPrimitive(version)}}}"""
+            ).toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SERVICE_CHANNEL, payload, out)
+        return out.list
+    }
+
+    /** 508 SERVICE_CHANNEL：车机向手机侧车服务应用发送自定义字符串数据（`{"dataToApp":"..."}`）。 */
+    fun sendServiceChannelDataToApp(dataToApp: String): List<DmsdpOutput> {
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = """{"dataToApp":${JsonPrimitive(dataToApp)}}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SERVICE_CHANNEL, payload, out)
+        return out.list
+    }
+
+    /**
+     * 508 SERVICE_CHANNEL：回复手机侧车服务自定义通道请求（`responseService`）。
+     * 来源：华为开发者文档《车服务通道》（已核实 result="accept" 示例结构）。
+     */
+    fun sendServiceChannelResponse(
+        sessionId: String,
+        result: String,
+        responseInfo: String = "",
+        channelInfo: String = "",
+    ): List<DmsdpOutput> {
+        require(sessionId.isNotBlank()) { "sessionId 不能为空" }
+        require(result.isNotBlank()) { "result 不能为空" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = (
+            """{"responseService":{"responseInfo":${JsonPrimitive(responseInfo)},""" +
+                """"channelInfo":${JsonPrimitive(channelInfo)},""" +
+                """"result":${JsonPrimitive(result)},""" +
+                """"sessionId":${JsonPrimitive(sessionId)}}}"""
+            ).toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SERVICE_CHANNEL, payload, out)
+        return out.list
+    }
+
+    /**
+     * 511 NET_SERVICE：车机向手机发起或停止共享上网协商（控制通道 module 1，type 511）。
+     * 来源：华为开发者联盟《HUAWEI HiCar SDK API 参考 - 共享上网》（DATA_TYPE_NET_SERVICE=511）。
+     * 载荷：`{"service":"net","subService":"internetShare","command":0,"data":{"enable":1|0}}`。
+     * 注意：CarO 仅走协议协商与日志观测，严禁改动车机系统路由或热点配置。
+     * [allowWhenUnplugged] 仅允许在 [enable] == false 时生效，用于拔出时通知手机停止共享上网。
+     */
+    fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean = false): List<DmsdpOutput> {
+        if (allowWhenUnplugged) require(!enable) { "511 拔出放行仅允许发送 enable=0" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val enableInt = if (enable) 1 else 0
+        val payload = """{"service":"net","subService":"internetShare","command":0,"data":{"enable":$enableInt}}"""
+            .toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_NET_SERVICE, payload, out, allowWhenUnplugged = allowWhenUnplugged)
+        return out.list
+    }
+
+    /**
+     * 509 KEYCODE：向 HiCar 手机发送物理快捷键指令（控制通道 module 1，type 509，`{"KEYCODE":"NAVIGATION"|"TEL"|"MEDIA"|"BACK"}`）。
+     * 来源：docs/huawei-hicar/02-types-2-509.md（华为官方文档 physical-shortcut-key-0000001153290432）。
+     * 仅在 509 插头连通时由 [sendRecord] 放行，与现有 HiSight UIBC 按键通道并行，不替代 UIBC。
+     */
+    fun sendShortcutKey(keyCode: String, allowWhenUnplugged: Boolean = false): List<DmsdpOutput> {
+        require(keyCode in VALID_SHORTCUT_KEYCODES) { "非法 509 快捷键: $keyCode" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = """{"KEYCODE":"$keyCode"}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_KEYCODE, payload, out, allowWhenUnplugged = allowWhenUnplugged)
+        return out.list
+    }
+
+    /**
+     * 555 MEDIA_CONTROL：向 HiCar 手机发送媒体控制指令（控制通道 module 1，type 555，HarmonyOS 4.0+ / HiCar 14.2.0.380+）。
+     * 来源：华为开发者联盟《HUAWEI HiCar SDK API 参考 - 媒体控制指令》（DATA_TYPE_MEDIA_CONTROL=555）。
+     * command 枚举：play / pause / playNext / playPrevious / setLoopMode / seekTo / toggleFavorite；
+     * seekTo 支持 parameter.mediaSeekToPosition(ms) 或 parameter.progressPercentage(0.0..100.0)。
+     */
+    fun sendMediaControl(
+        command: String,
+        seekPositionMs: Long? = null,
+        progressPercentage: Double? = null,
+    ): List<DmsdpOutput> {
+        require(command in VALID_MEDIA_CONTROL_COMMANDS) { "非法 555 媒体控制命令: $command" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val paramJson = when {
+            command == "seekTo" && seekPositionMs != null -> """{"mediaSeekToPosition":$seekPositionMs}"""
+            command == "seekTo" && progressPercentage != null -> """{"progressPercentage":$progressPercentage}"""
+            else -> "{}"
+        }
+        val payload = """{"command":"$command","parameter":$paramJson}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MEDIA_CONTROL, payload, out)
+        return out.list
+    }
+
+    /**
+     * 556 MEDIA_PLAYBACK_STATE：向 HiCar 手机注册/查询或取消监听媒体播放状态及支持的播控指令（控制通道 module 1，type 556）。
+     * 来源：华为开发者联盟《HUAWEI HiCar SDK API 参考 - 获取媒体播放状态及支持的播控指令》（DATA_TYPE_MEDIA_PLAYBACK_STATE=556）。
+     * 载荷：`{"MediaDataReq":{"action":"registerMediaControlCommandChange"|"unregisterMediaControlCommandChange"}}`。
+     * [allowWhenUnplugged] 仅允许用于拔出时发送 unregisterMediaControlCommandChange。
+     */
+    fun sendMediaPlaybackStateQuery(
+        action: String = MEDIA_PLAYBACK_STATE_ACTION_REGISTER,
+        allowWhenUnplugged: Boolean = false,
+    ): List<DmsdpOutput> {
+        require(action == MEDIA_PLAYBACK_STATE_ACTION_REGISTER || action == MEDIA_PLAYBACK_STATE_ACTION_UNREGISTER) {
+            "非法 556 动作: $action"
+        }
+        if (allowWhenUnplugged) {
+            require(action == MEDIA_PLAYBACK_STATE_ACTION_UNREGISTER) {
+                "556 拔出放行仅允许发送 $MEDIA_PLAYBACK_STATE_ACTION_UNREGISTER"
+            }
+        }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = """{"MediaDataReq":{"action":"$action"}}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(
+            PhoneStateMessages.MODULE_CONTROL,
+            TYPE_MEDIA_PLAYBACK_STATE,
+            payload,
+            out,
+            allowWhenUnplugged = allowWhenUnplugged,
+        )
         return out.list
     }
 
@@ -728,7 +877,10 @@ class DmsdpSession(
     }
 
     private fun onDeviceRecord(record: DeviceRecord, nowMillis: Long, out: Outputs) {
-        if (record.module == PhoneStateMessages.MODULE_CONTROL) {
+        if (record.module == PhoneStateMessages.MODULE_CONTROL &&
+            record.type != TYPE_MEDIA_METADATA &&
+            record.type !in RESERVED_UNSPECIFIED_TYPES
+        ) {
             config.traceHiCar("RX module=1 type=${record.type} bytes=${record.data.size} payload=${record.data.decodeToString()}")
         }
         val deviceData = record.type == DeviceMessageHandler.TYPE_DEVICE_DATA
@@ -839,24 +991,116 @@ class DmsdpSession(
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_SCREEN_CAST_AUTHORIZED -> {
                 val event = parseScreenCastBackground(record.data)
-                if (config.isDataTypePlugged(TYPE_SCREEN_CAST_AUTHORIZED)) {
-                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SCREEN_CAST_AUTHORIZED, PROJECT_ACTION_RESP_OK, out)
-                }
+                // 对照比亚迪 PhoneCar-SongPlus SDK（HiCarService$HiCarListener.onDataReceive 0x003b-0x003f 与
+                // HicarDesktopSdk$1.onDataReceive 0x00d7-0x0144，全量 5 个 dex 与 lib/*.so 中 ProjectActionResp=0 次）：
+                // 原厂收到 532 仅解析并回调 onAuthed(flag)，不向手机发送 532 回包。
+                config.traceHiCar(
+                    "532 RX form=${event.form ?: "unknown"} stringified=${event.stringified} " +
+                        "background=${event.background} authorized=${event.authorized} respCode=${event.respCode ?: "-"} " +
+                        "payload=${event.rawPreview} -> 按原厂SDK不回532应答",
+                )
                 out.event(event)
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MESSAGE_META_DATA -> {
-                val event = parseMessageMetaData(record.data)
-                if (config.isDataTypePlugged(TYPE_MESSAGE_META_DATA)) {
-                    val reply = buildMessageDataResp(event.id, event.msgType)
+                val parsed = parseMessageMetaData(record.data)
+                val plugged = config.isDataTypePlugged(TYPE_MESSAGE_META_DATA)
+                val needsFusionConfirm = config.fusionManagement &&
+                    parsed.msgType == 2 &&
+                    parsed.status != 1 &&
+                    (parsed.button1 != null || parsed.button2 != null || parsed.button3 != null)
+                val autoReplied = plugged && !needsFusionConfirm
+                if (autoReplied) {
+                    val reply = buildMessageDataResp(parsed.id, parsed.msgType)
                     sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MESSAGE_META_DATA, reply, out)
                 }
-                out.event(event)
+                out.event(
+                    DmsdpEvent.MessageMetaDataReceived(
+                        msgType = parsed.msgType,
+                        status = parsed.status,
+                        id = parsed.id,
+                        title = parsed.title,
+                        rawPreview = parsed.rawPreview,
+                        appName = parsed.appName,
+                        mainText = parsed.mainText,
+                        subText = parsed.subText,
+                        optText = parsed.optText,
+                        appPackage = parsed.appPackage,
+                        button1 = parsed.button1,
+                        button2 = parsed.button2,
+                        button3 = parsed.button3,
+                        autoReplied = autoReplied,
+                    ),
+                )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_FOREGROUND_APP -> {
-                if (config.isDataTypePlugged(TYPE_FOREGROUND_APP)) {
-                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_FOREGROUND_APP, FOREGROUND_APP_RESP_OK, out)
+                val parsed = parseForegroundApp(record.data)
+                val plugged = config.isDataTypePlugged(TYPE_FOREGROUND_APP)
+                // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.response533(boolean)：
+                // RespCode 必须为字符串 "100000"（成功）或 "-100000"（失败），非整数。
+                val valid = parsed.status != null || parsed.appType != null || parsed.appName != null
+                val replyBytes = if (plugged) {
+                    if (valid) FOREGROUND_APP_RESP_OK else FOREGROUND_APP_RESP_FAIL
+                } else null
+                if (replyBytes != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_FOREGROUND_APP, replyBytes, out)
                 }
-                out.event(parseForegroundApp(record.data))
+                val replyText = replyBytes?.decodeToString()
+                config.traceHiCar(
+                    "533 RX payload=${parsed.rawPreview} -> status=${parsed.status} appType=${parsed.appType} appName=${parsed.appName} " +
+                        "-> TX=${replyText ?: "BLOCKED(插头断开)"}",
+                )
+                out.event(
+                    DmsdpEvent.ForegroundAppUpdated(
+                        status = parsed.status,
+                        appType = parsed.appType,
+                        appName = parsed.appName,
+                        rawPreview = parsed.rawPreview,
+                        replyPayload = replyText,
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_NAV_RELAY_542 -> {
+                val parsed = parseNavRelay542(record.data)
+                val plugged = config.isDataTypePlugged(TYPE_NAV_RELAY_542)
+                // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.responseMapHandoff (0x1699e0)：
+                // 回复 module=1 type=542 {"errorCode":"100000"}（字符串 "100000"）。
+                val replyBytes = if (plugged) NAV_RELAY_RESP_OK else null
+                if (replyBytes != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_NAV_RELAY_542, replyBytes, out)
+                }
+                val replyText = replyBytes?.decodeToString()
+                config.traceHiCar(
+                    "542 RX payload=${parsed.rawPreview} -> address=${parsed.address ?: "-"} lat=${parsed.latitude} lng=${parsed.longitude} " +
+                        "-> TX=${replyText ?: "BLOCKED(插头断开)"}",
+                )
+                out.event(
+                    DmsdpEvent.NavRelayReceived(
+                        address = parsed.address,
+                        latitude = parsed.latitude,
+                        longitude = parsed.longitude,
+                        rawPreview = parsed.rawPreview,
+                        replyPayload = replyText,
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_RESET_SDK_DATA_545 -> {
+                val plugged = config.isDataTypePlugged(TYPE_RESET_SDK_DATA_545)
+                val rawFull = record.data.decodeToString()
+                // 对照华为 SDK DmsdpAdapter.dataReceive (0x47ec96-0x47ecd0)：545 触发 handleResetSdkData()，无回包。
+                val disposition = if (plugged) {
+                    "收到545重置SDK数据，通知清理528列表与图标缓存并刷新（原厂无回包）"
+                } else {
+                    "插头已拔出(阻断545缓存清理)"
+                }
+                config.traceHiCar("545 RX payload=$rawFull -> $disposition")
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_RESET_SDK_DATA_545,
+                        "RESET_SDK_DATA",
+                        disposition,
+                        rawFull,
+                    ),
+                )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CODEC_ABILITY -> {
                 val event = parseCodecAbility(record.data)
@@ -915,6 +1159,223 @@ class DmsdpSession(
                     ),
                 )
             }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_SERVICE_CHANNEL -> {
+                val plugged = config.isDataTypePlugged(TYPE_SERVICE_CHANNEL)
+                val preview = sanitizePreview(record.data)
+                val parsed = describeServiceChannel508(record.data)
+                val disposition = if (plugged) {
+                    "已记录508报文($parsed)，缺车企后台鉴权且官方未明示拒绝码，不伪造回包"
+                } else {
+                    "插头已拔出(阻断508处理，$parsed)"
+                }
+                out.event(DmsdpEvent.ControlDataHandled(TYPE_SERVICE_CHANNEL, "SERVICE_CHANNEL", disposition, preview))
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_NET_SERVICE -> {
+                val plugged = config.isDataTypePlugged(TYPE_NET_SERVICE)
+                val preview = sanitizePreview(record.data)
+                val parsed = parseNetService511(record.data)
+                val reply = if (plugged && parsed.command == 1) NET_SERVICE_STOP_ACK_OK else null
+                if (reply != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_NET_SERVICE, reply, out)
+                }
+                val disposition = when {
+                    !plugged -> "插头已拔出(阻断511协商，${parsed.summary})"
+                    reply != null -> "收到手机停止共享上网(${parsed.summary})，已回errorCode=100000（未改车机路由/热点）"
+                    else -> "收到511协商回包(${parsed.summary}，不改车机路由/热点配置)"
+                }
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_NET_SERVICE,
+                        "NET_SERVICE",
+                        disposition,
+                        preview,
+                        reply?.decodeToString(),
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_OPERATE_SCREEN -> {
+                val plugged = config.isDataTypePlugged(TYPE_OPERATE_SCREEN)
+                val preview = sanitizePreview(record.data)
+                val request = try {
+                    JsonCodec.parseObject(record.data.decodeToString(), "521息屏亮屏")
+                } catch (_: MalformedMessageException) { null }
+                val hasQuery = request != null && "queryScreenState" in request
+                val oper = (request?.get("deviceScreenOper") as? JsonPrimitive)?.intOrNull
+                val response = when {
+                    !plugged -> null
+                    hasQuery -> OPERATE_SCREEN_UNSUPPORTED_RESP
+                    oper != null -> OPERATE_SCREEN_FAIL_RESP
+                    else -> null
+                }
+                if (response != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_OPERATE_SCREEN, response, out)
+                }
+                val disposition = when {
+                    !plugged -> "插头已拔出(阻断521回复)"
+                    hasQuery -> "收到521能力查询，车机无系统电源息屏权限，已按官方回 isSupportAbility=-1"
+                    oper != null -> "收到521屏幕控制指令(deviceScreenOper=$oper)，无系统电源权限，已回 response=100004"
+                    else -> "收到521未知结构报文，未编造回复"
+                }
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_OPERATE_SCREEN,
+                        "OPERATE_SCREEN",
+                        disposition,
+                        preview,
+                        response?.decodeToString(),
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_TAKE_PICTURE -> {
+                val plugged = config.isDataTypePlugged(TYPE_TAKE_PICTURE)
+                val preview = sanitizePreview(record.data)
+                val request = try {
+                    JsonCodec.parseObject(record.data.decodeToString(), "522摄像头拍照")
+                } catch (_: MalformedMessageException) { null }
+                val cmd = (request?.get("command") as? JsonPrimitive)?.intOrNull
+                val cameraPos = ((request?.get("data") as? JsonObject)?.get("camera") as? JsonObject)
+                    ?.get("position")?.let { (it as? JsonPrimitive)?.intOrNull }
+                val response = when {
+                    !plugged -> null
+                    cmd == 0 -> TAKE_PICTURE_CAPABILITY_UNSUPPORTED_RESP
+                    cmd == 1 -> TAKE_PICTURE_CMD_UNSUPPORTED_RESP
+                    else -> null
+                }
+                if (response != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_TAKE_PICTURE, response, out)
+                }
+                val disposition = when {
+                    !plugged -> "插头已拔出(阻断522回复)"
+                    cmd == 0 -> "收到522拍照能力查询，全景摄像头功能已按用户要求移除，已回 errorCode=100004"
+                    cmd == 1 -> "收到522拍照指令(position=${cameraPos ?: "-"})，摄像头功能已移除，已回 errorCode=100004"
+                    else -> "收到522未知结构报文，未编造回复"
+                }
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_TAKE_PICTURE,
+                        "TAKE_PICTURE",
+                        disposition,
+                        preview,
+                        response?.decodeToString(),
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_VIRTUAL_MODEM -> {
+                val plugged = config.isDataTypePlugged(TYPE_VIRTUAL_MODEM)
+                val rawFull = record.data.decodeToString()
+                val request = try {
+                    JsonCodec.parseObject(rawFull, "523虚拟调制解调器")
+                } catch (_: MalformedMessageException) { null }
+                val service = (request?.get("service") as? JsonPrimitive)?.contentOrNull
+                val subService = (request?.get("subService") as? JsonPrimitive)?.contentOrNull
+                val isCapability = service == "virtualModem" && subService == "capability"
+                val response = if (plugged && isCapability) VIRTUAL_MODEM_UNSUPPORTED_RESP else null
+                if (response != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VIRTUAL_MODEM, response, out)
+                }
+                val responseText = response?.decodeToString()
+                val disposition = when {
+                    !plugged -> "插头已拔出(阻断523回复)"
+                    isCapability -> "收到523 virtualModem capability，按比亚迪原厂回 errorCode=100003/showCallUI=0"
+                    else -> "收到523非capability报文，未编造回复"
+                }
+                config.traceHiCar("523 RX payload=$rawFull -> TX payload=${responseText ?: "无"} ($disposition)")
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_VIRTUAL_MODEM,
+                        "VIRTUAL_MODEM",
+                        disposition,
+                        rawFull,
+                        responseText,
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_KEYCODE -> {
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_KEYCODE,
+                        "KEYCODE",
+                        "收到手机509回包",
+                        sanitizePreview(record.data),
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MEDIA_CONTROL -> {
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_MEDIA_CONTROL,
+                        "MEDIA_CONTROL",
+                        "收到手机555回包",
+                        sanitizePreview(record.data),
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MEDIA_PLAYBACK_STATE -> {
+                out.event(parseMediaPlaybackState(record.data))
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type in RESERVED_UNSPECIFIED_TYPES -> {
+                if (config.isDataTypePlugged(record.type)) {
+                    reservedProbeInterruptedLogged.remove(record.type)
+                    val head200 = previewFirst200Bytes(record.data)
+                    config.traceHiCar(
+                        "RX 预留探针 module=${record.module} type=${record.type} len=${record.data.size} head200=$head200",
+                    )
+                    out.event(
+                        DmsdpEvent.ControlDataHandled(
+                            record.type,
+                            "RESERVED_${record.type}",
+                            "华为官方预留、无定义（仅探针记录，不回编造ACK，len=${record.data.size}B）",
+                            head200,
+                        ),
+                    )
+                } else if (reservedProbeInterruptedLogged.add(record.type)) {
+                    config.traceHiCar(
+                        "RX 预留探针已中断 module=${record.module} type=${record.type}（插头已拔出，停止日志探针）",
+                    )
+                    out.event(
+                        DmsdpEvent.ControlDataHandled(
+                            record.type,
+                            "RESERVED_${record.type}",
+                            "已中断（插头已拔出，停止日志探针）",
+                            "",
+                        ),
+                    )
+                }
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_QUERY_REMAINING_561 -> {
+                if (config.isDataTypePlugged(TYPE_QUERY_REMAINING_561)) {
+                    reservedProbeInterruptedLogged.remove(TYPE_QUERY_REMAINING_561)
+                    val rawFull = record.data.decodeToString()
+                    val keys = try {
+                        JsonCodec.parseObject(rawFull, "561探针").keys.joinToString(",")
+                    } catch (_: MalformedMessageException) {
+                        "non-json"
+                    }
+                    config.traceHiCar(
+                        "561 RX 探针 module=${record.module} type=561 len=${record.data.size} keys=[$keys] payload=$rawFull -> 官方未公开定义/SDK未查到，仅探针记录不编造回包",
+                    )
+                    out.event(
+                        DmsdpEvent.ControlDataHandled(
+                            TYPE_QUERY_REMAINING_561,
+                            "QUERY_REMAINING_561",
+                            "官方未公开定义/SDK未查到，仅探针记录不编造回包(len=${record.data.size}B,keys=$keys)",
+                            rawFull,
+                        ),
+                    )
+                } else if (reservedProbeInterruptedLogged.add(TYPE_QUERY_REMAINING_561)) {
+                    config.traceHiCar(
+                        "561 RX 探针已中断 module=${record.module} type=561（插头已拔出，停止日志探针）",
+                    )
+                    out.event(
+                        DmsdpEvent.ControlDataHandled(
+                            TYPE_QUERY_REMAINING_561,
+                            "QUERY_REMAINING_561",
+                            "已中断（插头已拔出，停止日志探针）",
+                            "",
+                        ),
+                    )
+                }
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type in OBSERVED_NOTIFY_TYPES -> {
                 val label = OBSERVED_NOTIFY_TYPES.getValue(record.type)
                 out.event(DmsdpEvent.ControlDataHandled(record.type, label, "已接收通知", record.data.decodeToString()))
@@ -927,11 +1388,21 @@ class DmsdpSession(
                 record.type == TYPE_MEDIA_METADATA -> {
                 val parsed = parseMediaMetadata(record.data)
                 if (parsed != null) {
+                    if (!parsed.silentElapsedOnly) {
+                        config.traceHiCar("RX module=${record.module} type=${record.type} bytes=${record.data.size} payload=${record.data.decodeToString()}")
+                    }
                     if (config.isDataTypePlugged(TYPE_MEDIA_METADATA)) {
-                        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MEDIA_METADATA, MEDIA_DATA_RESP_OK, out)
+                        sendRecord(
+                            PhoneStateMessages.MODULE_CONTROL,
+                            TYPE_MEDIA_METADATA,
+                            MEDIA_DATA_RESP_OK,
+                            out,
+                            silentTrace = parsed.silentElapsedOnly,
+                        )
                     }
                     parsed.event?.let { out.event(it) }
                 } else {
+                    config.traceHiCar("RX module=${record.module} type=${record.type} bytes=${record.data.size} payload=${record.data.decodeToString()}")
                     out.event(DmsdpEvent.UnhandledDeviceData(record.module, record.type, record.data))
                 }
             }
@@ -994,6 +1465,7 @@ class DmsdpSession(
         data: ByteArray,
         out: Outputs,
         allowWhenUnplugged: Boolean = false,
+        silentTrace: Boolean = false,
     ) {
         if (module == PhoneStateMessages.MODULE_CONTROL && !allowWhenUnplugged && !config.isDataTypePlugged(type)) {
             config.traceHiCar("BLOCKED module=1 type=$type bytes=${data.size}")
@@ -1001,10 +1473,9 @@ class DmsdpSession(
         }
         val record = DeviceRecords.encode(module, type, data)
         out.send(DmsdpChannel.CONTROL, sealControlFrame(record))
-        if (module == PhoneStateMessages.MODULE_CONTROL) {
+        if (module == PhoneStateMessages.MODULE_CONTROL && !silentTrace) {
             val payload = when (type) {
                 TYPE_BRAND_ICON_DATA -> "PNG"
-                TYPE_META_DATA_ABILITY -> "RequestAAData/RequestCaller（身份字段不落日志）"
                 else -> data.decodeToString()
             }
             val tag = if (allowWhenUnplugged) "TX(拔出释放)" else "TX"
@@ -1076,21 +1547,104 @@ class DmsdpSession(
         }
     }
 
+    /**
+     * 解析 532 双形态（对照比亚迪 PhoneCar-SongPlus SDK `HicarDesktopSdk$1.onDataReceive` 0x00d7-0x0144 与
+     * `DesktopSdkManager.onAuthed(boolean)` 0x1658e4-0x165936）：
+     * 1) `AuthorizedData`（嵌套对象或字符串化 JSON）：
+     *    - `Authorized == true` -> `onAuthed(true)` -> `finishActivity()`（已授权/回融合页，即 `background = true`）
+     *    - `Authorized == false` -> `onAuthed(false)` -> `toHiCarActivityAuth()`（未授权/拉投屏页，即 `background = false`）
+     * 2) `ProjectAction`（嵌套对象或字符串化 JSON，含 `Background` 与可选 `RespCode`）：
+     *    - `Background == true` -> `onAuthed(true)` -> `finishActivity()`（切后台回融合页，`background = true`）
+     *    - `Background == false` -> `onAuthed(false)` -> `toHiCarActivityAuth()`（拉前台投屏页，`background = false`）
+     */
     private fun parseScreenCastBackground(data: ByteArray): DmsdpEvent.ScreenCastBackgroundChanged {
         val raw = sanitizePreview(data)
         return try {
             val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "532融合前后台切换")
-            val nested = (root["ProjectAction"] as? JsonObject)
-                ?: (root["projectAction"] as? JsonObject)
-                ?: root
-            val background = (nested["Background"] as? JsonPrimitive)?.booleanOrNull
-                ?: (nested["background"] as? JsonPrimitive)?.booleanOrNull
-                ?: (root["Background"] as? JsonPrimitive)?.booleanOrNull
-                ?: (root["background"] as? JsonPrimitive)?.booleanOrNull
-            DmsdpEvent.ScreenCastBackgroundChanged(background, raw)
+            val authorizedEntry = extractJsonObjectField(root, "AuthorizedData", "authorizedData")
+            if (authorizedEntry != null) {
+                val (authObj, stringified) = authorizedEntry
+                val authorized = parseLooseBoolean(authObj["Authorized"] ?: authObj["authorized"])
+                return DmsdpEvent.ScreenCastBackgroundChanged(
+                    background = authorized,
+                    rawPreview = raw,
+                    form = "AuthorizedData",
+                    authorized = authorized,
+                    stringified = stringified,
+                )
+            }
+            val actionEntry = extractJsonObjectField(root, "ProjectAction", "projectAction")
+            if (actionEntry != null) {
+                val (actObj, stringified) = actionEntry
+                val background = parseLooseBoolean(actObj["Background"] ?: actObj["background"])
+                val respCode = ((actObj["RespCode"] ?: actObj["respCode"] ?: root["RespCode"] ?: root["respCode"]) as? JsonPrimitive)
+                    ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                return DmsdpEvent.ScreenCastBackgroundChanged(
+                    background = background,
+                    rawPreview = raw,
+                    form = "ProjectAction",
+                    respCode = respCode,
+                    stringified = stringified,
+                )
+            }
+            val flatAuthorized = parseLooseBoolean(root["Authorized"] ?: root["authorized"])
+            val flatBackground = parseLooseBoolean(root["Background"] ?: root["background"])
+            val respCode = ((root["RespCode"] ?: root["respCode"]) as? JsonPrimitive)
+                ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            when {
+                flatAuthorized != null -> DmsdpEvent.ScreenCastBackgroundChanged(
+                    background = flatAuthorized,
+                    rawPreview = raw,
+                    form = "AuthorizedData",
+                    authorized = flatAuthorized,
+                )
+                flatBackground != null -> DmsdpEvent.ScreenCastBackgroundChanged(
+                    background = flatBackground,
+                    rawPreview = raw,
+                    form = "ProjectAction",
+                    respCode = respCode,
+                )
+                else -> DmsdpEvent.ScreenCastBackgroundChanged(null, raw, respCode = respCode)
+            }
         } catch (_: MalformedMessageException) {
             DmsdpEvent.ScreenCastBackgroundChanged(null, raw)
         }
+    }
+
+    /** 兼容嵌套 JsonObject 与字符串化 JSON（对应 fastjson `JSONObject.parseObject(root.getString(key))`）。 */
+    private fun extractJsonObjectField(root: JsonObject, vararg keys: String): Pair<JsonObject, Boolean>? {
+        for (key in keys) {
+            val elem = root[key] ?: continue
+            when (elem) {
+                is JsonObject -> return elem to false
+                is JsonPrimitive -> {
+                    if (!elem.isString) continue
+                    val inner = elem.content.trim()
+                    if (!inner.startsWith("{")) continue
+                    val parsed = try {
+                        JsonCodec.parseObject(inner, "532内嵌JSON")
+                    } catch (_: MalformedMessageException) {
+                        null
+                    }
+                    if (parsed != null) return parsed to true
+                }
+                else -> continue
+            }
+        }
+        return null
+    }
+
+    private fun parseLooseBoolean(elem: JsonElement?): Boolean? {
+        val prim = elem as? JsonPrimitive ?: return null
+        prim.booleanOrNull?.let { return it }
+        if (prim.isString) {
+            return when (prim.content.trim().lowercase()) {
+                "true" -> true
+                "false" -> false
+                else -> null
+            }
+        }
+        return null
     }
 
     private fun parseMessageMetaData(data: ByteArray): DmsdpEvent.MessageMetaDataReceived {
@@ -1101,11 +1655,83 @@ class DmsdpSession(
             val msgType = (nested["Type"] as? JsonPrimitive)?.intOrNull ?: (nested["type"] as? JsonPrimitive)?.intOrNull
             val status = (nested["Status"] as? JsonPrimitive)?.intOrNull ?: (nested["status"] as? JsonPrimitive)?.intOrNull
             val id = (nested["Id"] as? JsonPrimitive)?.intOrNull ?: (nested["id"] as? JsonPrimitive)?.intOrNull
-            val title = ((nested["Title"] as? JsonPrimitive) ?: (nested["title"] as? JsonPrimitive))?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-            DmsdpEvent.MessageMetaDataReceived(msgType, status, id, title, raw)
+            val title = optStringField(nested, "Title", "title")
+            val appName = optStringField(nested, "AppName", "appName")
+            val mainText = optStringField(nested, "MainText", "mainText")
+            val subText = optStringField(nested, "SubText", "subText")
+            val optText = optStringField(nested, "OptText", "optText")
+            val appPackage = optStringField(nested, "AppPackage", "appPackage", "AppPackageName")
+            val button1 = optButtonField(nested, "Button1", "button1")
+            val button2 = optButtonField(nested, "Button2", "button2")
+            val button3 = optButtonField(nested, "Button3", "button3")
+            DmsdpEvent.MessageMetaDataReceived(
+                msgType = msgType,
+                status = status,
+                id = id,
+                title = title,
+                rawPreview = raw,
+                appName = appName,
+                mainText = mainText,
+                subText = subText,
+                optText = optText,
+                appPackage = appPackage,
+                button1 = button1,
+                button2 = button2,
+                button3 = button3,
+            )
         } catch (_: MalformedMessageException) {
             DmsdpEvent.MessageMetaDataReceived(null, null, null, null, raw)
         }
+    }
+
+    private fun optStringField(obj: JsonObject, vararg keys: String): String? {
+        for (key in keys) {
+            val prim = obj[key] as? JsonPrimitive ?: continue
+            if (!prim.isString) continue
+            val value = prim.contentOrNull?.trim()
+            if (!value.isNullOrEmpty() && value != "null") return value
+        }
+        return null
+    }
+
+    private fun optButtonField(obj: JsonObject, vararg keys: String): String? {
+        for (key in keys) {
+            val elem = obj[key] ?: continue
+            when (elem) {
+                is JsonPrimitive -> {
+                    if (!elem.isString) continue
+                    val value = elem.contentOrNull?.trim()
+                    if (!value.isNullOrEmpty() && value != "null") return value
+                }
+                is JsonObject -> {
+                    val nested = optStringField(elem, "BtnText", "btnText", "Text", "text", "Title", "title", "Name", "name")
+                    if (nested != null) return nested
+                }
+                else -> continue
+            }
+        }
+        return null
+    }
+
+    private fun parseNavRelay542(data: ByteArray): DmsdpEvent.NavRelayReceived {
+        val raw = data.decodeToString()
+        return try {
+            val root = JsonCodec.parseObject(raw, "542导航接力")
+            val address = ((root["address"] as? JsonPrimitive) ?: (root["Address"] as? JsonPrimitive))
+                ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val latitude = parseLooseDouble(root["latitude"] ?: root["Latitude"])
+            val longitude = parseLooseDouble(root["longitude"] ?: root["Longitude"])
+            DmsdpEvent.NavRelayReceived(address, latitude, longitude, raw)
+        } catch (_: MalformedMessageException) {
+            DmsdpEvent.NavRelayReceived(null, null, null, raw)
+        }
+    }
+
+    private fun parseLooseDouble(elem: JsonElement?): Double? {
+        val prim = elem as? JsonPrimitive ?: return null
+        prim.doubleOrNull?.let { return it }
+        if (prim.isString) return prim.content.trim().toDoubleOrNull()
+        return null
     }
 
     private fun parseForegroundApp(data: ByteArray): DmsdpEvent.ForegroundAppUpdated {
@@ -1119,6 +1745,26 @@ class DmsdpSession(
         } catch (_: MalformedMessageException) {
             DmsdpEvent.ForegroundAppUpdated(null, null, null, raw)
         }
+    }
+
+    /** 取载荷前 200 字节用于 524–527 预留探针日志（文本规范化为单行，二进制输出十六进制）。 */
+    private fun previewFirst200Bytes(data: ByteArray): String {
+        if (data.isEmpty()) return "<空>"
+        val head = if (data.size <= 200) data else data.copyOf(200)
+        val text = head.decodeToString()
+        val nonPrintable = text.count { (it.code < 0x20 && it != '\r' && it != '\n' && it != '\t') || it == '\uFFFD' }
+        if (nonPrintable * 5 > text.length) {
+            val hex = buildString(head.size * 2) {
+                for (b in head) {
+                    val v = b.toInt() and 0xFF
+                    append(HEX_CHARS[v ushr 4])
+                    append(HEX_CHARS[v and 0x0F])
+                }
+            }
+            return "<hex:${head.size}/${data.size}B $hex>"
+        }
+        val clean = text.replace(Regex("""[\r\n\t]+"""), " ").replace(Regex("""[\u0000-\u001F\u007F]"""), "?")
+        return if (data.size > 200) "$clean…" else clean
     }
 
     /**
@@ -1174,6 +1820,86 @@ class DmsdpSession(
         }
     }
 
+    private fun describeServiceChannel508(data: ByteArray): String {
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "508车服务")
+            val reqSvc = root["requestService"] as? JsonObject
+            val dataToCar = (root["dataToCar"] as? JsonPrimitive)?.contentOrNull
+            when {
+                reqSvc != null -> {
+                    val sid = (reqSvc["sessionId"] as? JsonPrimitive)?.contentOrNull ?: "-"
+                    val info = (reqSvc["requestInfo"] as? JsonPrimitive)?.contentOrNull ?: "-"
+                    val svcIp = (reqSvc["serviceIp"] as? JsonPrimitive)?.contentOrNull ?: "-"
+                    val cliIp = (reqSvc["clientIp"] as? JsonPrimitive)?.contentOrNull ?: "-"
+                    "requestService(sessionId=$sid,requestInfo=$info,serviceIp=$svcIp,clientIp=$cliIp)"
+                }
+                dataToCar != null -> "dataToCar=$dataToCar"
+                else -> "keys=${root.keys}"
+            }
+        } catch (_: MalformedMessageException) {
+            "非JSON(${data.size}B)"
+        }
+    }
+
+    private data class ParsedNetService511(
+        val command: Int?,
+        val errorCode: Int?,
+        val enable: Int?,
+        val gateway: String?,
+        val dns: String?,
+        val summary: String,
+    )
+
+    private fun parseNetService511(data: ByteArray): ParsedNetService511 {
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "511共享上网")
+            val command = (root["command"] as? JsonPrimitive)?.intOrNull
+            val errorCode = (root["errorCode"] as? JsonPrimitive)?.intOrNull
+            val inner = root["data"] as? JsonObject
+            val enable = (inner?.get("enable") as? JsonPrimitive)?.intOrNull
+            val gateway = (inner?.get("gateway") as? JsonPrimitive)?.contentOrNull
+            val dns = (inner?.get("dns") as? JsonPrimitive)?.contentOrNull
+            val summary = "command=${command ?: "-"} errorCode=${errorCode ?: "-"} enable=${enable ?: "-"} gateway=${gateway ?: "-"} dns=${dns ?: "-"}"
+            ParsedNetService511(command, errorCode, enable, gateway, dns, summary)
+        } catch (_: MalformedMessageException) {
+            ParsedNetService511(null, null, null, null, null, "非JSON(${data.size}B)")
+        }
+    }
+
+    private fun parseMediaPlaybackState(data: ByteArray): DmsdpEvent.MediaPlaybackStateReceived {
+        val raw = sanitizePreview(data)
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "556媒体播放状态")
+            val valid = (root["validCommands"] as? JsonObject) ?: (root["ValidCommands"] as? JsonObject)
+            val state = (root["playbackState"] as? JsonObject) ?: (root["PlaybackState"] as? JsonObject)
+            fun boolField(obj: JsonObject?, key: String): Boolean? =
+                (obj?.get(key) as? JsonPrimitive)?.booleanOrNull
+            DmsdpEvent.MediaPlaybackStateReceived(
+                isCanPlayPrevious = boolField(valid, "isCanPlayPrevious"),
+                isCanPlayNext = boolField(valid, "isCanPlayNext"),
+                isCanPlay = boolField(valid, "isCanPlay"),
+                isCanLoopMode = boolField(valid, "isCanLoopMode"),
+                isCanFavor = boolField(valid, "isCanFavor"),
+                isCanSeek = boolField(valid, "isCanSeek"),
+                loopMode = (state?.get("loopMode") as? JsonPrimitive)?.intOrNull,
+                isFavorite = boolField(state, "isFavorite"),
+                rawPreview = raw,
+            )
+        } catch (_: MalformedMessageException) {
+            DmsdpEvent.MediaPlaybackStateReceived(
+                isCanPlayPrevious = null,
+                isCanPlayNext = null,
+                isCanPlay = null,
+                isCanLoopMode = null,
+                isCanFavor = null,
+                isCanSeek = null,
+                loopMode = null,
+                isFavorite = null,
+                rawPreview = raw,
+            )
+        }
+    }
+
     private fun parseCodecAbility(data: ByteArray): DmsdpEvent.CodecAbilityReceived {
         val raw = sanitizePreview(data)
         val isSupport = try {
@@ -1186,7 +1912,10 @@ class DmsdpSession(
         return DmsdpEvent.CodecAbilityReceived(isSupport, raw)
     }
 
-    private data class ParsedMediaMetadata(val event: DmsdpEvent.MediaMetadataUpdated?)
+    private data class ParsedMediaMetadata(
+        val event: DmsdpEvent.MediaMetadataUpdated?,
+        val silentElapsedOnly: Boolean = false,
+    )
 
     private fun parseMediaMetadata(data: ByteArray): ParsedMediaMetadata? {
         val root = try {
@@ -1202,11 +1931,16 @@ class DmsdpSession(
         val artist = str("Artist", "artist", "Singer", "singer", "Author", "author")
         val statusPrim = listOf("Status", "status", "PlayState", "playState", "isPlaying")
             .firstNotNullOfOrNull { nested[it] as? JsonPrimitive }
-        // 纯进度更新报文（仅含 ElapsedTime，不含歌名和播放态）：回 RespCode 但不触发仪表刷新。
+        val hasElapsedTime = "ElapsedTime" in nested || "elapsedTime" in nested
+        // 纯进度更新报文（仅含 ElapsedTime，不含 Name/Artist/Status）：回 RespCode=100000，静默不刷日志与仪表。
         if (title == null && artist == null && statusPrim == null) {
             val hasMediaField = listOf("ElapsedTime", "elapsedTime", "TotalTime", "totalTime", "AlbumName", "Lyric")
                 .any { it in nested }
-            return if (hasMediaField || "MediaData" in root || "mediaData" in root) ParsedMediaMetadata(null) else null
+            return if (hasMediaField || "MediaData" in root || "mediaData" in root) {
+                ParsedMediaMetadata(event = null, silentElapsedOnly = hasElapsedTime)
+            } else {
+                null
+            }
         }
         // 官方 515 Status：0 无任务 / 1 停止 / 2 暂停 / 3 播放 / 6 缓冲（按播放中保活不闪断）。
         val playing = when {
@@ -1217,14 +1951,23 @@ class DmsdpSession(
                 statusPrim.content.equals("buffering", ignoreCase = true) ||
                 statusPrim.content == "3" || statusPrim.content == "6"
         }
+        val statusKey = statusPrim?.intOrNull ?: if (playing) 3 else 0
+        val currentKey = Triple(title, artist, statusKey)
+        // Name/Artist/Status 全部未变且含 ElapsedTime 时，视为仅进度变化，可静默（仍回 100000）；
+        // 只要 Name、Artist、Status 任一变化，必须放行事件并记完整日志。
+        if (hasElapsedTime && currentKey == lastMedia515Key) {
+            return ParsedMediaMetadata(event = null, silentElapsedOnly = true)
+        }
+        lastMedia515Key = currentKey
         return ParsedMediaMetadata(
-            DmsdpEvent.MediaMetadataUpdated(
+            event = DmsdpEvent.MediaMetadataUpdated(
                 title = title,
                 artist = artist,
                 playing = playing,
                 rawStatus = statusPrim?.intOrNull,
                 rawPreview = sanitizePreview(data),
             ),
+            silentElapsedOnly = false,
         )
     }
 
@@ -1335,13 +2078,21 @@ class DmsdpSession(
         const val TYPE_BRAND_ICON_DATA = 502
         const val TYPE_NAV_FOCUS = 503
         private const val TYPE_DRIVING_MODE = 506
+        const val TYPE_SERVICE_CHANNEL = 508
+        const val TYPE_KEYCODE = 509
         const val TYPE_SENSOR_DATA = 510
+        const val TYPE_NET_SERVICE = 511
         const val TYPE_META_DATA_ABILITY = 514
-        const val META_ABILITY_DEFAULT_MASK = 63
+        const val META_ABILITY_MEDIA_ONLY_MASK = 1
+        const val META_ABILITY_ALL_MASK = 63
+        const val META_ABILITY_DEFAULT_MASK = META_ABILITY_MEDIA_ONLY_MASK
         const val TYPE_MEDIA_METADATA = 515
         const val TYPE_CALL_META_DATA = 516
         const val TYPE_USER_ACTIVE_DISCONNECT = 518
         const val TYPE_VOICE_PROMPT = 519
+        const val TYPE_OPERATE_SCREEN = 521
+        const val TYPE_TAKE_PICTURE = 522
+        const val TYPE_VIRTUAL_MODEM = 523
         const val TYPE_APPS_LIST = 528
         const val APPS_LIST_REQUEST_ALL = "all"
         const val APPS_LIST_REQUEST_CODE_NO_CACHE = -57
@@ -1353,6 +2104,17 @@ class DmsdpSession(
         const val TYPE_SCREEN_CAST_AUTHORIZED = 532
         const val TYPE_FOREGROUND_APP = 533
         const val TYPE_CODEC_ABILITY = 535
+        const val TYPE_NAV_RELAY_542 = 542
+        const val TYPE_RESET_SDK_DATA_545 = 545
+        const val TYPE_MEDIA_CONTROL = 555
+        const val TYPE_MEDIA_PLAYBACK_STATE = 556
+        const val TYPE_QUERY_REMAINING_561 = 561
+        const val MEDIA_PLAYBACK_STATE_ACTION_REGISTER = "registerMediaControlCommandChange"
+        const val MEDIA_PLAYBACK_STATE_ACTION_UNREGISTER = "unregisterMediaControlCommandChange"
+        val VALID_SHORTCUT_KEYCODES = setOf("NAVIGATION", "TEL", "MEDIA", "BACK")
+        val VALID_MEDIA_CONTROL_COMMANDS = setOf(
+            "play", "pause", "playNext", "playPrevious", "setLoopMode", "seekTo", "toggleFavorite",
+        )
         private const val HEX_CHARS = "0123456789abcdef"
         private val PNG_SIGNATURE = byteArrayOf(
             0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
@@ -1372,8 +2134,23 @@ class DmsdpSession(
         private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val CALL_DATA_RESP_OK = """{"CallDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val MESSAGE_DATA_RESP_OK = """{"MessageDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
-        private val PROJECT_ACTION_RESP_OK = """{"ProjectActionResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
-        private val FOREGROUND_APP_RESP_OK = """{"RespCode":100000}""".toByteArray(Charsets.UTF_8)
+        // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.response533(boolean) 0x169970：RespCode 为字符串 "100000"/"-100000"
+        private val FOREGROUND_APP_RESP_OK = """{"RespCode":"100000"}""".toByteArray(Charsets.UTF_8)
+        private val FOREGROUND_APP_RESP_FAIL = """{"RespCode":"-100000"}""".toByteArray(Charsets.UTF_8)
+        // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.responseMapHandoff 0x1699e0：errorCode 为字符串 "100000"
+        private val NAV_RELAY_RESP_OK = """{"errorCode":"100000"}""".toByteArray(Charsets.UTF_8)
+        private val NET_SERVICE_STOP_ACK_OK =
+            """{"service":"net","subService":"internetShare","command":1,"errorCode":100000}""".toByteArray(Charsets.UTF_8)
+        private val OPERATE_SCREEN_UNSUPPORTED_RESP = """{"isSupportAbility":-1}""".toByteArray(Charsets.UTF_8)
+        private val OPERATE_SCREEN_FAIL_RESP = """{"response":100004}""".toByteArray(Charsets.UTF_8)
+        private val TAKE_PICTURE_CAPABILITY_UNSUPPORTED_RESP =
+            """{"service":"photo","subService":"capability","command":0,"errorCode":100004}""".toByteArray(Charsets.UTF_8)
+        private val TAKE_PICTURE_CMD_UNSUPPORTED_RESP =
+            """{"service":"photo","subService":"capability","command":1,"errorCode":100004}""".toByteArray(Charsets.UTF_8)
+        // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.sendCarVirtualModem(false) 逐字原厂不支持回包
+        private val VIRTUAL_MODEM_UNSUPPORTED_RESP =
+            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":0}}"""
+                .toByteArray(Charsets.UTF_8)
         private val VEHICLE_CONTROL_UNSUPPORTED_RESP = (
             """{"VehicleControlCapabilityResp":{""" +
                 """"volume":{"support":"false"},""" +
@@ -1382,6 +2159,7 @@ class DmsdpSession(
                 """"vehicleWindow":{"leftFrontSupport":"false","rightFrontSupport":"false","leftBackSupport":"false","rightBackSupport":"false","isPercentSupport":"false"}""" +
                 """}}"""
             ).toByteArray(Charsets.UTF_8)
+        val RESERVED_UNSPECIFIED_TYPES: Set<Int> = setOf(524, 525, 526, 527)
         private val OBSERVED_NOTIFY_TYPES: Map<Int, String> = mapOf(
             503 to "NAV_FOCUS",
             517 to "NAV_META_DATA",
@@ -1389,18 +2167,6 @@ class DmsdpSession(
         )
         private val UNSUPPORTED_OR_DEFERRED_TYPES: Map<Int, Pair<String, String>> = mapOf(
             507 to ("CAR_STATE" to "低油低电，车机未提供数据"),
-            508 to ("SERVICE_CHANNEL" to "明确不支持/不做"),
-            509 to ("KEYCODE" to "走UIBC通用按键，不走509"),
-            511 to ("NET_SERVICE" to "共享上网，明确不支持/不做"),
-            521 to ("OPERATE_SCREEN" to "息屏亮屏，明确不支持/不做"),
-            522 to ("TAKE_PICTURE" to "摄像头拍照，明确不支持/不做(全景已弃)"),
-            523 to ("RESERVED_523" to "官方预留通道523(实车观测virtualModem)，车机未提供"),
-            524 to ("RESERVED_524" to "官方预留通道524，无公开定义"),
-            525 to ("RESERVED_525" to "官方预留通道525，无公开定义"),
-            526 to ("RESERVED_526" to "官方预留通道526，无公开定义"),
-            527 to ("RESERVED_527" to "官方预留通道527，无公开定义"),
-            555 to ("MEDIA_CONTROL" to "暂缓，沿用UIBC切歌"),
-            556 to ("MEDIA_PLAYBACK_STATE" to "暂缓，以515音频元数据为准"),
         )
 
         /** 1～5 位 ASCII 数字、值在 1～65535 之间的端口。 */

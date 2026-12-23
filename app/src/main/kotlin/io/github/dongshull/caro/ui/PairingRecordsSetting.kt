@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.ui
 
 import android.widget.Toast
+import io.github.dongshull.caro.byd.HiCarDataGrants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,7 @@ import java.io.IOException
 internal fun PairingRecordsSetting() {
     val context = LocalContext.current
     val compact = LocalCompact.current
+    val grants = remember(context) { HiCarDataGrants(context.applicationContext) }
     val scope = rememberCoroutineScope()
     val directory = remember(context) {
         File(context.noBackupFilesDir, FileTrustStore.DIRECTORY_NAME)
@@ -117,6 +119,7 @@ internal fun PairingRecordsSetting() {
                             try {
                                 withContext(Dispatchers.IO) {
                                     FileTrustStore.open(directory).removePairedPeers(peer)
+                                    grants.revoke(peer)
                                     val count = io.github.dongshull.caro.settings.WirelessPreferences(context).forgetPhones(peer)
                                     Log.i("CarO-Trust", "删除配对，全清=${peer == null}，同步移除自动拨号 $count 台")
                                 }
@@ -236,6 +239,18 @@ internal fun PairingRecordsSetting() {
                                     text = stringResource(R.string.settings_pairings_phone_suffix, peer.tailSuffix()),
                                     style = UiType.footer(compact),
                                     color = Palette.Muted,
+                                )
+                            }
+                            var granted by remember(peer) { mutableStateOf(grants.has(peer)) }
+                            if (granted) {
+                                ActionButton(
+                                    text = "撤销数据授权",
+                                    onClick = {
+                                        grants.revoke(peer)
+                                        granted = false
+                                        Log.i("CarO-Trust", "531 已撤销所选配对手机的数据访问记忆")
+                                        Toast.makeText(context, "已清除授权记忆，下次请求时重新询问", Toast.LENGTH_LONG).show()
+                                    },
                                 )
                             }
                             ActionButton(

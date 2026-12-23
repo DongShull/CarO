@@ -581,6 +581,87 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendCallAvailable(available) }, out) }
     }
 
+    fun sendServiceChannelInfo(
+        permission: String,
+        carBrand: String,
+        carModel: String,
+        version: String,
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendServiceChannelInfo(permission, carBrand, carModel, version) }, out)
+        }
+    }
+
+    fun sendServiceChannelDataToApp(dataToApp: String): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendServiceChannelDataToApp(dataToApp) }, out) }
+    }
+
+    fun sendServiceChannelResponse(
+        sessionId: String,
+        result: String,
+        responseInfo: String = "",
+        channelInfo: String = "",
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendServiceChannelResponse(sessionId, result, responseInfo, channelInfo) }, out)
+        }
+    }
+
+    fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean = false): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendNetServiceRequest(enable, allowWhenUnplugged) }, out) }
+    }
+
+    fun sendShortcutKey(keyCode: String, allowWhenUnplugged: Boolean = false): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendShortcutKey(keyCode, allowWhenUnplugged) }, out) }
+    }
+
+    // HwDMSDPDevice.controller.a consumes Binder type 10 locally and dispatches a HiSight event.
+    fun sendVirtualKeyEvent(actionCode: Int, onWritten: (() -> Unit)? = null): List<SessionOutput> {
+        fun blocked(reason: String): List<SessionOutput> {
+            config.traceHiCar("BLOCKED 550 HiSight action=$actionCode reason=$reason")
+            return emptyList()
+        }
+        if (ended || hisightEnded) return blocked("投屏已结束")
+        if (!config.isDataTypePlugged(550)) return blocked("开关关闭")
+        val ep = remote?.takeIf { it.state == State.OPEN } ?: return blocked("回控连接未打开")
+        val frame = hisight?.sendVirtualKeyEvent(actionCode) ?: return blocked("未协商对应虚拟键或编码器未就绪")
+        config.traceHiCar("TX 550 HiSight REMOTE_CONTROL id=${ep.id} category=3 action=$actionCode bytes=${frame.bytes.size}")
+        return listOf(SessionAction.Write(ep.id, frame.bytes, onWritten))
+    }
+
+    fun sendMediaControl(
+        command: String,
+        seekPositionMs: Long? = null,
+        progressPercentage: Double? = null,
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMediaControl(command, seekPositionMs, progressPercentage) }, out)
+        }
+    }
+
+    fun sendMediaPlaybackStateQuery(
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_REGISTER,
+        allowWhenUnplugged: Boolean = false,
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMediaPlaybackStateQuery(action, allowWhenUnplugged) }, out)
+        }
+    }
+
     fun sendSensorData(
         timestampMs: Long,
         speedKmh: Int? = null,
@@ -602,14 +683,13 @@ class ReceiverSession internal constructor(
     }
 
     fun sendMetaDataAbilityRequest(
-        requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
         allowWhenUnplugged: Boolean = false,
     ): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
         return session { out ->
-            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged) }, out)
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMetaDataAbilityRequest(abilityMask, allowWhenUnplugged) }, out)
         }
     }
 
@@ -856,7 +936,16 @@ class ReceiverSession internal constructor(
                 is DmsdpEvent.AppOperationResult ->
                     out.add(SessionEvent.AppOperationResult(o.respCode, o.appPackage, o.description, o.rawPreview))
                 is DmsdpEvent.ScreenCastBackgroundChanged ->
-                    out.add(SessionEvent.ScreenCastBackgroundChanged(o.background, o.rawPreview))
+                    out.add(
+                        SessionEvent.ScreenCastBackgroundChanged(
+                            background = o.background,
+                            rawPreview = o.rawPreview,
+                            form = o.form,
+                            respCode = o.respCode,
+                            authorized = o.authorized,
+                            stringified = o.stringified,
+                        ),
+                    )
                 is DmsdpEvent.FusionManagementMessage ->
                     out.add(SessionEvent.FusionManagementMessage(o.cmdId, o.rawPayload, o.rawBase64, o.replyQueued))
                 is DmsdpEvent.FusionSocketPortAnnounced -> {
@@ -864,15 +953,48 @@ class ReceiverSession internal constructor(
                     onFusionSocketPort(o.cmdId, o.port, out)
                 }
                 is DmsdpEvent.MessageMetaDataReceived ->
-                    out.add(SessionEvent.MessageMetaDataReceived(o.msgType, o.status, o.id, o.title, o.rawPreview))
+                    out.add(
+                        SessionEvent.MessageMetaDataReceived(
+                            msgType = o.msgType,
+                            status = o.status,
+                            id = o.id,
+                            title = o.title,
+                            rawPreview = o.rawPreview,
+                            appName = o.appName,
+                            mainText = o.mainText,
+                            subText = o.subText,
+                            optText = o.optText,
+                            appPackage = o.appPackage,
+                            button1 = o.button1,
+                            button2 = o.button2,
+                            button3 = o.button3,
+                            autoReplied = o.autoReplied,
+                        ),
+                    )
                 is DmsdpEvent.ForegroundAppUpdated ->
-                    out.add(SessionEvent.ForegroundAppUpdated(o.status, o.appType, o.appName, o.rawPreview))
+                    out.add(SessionEvent.ForegroundAppUpdated(o.status, o.appType, o.appName, o.rawPreview, o.replyPayload))
+                is DmsdpEvent.NavRelayReceived ->
+                    out.add(SessionEvent.NavRelayReceived(o.address, o.latitude, o.longitude, o.rawPreview, o.replyPayload))
                 is DmsdpEvent.CodecAbilityReceived ->
                     out.add(SessionEvent.CodecAbilityReceived(o.isSupport, o.rawPreview))
                 is DmsdpEvent.ControlDataHandled ->
                     out.add(SessionEvent.ControlDataHandled(o.type, o.name, o.disposition, o.rawPreview, o.replyPayload))
                 is DmsdpEvent.MediaMetadataUpdated ->
                     out.add(SessionEvent.MediaMetadataUpdated(o.title, o.artist, o.playing, o.rawStatus, o.rawPreview))
+                is DmsdpEvent.MediaPlaybackStateReceived ->
+                    out.add(
+                        SessionEvent.MediaPlaybackStateReceived(
+                            o.isCanPlayPrevious,
+                            o.isCanPlayNext,
+                            o.isCanPlay,
+                            o.isCanLoopMode,
+                            o.isCanFavor,
+                            o.isCanSeek,
+                            o.loopMode,
+                            o.isFavorite,
+                            o.rawPreview,
+                        ),
+                    )
                 is DmsdpEvent.PeerDeviceInfo -> {
                     config.desktop?.inspectDevice(o.device, config.traceHiCar)
                     diag(SessionLayer.DMSDP, o.toString(), out)

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,15 +30,18 @@ import io.github.dongshull.caro.byd.BydBootRepairController
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.input.MediaKeys
 import io.github.dongshull.caro.platform.media.WheelAction
+import io.github.dongshull.caro.platform.media.WheelKeyConfigSnapshot
 import io.github.dongshull.caro.platform.media.WheelKeyPolicy
+import io.github.dongshull.caro.platform.media.WheelKeyPreset
 import io.github.dongshull.caro.settings.MediaKeyPreferences
 import io.github.dongshull.caro.wifi.AdbSwitchResult
 
 /**
  * 设置页「方向盘按键」一组（华为 HiCar + 苹果 CarPlay 全协议通用）：
- * - 音乐切歌、语音助手（支持双击/仅长按）、接听/挂断通话三大类开关；
- * - 可选全局无障碍按键服务（仅监听物理键，支持一键本地 ADB 启用）；
- * - 自定义方向盘物理按键学习与映射（实时生效，冲突自动去重、系统保命键防误绑）。
+ * - 场景预设（标准默认 / 比亚迪投屏导航 / 手机优先全控 / 仅控音乐），一键套用且随时可改；
+ * - 音乐切歌、语音助手、接听/挂断通话三大类开关与全局无障碍监听状态；
+ * - 全量可控功能自定义按键学习（550 虚拟导航、音乐媒体、语音通话、HiCar 509 直达，实时生效、冲突自动解绑）；
+ * - 语音双击/长按、屏蔽原车小迪与星键手势高级细节。
  */
 @Composable
 internal fun MediaKeySettingsSection() {
@@ -52,6 +56,7 @@ internal fun MediaKeySettingsSection() {
     var blockCarVoice by remember { mutableStateOf(prefs.blockCarVoiceDuringProjection) }
     var callEnabled by remember { mutableStateOf(prefs.callKeysEnabled) }
     var bindings by remember { mutableStateOf(prefs.customBindings()) }
+    var selectedCategoryTab by remember { mutableIntStateOf(0) }
     var learningAction by remember { mutableStateOf<WheelAction?>(null) }
     var adbEnabling by remember { mutableStateOf(false) }
     var adbNote by remember { mutableStateOf<String?>(null) }
@@ -65,6 +70,40 @@ internal fun MediaKeySettingsSection() {
     val adbOkText = stringResource(R.string.settings_wheel_service_adb_ok)
     val adbFailText = stringResource(R.string.settings_wheel_service_adb_fail)
     val noA11yPageTip = stringResource(R.string.settings_boot_a11y_manual_tip)
+
+    val currentSnapshot = WheelKeyConfigSnapshot(
+        mediaKeysEnabled = musicEnabled,
+        voiceKeysEnabled = voiceEnabled,
+        doublePressVoice = doublePressVoice,
+        voiceLongPressOnly = voiceLongOnly,
+        blockCarVoiceDuringProjection = blockCarVoice,
+        callKeysEnabled = callEnabled,
+        starGestures = starEnabled,
+        customBindings = bindings,
+    )
+    val matchedPreset = WheelKeyPreset.match(currentSnapshot)
+    val presetOptions = remember {
+        WheelKeyPreset.entries.map { preset ->
+            CardOption(
+                title = preset.title,
+                text = preset.summary,
+                tag = preset.tag,
+                tagHighlight = preset.tagHighlight,
+            )
+        }
+    }
+    val categoryTabs = remember { listOf("全部", "导航 550", "音乐媒体", "语音通话", "直达 509") }
+    val filteredActions = remember(selectedCategoryTab) {
+        when (selectedCategoryTab) {
+            1 -> WheelAction.entries.filter { it.category == WheelAction.Category.NAV }
+            2 -> WheelAction.entries.filter { it.category == WheelAction.Category.MEDIA }
+            3 -> WheelAction.entries.filter {
+                it.category == WheelAction.Category.VOICE || it.category == WheelAction.Category.CALL
+            }
+            4 -> WheelAction.entries.filter { it.category == WheelAction.Category.SHORTCUT }
+            else -> WheelAction.entries
+        }
+    }
 
     DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
@@ -91,6 +130,32 @@ internal fun MediaKeySettingsSection() {
     }
 
     SettingsGroup(stringResource(R.string.settings_media_keys)) {
+        CardChoiceRow(
+            title = stringResource(R.string.settings_wheel_preset_title),
+            summary = stringResource(R.string.settings_wheel_preset_summary),
+            options = presetOptions,
+            selected = matchedPreset?.ordinal ?: -1,
+            note = matchedPreset?.detail
+                ?: stringResource(R.string.settings_wheel_preset_custom_note, bindings.size),
+        ) { idx ->
+            val preset = WheelKeyPreset.entries.getOrNull(idx) ?: return@CardChoiceRow
+            prefs.applyPreset(preset)
+            musicEnabled = prefs.enabled
+            voiceEnabled = prefs.voiceKeysEnabled
+            doublePressVoice = prefs.doublePressVoice
+            voiceLongOnly = prefs.voiceLongPressOnly
+            blockCarVoice = prefs.blockCarVoiceDuringProjection
+            callEnabled = prefs.callKeysEnabled
+            starEnabled = prefs.starGestures
+            bindings = prefs.customBindings()
+            MediaKeys.syncPreferences(context)
+            Toast.makeText(
+                context,
+                context.getString(R.string.settings_wheel_preset_toast_applied, preset.title),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+
         SwitchRow(
             title = stringResource(R.string.settings_media_keys_enabled),
             summary = stringResource(R.string.settings_media_keys_summary),
@@ -199,16 +264,131 @@ internal fun MediaKeySettingsSection() {
             adbNote?.let { RowNote(it, warn = adbNoteWarn) }
         }
 
-        // 语音触发细节、屏蔽原车语音、星键手势与物理按键自定义学习统一收进高级折叠区。
+        // 独立「自定义学习按键」区：按功能分类展示全部可控动作，车主自由选功能学任意方向盘键。
         val customCount = bindings.size
         ExpandableAdvancedSection(
-            title = "按键细节与自定义学习（高级）",
-            summary = "语音双击/长按、屏蔽原车小迪、星键手势与方向盘物理按键学习",
+            title = stringResource(R.string.settings_wheel_map_title),
+            summary = stringResource(R.string.settings_wheel_map_summary),
             badge = if (customCount > 0) {
                 stringResource(R.string.settings_wheel_map_badge_count, customCount) to BadgeTone.ACCENT
             } else {
-                stringResource(R.string.settings_wheel_map_badge_default) to BadgeTone.NEUTRAL
+                stringResource(R.string.settings_wheel_map_badge_default, WheelAction.entries.size) to BadgeTone.NEUTRAL
             },
+        ) {
+            ChoiceRow(
+                title = stringResource(R.string.settings_wheel_map_category_title),
+                options = categoryTabs,
+                selected = selectedCategoryTab,
+            ) {
+                selectedCategoryTab = it
+            }
+            for (action in filteredActions) {
+                val bound = bindings[action]
+                GroupRow {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                RowTitle(action.title)
+                                StatusBadge(
+                                    text = action.category.label,
+                                    tone = if (bound != null) BadgeTone.ACCENT else BadgeTone.NEUTRAL,
+                                )
+                            }
+                            RowDescription(
+                                text = action.summary,
+                                color = Palette.Muted,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                            RowDescription(
+                                text = if (bound != null) {
+                                    stringResource(R.string.settings_wheel_map_bound, bound.displayLabel())
+                                } else {
+                                    stringResource(R.string.settings_wheel_map_unbound)
+                                },
+                                color = if (bound != null) Palette.Accent else Palette.Muted,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (bound != null) {
+                                ActionButton(
+                                    text = stringResource(R.string.settings_wheel_map_clear),
+                                    onClick = {
+                                        prefs.setCustomBinding(action, null)
+                                        bindings = prefs.customBindings()
+                                        MediaKeys.syncPreferences(context)
+                                    },
+                                )
+                            }
+                            ActionButton(
+                                text = stringResource(R.string.settings_wheel_map_learn),
+                                kind = if (bound == null) ActionKind.NORMAL else ActionKind.PRIMARY,
+                                onClick = {
+                                    learningAction = action
+                                    MediaKeys.startLearning(
+                                        timeoutMs = 10_000L,
+                                        onCaptured = { captured ->
+                                            learningAction = null
+                                            if (WheelKeyPolicy.isProtectedKey(captured.keyCode, action)) {
+                                                Toast.makeText(context, protectedToast, Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                val replaced = WheelKeyPolicy.conflictFor(bindings, action, captured)
+                                                prefs.setCustomBinding(action, captured)
+                                                bindings = prefs.customBindings()
+                                                MediaKeys.syncPreferences(context)
+                                                val toastText = if (replaced != null) {
+                                                    context.getString(
+                                                        R.string.settings_wheel_map_toast_bound_replaced,
+                                                        captured.displayLabel(),
+                                                        action.title,
+                                                        replaced.title,
+                                                    )
+                                                } else {
+                                                    context.getString(
+                                                        R.string.settings_wheel_map_toast_bound,
+                                                        captured.displayLabel(),
+                                                        action.title,
+                                                    )
+                                                }
+                                                Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onTimeout = {
+                                            learningAction = null
+                                            Toast.makeText(context, timeoutToast, Toast.LENGTH_SHORT).show()
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            if (customCount > 0) {
+                GroupRow {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        ActionButton(
+                            text = stringResource(R.string.settings_wheel_map_reset_all),
+                            onClick = {
+                                prefs.clearAllCustomBindings()
+                                bindings = prefs.customBindings()
+                                MediaKeys.syncPreferences(context)
+                                Toast.makeText(context, resetToast, Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 语音触发细节、屏蔽原车语音与星键手势单独收纳，避免干扰常用按键学习。
+        ExpandableAdvancedSection(
+            title = stringResource(R.string.settings_wheel_voice_detail_title),
+            summary = stringResource(R.string.settings_wheel_voice_detail_summary),
         ) {
             if (voiceEnabled) {
                 SwitchRow(
@@ -250,86 +430,6 @@ internal fun MediaKeySettingsSection() {
                 prefs.starGestures = it
                 MediaKeys.syncPreferences(context)
             }
-            for (action in WheelAction.entries) {
-                val bound = bindings[action]
-                GroupRow {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            RowTitle(action.title)
-                            RowDescription(
-                                text = if (bound != null) {
-                                    stringResource(R.string.settings_wheel_map_bound, bound.displayLabel())
-                                } else {
-                                    stringResource(R.string.settings_wheel_map_unbound)
-                                },
-                                color = if (bound != null) Palette.Accent else Palette.Muted,
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (bound != null) {
-                                ActionButton(
-                                    text = stringResource(R.string.settings_wheel_map_clear),
-                                    onClick = {
-                                        prefs.setCustomBinding(action, null)
-                                        bindings = prefs.customBindings()
-                                        MediaKeys.syncPreferences(context)
-                                    },
-                                )
-                            }
-                            ActionButton(
-                                text = stringResource(R.string.settings_wheel_map_learn),
-                                kind = if (bound == null) ActionKind.NORMAL else ActionKind.PRIMARY,
-                                onClick = {
-                                    learningAction = action
-                                    MediaKeys.startLearning(
-                                        timeoutMs = 10_000L,
-                                        onCaptured = { captured ->
-                                            learningAction = null
-                                            if (WheelKeyPolicy.isProtectedKey(captured.keyCode, action)) {
-                                                Toast.makeText(context, protectedToast, Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                prefs.setCustomBinding(action, captured)
-                                                bindings = prefs.customBindings()
-                                                MediaKeys.syncPreferences(context)
-                                                Toast.makeText(
-                                                    context,
-                                                    context.getString(
-                                                        R.string.settings_wheel_map_toast_bound,
-                                                        captured.displayLabel(),
-                                                        action.title,
-                                                    ),
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            }
-                                        },
-                                        onTimeout = {
-                                            learningAction = null
-                                            Toast.makeText(context, timeoutToast, Toast.LENGTH_SHORT).show()
-                                        },
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-            if (customCount > 0) {
-                GroupRow {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        ActionButton(
-                            text = stringResource(R.string.settings_wheel_map_reset_all),
-                            onClick = {
-                                prefs.clearAllCustomBindings()
-                                bindings = prefs.customBindings()
-                                MediaKeys.syncPreferences(context)
-                                Toast.makeText(context, resetToast, Toast.LENGTH_SHORT).show()
-                            },
-                        )
-                    }
-                }
-            }
         }
     }
 
@@ -351,7 +451,7 @@ internal fun MediaKeySettingsSection() {
                 )
             },
         ) {
-            RowDescription(stringResource(R.string.settings_wheel_map_dialog_body, action.title))
+            RowDescription(stringResource(R.string.settings_wheel_map_dialog_body, action.title, action.summary))
         }
     }
 }

@@ -2,6 +2,7 @@ package io.github.dongshull.caro.core.hisight.control
 
 import io.github.dongshull.caro.core.common.MalformedMessageException
 import io.github.dongshull.caro.core.hisight.HiSightConfig
+import io.github.dongshull.caro.core.hisight.input.UibcEncoder
 import java.math.BigDecimal
 
 /** 手机选定的视频参数。 */
@@ -35,8 +36,11 @@ internal class Capabilities(private val config: HiSightConfig) {
     /** 手机必须完整选回的事件。 */
     private val requiredEvents: Set<String> = advertisedEvents.toSet() - optionalEvents
 
-    /** 成文输入单独放在 vendor 列表里，不混进 GENERIC。 */
-    val advertisedVendors: List<String> = if (config.textInput) listOf(TEXT_VENDOR) else emptyList()
+    // HiSight y0.c.H: 设备类型 4 的虚拟键属于 vendor_cap_list，手机可以只选部分。
+    val advertisedVendors = buildList {
+        if (config.textInput) add(TEXT_VENDOR)
+        if (config.virtualKeyInput) addAll(UibcEncoder.VIRTUAL_KEYS)
+    }
 
     var selection: VideoSelection? = null
         private set
@@ -108,7 +112,7 @@ internal class Capabilities(private val config: HiSightConfig) {
         val uibc = fields["his_uibc_capability"]
         if (advertisedEvents.isNotEmpty()) {
             // 只声明了可选的按键事件时，手机不选（不给或给 none）只是这次没有媒体键。
-            val optionalOnly = requiredEvents.isEmpty() && advertisedVendors.isEmpty()
+            val optionalOnly = requiredEvents.isEmpty() && !config.textInput
             if (uibc == null || uibc.lowercase() == "none") {
                 if (!optionalOnly) notes += "手机没有选择输入能力，这次不能触控"
                 events = emptyList()
@@ -205,7 +209,7 @@ internal class Capabilities(private val config: HiSightConfig) {
         var vendors = inputVendors
         if (advertisedEvents.isNotEmpty() && !inputOff) {
             val picked = inputEvents.toSet()
-            val mandatory = requiredEvents.isNotEmpty() || advertisedVendors.isNotEmpty()
+            val mandatory = requiredEvents.isNotEmpty() || config.textInput
             if (!picked.containsAll(requiredEvents) || !advertisedEvents.containsAll(picked)) {
                 notes += "手机选的输入事件不完整，这次不能触控"
                 events = emptyList()
@@ -261,11 +265,14 @@ internal class Capabilities(private val config: HiSightConfig) {
         if (!events.containsAll(optionalEvents)) events = events.filter { it !in optionalEvents }
         var vendors = emptyList<String>()
         fields["vendor_cap_list"]?.let { list ->
-            val all = list.split(", ")
+            val all = list.split(',').map { it.trim() }
             vendors = all.filter { it in advertisedVendors }.distinct()
             if (vendors.size != all.size) notes += "手机的 vendor 输入选择有重复或没声明的项（${shown(list)}），只用声明过的"
         }
-        if (vendors.toSet() != advertisedVendors.toSet()) {
+        if (config.virtualKeyInput) {
+            notes += "550 HiSight vendor 声明=${UibcEncoder.VIRTUAL_KEYS} 手机选回=${vendors.filter { it in UibcEncoder.VIRTUAL_KEYS }}"
+        }
+        if (config.textInput && TEXT_VENDOR !in vendors) {
             notes += "手机没有选回成文输入，这次不能直接发文字"
         }
         return events to vendors

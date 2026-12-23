@@ -99,9 +99,9 @@ private data class SpecSection(
     val entries: List<HiCarCapabilityRegistry.Entry>,
 )
 
-private val CORE_CONTROL_TYPES = listOf(506, 501, 502, 2, 503, 504, 505)
-private val METADATA_TYPES = listOf(514, 515, 516, 517, 530, 531)
-private val SESSION_AUX_TYPES = listOf(518, 519, 528, 529, 532, 533, 535, 537, 546)
+private val CORE_CONTROL_TYPES = listOf(506, 501, 502, 2, 503, 504, 505, 509, 550)
+private val METADATA_TYPES = listOf(514, 515, 516, 517, 530, 531, 555, 556)
+private val SESSION_AUX_TYPES = listOf(508, 511, 518, 519, 521, 522, 528, 529, 532, 533, 535, 537, 542, 545, 546)
 private val INTEGRATED_TYPE_SET = (CORE_CONTROL_TYPES + METADATA_TYPES + SESSION_AUX_TYPES).toSet()
 private val HANDSHAKE_TYPES = setOf(506, 501, 502)
 
@@ -187,6 +187,7 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
                         val expanded = entry.type in expandedTypes
                         HiCarSpecItemRow(
                             entry = entry,
+                            settings = settings,
                             redact = redact,
                             compact = compact,
                             expanded = expanded,
@@ -619,6 +620,7 @@ private fun PlugConnectorGlyph(
 @Composable
 private fun HiCarSpecItemRow(
     entry: HiCarCapabilityRegistry.Entry,
+    settings: AppSettings,
     redact: Boolean,
     compact: Boolean,
     expanded: Boolean,
@@ -757,6 +759,7 @@ private fun HiCarSpecItemRow(
         ) {
             HiCarSpecExpandedDetail(
                 entry = entry,
+                settings = settings,
                 redact = redact,
                 compact = compact,
             )
@@ -767,6 +770,7 @@ private fun HiCarSpecItemRow(
 @Composable
 private fun HiCarSpecExpandedDetail(
     entry: HiCarCapabilityRegistry.Entry,
+    settings: AppSettings,
     redact: Boolean,
     compact: Boolean,
 ) {
@@ -835,6 +839,70 @@ private fun HiCarSpecExpandedDetail(
                     style = UiType.footer(compact),
                     color = Palette.Accent,
                 )
+            }
+        }
+
+        // 514 掩码开关：1=仅媒体原厂 / 63=全请，本地保存，下次连接生效
+        if (entry.type == 514) {
+            val mask by AppSettings.observeMeta514RequestMask(LocalContext.current).collectAsState()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Palette.Card)
+                    .border(1.dp, Palette.CardBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "514 请求掩码（RequestAAData）",
+                        style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
+                        color = Palette.Text,
+                    )
+                    Text(
+                        text = "融合默认 63，经典和镜像默认 1。各模式单独保存，下次连接生效。",
+                        style = UiType.footer(compact),
+                        color = Palette.Muted,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        AppSettings.META_514_MASK_MEDIA_ONLY to "1 · 仅媒体（原厂）",
+                        AppSettings.META_514_MASK_ALL to "63 · 全部元数据",
+                    ).forEach { (value, label) ->
+                        val selected = mask == value
+                        val chipShape = RoundedCornerShape(9.dp)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(chipShape)
+                                .background(if (selected) Palette.Tint else Palette.CardElevated)
+                                .border(1.dp, if (selected) Palette.Accent else Palette.CardBorder, chipShape)
+                                .dpadFocusRing(chipShape)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { settings.meta514RequestMask = value },
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = UiType.footer(compact).copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (selected) Palette.Accent else Palette.Text2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -1098,7 +1166,9 @@ private fun stateChipStyle(state: Availability): Triple<String, Color, Color> = 
     Availability.AVAILABLE -> Triple("可用", Palette.PositiveBackground, Palette.Positive)
     Availability.WAITING -> Triple("待连", Palette.Tint, Palette.Accent)
     Availability.MISSING_VEHICLE_SIGNAL -> Triple("车机未提供", Palette.WarnBackground, Palette.Warn)
+    Availability.MISSING_BACKEND -> Triple("缺后台", Palette.WarnBackground, Palette.Warn)
     Availability.PHONE_NOT_OPENED -> Triple("手机未开放", Palette.WarnBackground, Palette.Warn)
+    Availability.RESERVED -> Triple("预留", Palette.CardElevated, Palette.Muted)
     Availability.UNSUPPORTED_BY_POLICY -> Triple("不适用", Palette.CardElevated, Palette.Muted)
 }
 
@@ -1143,20 +1213,21 @@ private fun shortDescriptionFor(type: Int): String? = when (type) {
     505 -> "小艺聆听/播报音频焦点联动"
     506 -> "P/D 档同步，行车锁带 P 标应用"
     507 -> "低油量/低电量/胎压车身告警"
-    508 -> "车企定制私有车服务通道"
-    509 -> "物理快捷键（已由 UIBC 替代）"
+    508 -> "车服务通道（已接分发，缺车企后台鉴权）"
+    550 -> "优先使用 HiSight 虚拟键，800ms 无响应时补发普通按键"
+    509 -> "物理快捷键并行通道（默认拔出）"
     510 -> "车速/光照/三轴惯导融合定位"
-    511 -> "手机与车机共享蜂窝网络"
+    511 -> "共享上网协商通道（默认拔出，不改路由/热点）"
     514 -> "音频/通话/导航等元数据总开关"
     515 -> "同步歌名/歌手/播放态到仪表"
     516 -> "通话联系人与号码元数据"
     517 -> "下一路口与转向箭头元数据"
     518 -> "手机主动断开时平稳收尾"
     519 -> "小艺提示音由手机或车机播放"
-    521 -> "手机远程控制车机息屏/亮屏"
-    522 -> "调用车机摄像头拍照（已禁用）"
-    523 -> "官方预留（虚拟调制解调器探测）"
-    524, 525, 526, 527 -> "官方预留未公开通道"
+    521 -> "息屏/亮屏控制（无电源权限，按官方回不支持）"
+    522 -> "车机摄像头拍照（摄像头已移除，按官方回100004）"
+    523 -> "虚拟调制解调器能力（按原厂回 100003/showCallUI=0）"
+    524, 525, 526, 527 -> "华为官方预留、无定义（仅探针，拔出停探针）"
     528 -> "融合桌面手机应用列表同步"
     529 -> "融合桌面手机应用启停操作"
     530 -> "日历/天气/情景智能卡片同步"
@@ -1164,9 +1235,13 @@ private fun shortDescriptionFor(type: Int): String? = when (type) {
     532 -> "融合桌面投屏前后台切换"
     533 -> "视频等娱乐应用前后台通知"
     535 -> "解码拥塞时动态调帧协商"
+    536 -> "壁纸同步（实测经典/融合均无下发）"
     537 -> "HarmonyOS 4+ 前台应用切换"
+    542 -> "手机目的地经纬度/地址导航接力"
+    545 -> "重置 528 列表与图标缓存并刷新"
     546 -> "镜像小窗尺寸、全屏与安全显示"
-    555 -> "媒体控制扩展（已由 UIBC 替代）"
-    556 -> "媒体播放态查询（以 515 为准）"
+    555 -> "媒体控制并行通道（默认拔出）"
+    556 -> "播放状态与播控能力查询（默认拔出）"
+    561 -> "queryRemaining（官方/SDK 未查到，仅探针不编造回包）"
     else -> null
 }

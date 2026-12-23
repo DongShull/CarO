@@ -246,6 +246,13 @@ class HiSightReceiver(
         }
     }
 
+    /** SDK 550 虚拟键仅走已协商的 HiSight 回控连接，未选回时由上层决定是否降级。 */
+    fun sendVirtualKeyEvent(actionCode: Int): HiSightOutput.Send? = synchronized(inputLock) {
+        if (!remoteOpen || ended) return@synchronized null
+        val packet = encoder?.virtualKey(actionCode) ?: return@synchronized null
+        HiSightOutput.Send(HiSightChannel.REMOTE_CONTROL, packet)
+    }
+
     /** 抬起所有仍按下的触点和按键（例如窗口失焦）。正常结束时 [shutdown] 会自动做这一步。 */
     fun releaseInputs(): List<HiSightOutput> {
         synchronized(inputLock) {
