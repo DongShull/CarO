@@ -516,9 +516,12 @@ internal class AudioOutput(
     @Volatile private var measuredMediaDelay = 700
     @Volatile private var mediaSampleAt = 0L
 
-    fun videoDelayMs(): Int = if (SystemClock.elapsedRealtime() - mediaSampleAt < 1500L) {
-        measuredMediaDelay
-    } else sharedDelayMs
+    private val playingMedia = java.util.concurrent.atomic.AtomicInteger()
+
+    fun videoDelayMs(classic: Boolean): Int = alignmentDelay(
+        classic, playingMedia.get(), prefs.audioPriority,
+        if (SystemClock.elapsedRealtime() - mediaSampleAt < 1500L) measuredMediaDelay else sharedDelayMs,
+    )
 
     private data class StreamKey(val dataSessionId: String, val lane: Long, val route: AudioRoute = AudioRoute.MEDIA)
 
@@ -601,6 +604,7 @@ internal class AudioOutput(
         fun sound(on: Boolean) {
             if (on == sounding || (on && finished)) return
             sounding = on
+            if (usage == AudioUsage.MEDIA) playingMedia.addAndGet(if (on) 1 else -1)
             val controller = focusController() ?: return
             if (on) controller.soundStarted(usage) else controller.soundStopped(usage)
         }
@@ -1235,3 +1239,6 @@ internal fun nextCallWatchdogDelayMs(
     callPhase: PhoneCallPhase,
     intervalMs: Long = AudioFocusPolicy.STUCK_CALL_WATCHDOG_INTERVAL_MS,
 ): Long? = if (callPhase == PhoneCallPhase.IDLE) null else intervalMs
+
+internal fun alignmentDelay(classic: Boolean, playingMedia: Int, audioPriority: Boolean, delay: Int): Int =
+    if (classic && playingMedia > 0 && !audioPriority) delay else 0

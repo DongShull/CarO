@@ -3379,7 +3379,8 @@ class WirelessController(
                 DecoderListener(current.id),
                 current.videoOptions,
             ).also {
-                it.playoutDelayMs = { current.audio.videoDelayMs() }
+                val classic = (current.config.desktop?.mode ?: DesktopMode.CLASSIC) == DesktopMode.CLASSIC
+                it.playoutDelayMs = { current.audio.videoDelayMs(classic) }
                 current.videoDecoder = it
                 current.sink.target = it
                 mutableDecoder.value = it

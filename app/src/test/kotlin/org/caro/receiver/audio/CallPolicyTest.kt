@@ -6,6 +6,13 @@ import org.caro.receiver.platform.media.AudioFocusPolicy
 import org.caro.receiver.platform.media.MicCapture
 
 class CallPolicyTest {
+    @Test fun onlyClassicWithPlayingMediaDelaysVideo() {
+        assertEquals(700, alignmentDelay(true, 1, false, 700))
+        assertEquals(0, alignmentDelay(false, 1, false, 700))
+        assertEquals(0, alignmentDelay(true, 0, false, 700))
+        assertEquals(0, alignmentDelay(true, 1, true, 700))
+    }
+
     @Test fun confirmedTransition() {
         val steps = mutableListOf("mode")
         assertTrue(confirmedMode(3, 3) {
