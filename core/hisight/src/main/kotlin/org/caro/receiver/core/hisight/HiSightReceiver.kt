@@ -50,7 +50,9 @@ class HiSightReceiver(
     private val random: SecureRandom,
     private val videoSink: AccessUnitSink,
     private val timeZone: TimeZone = TimeZone.getDefault(),
-    private val clockMillis: () -> Long = System::currentTimeMillis,
+    // 停流判定必须用单调时钟：车机常无 RTC 电池，开机后 NTP 校时会让墙钟跳变，
+    // 墙钟差值变负会令停流兜底永不触发、前跳则会误触发重协商。与项目「时间用单调时钟」的约定一致。
+    private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private val key: ByteArray
 

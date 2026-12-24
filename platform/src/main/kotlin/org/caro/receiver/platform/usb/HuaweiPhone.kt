@@ -14,7 +14,7 @@ enum class PhoneUsbMode {
     /** 已切成 USB 网卡（CDC NCM）。 */
     NCM,
 
-    /** 华为 / 荣耀设备，但产品号不认识（例如别的 USB 模式），不发 carInfo。识别放宽后 [HuaweiPhone.classify] 不再返回它，值保留兼容。 */
+    /** 华为 / 荣耀设备，但产品号不认识（例如别的 USB 模式），不发 carInfo。识别放宽后 [HuaweiPhone.classify] 与 [UsbDescriber.phoneMode] 都不再返回它，值保留兼容。 */
     UNSUPPORTED,
 }
 

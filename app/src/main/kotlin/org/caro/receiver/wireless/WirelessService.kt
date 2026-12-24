@@ -39,12 +39,48 @@ class WirelessService : Service() {
 
     private val listener = WirelessController.HostListener { onControllerChanged() }
 
+    private val stationEvents = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+            stationSnapshot("${intent.action} updated=${intent.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, false)} error=${intent.getIntExtra(WifiManager.EXTRA_SUPPLICANT_ERROR, -1)}")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun stationSnapshot(event: String) {
+        val time = android.os.SystemClock.elapsedRealtime()
+        runCatching {
+            val wifi = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+            val info = wifi.connectionInfo
+            val mhz = info?.frequency ?: 0
+            val channel = when (mhz) {
+                2484 -> 14
+                in 2412..2472 -> (mhz - 2407) / 5
+                in 5000..5895 -> (mhz - 5000) / 5
+                else -> -1
+            }
+            val name = org.caro.receiver.diagnostics.DiagnosticsLogPipeline.quoteFieldValue(info?.ssid.orEmpty())
+            Log.i(TAG, "t=$time $event wifi=${wifi.wifiState} station=${info?.supplicantState} SSID=$name MHz=$mhz channel=$channel RSSI=${info?.rssi}")
+        }.onFailure { Log.w(TAG, "t=$time $event station 不可读 ${it.javaClass.simpleName}") }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        stationSnapshot("无线服务开始")
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(this, stationEvents, android.content.IntentFilter().apply {
+                addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
+                addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+                addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+                addAction(WifiManager.SUPPLICANT_STATE_CHANGED_ACTION)
+                addAction(WifiManager.RSSI_CHANGED_ACTION)
+            }, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        }.onFailure { Log.w(TAG, "WiFi 监听失败 ${it.javaClass.simpleName}") }
         controller = (application as CaroApp).wireless
         controller.addHostListener(listener)
         createChannel()
         initLocks()
+        // 无障碍假绑定自愈：投屏前台服务起来时后台对账一次（写名单走 WRITE_SECURE_SETTINGS，不碰本服务逻辑）。
+        org.caro.receiver.byd.AccessibilitySelfHeal.reconcile(this, "前台服务")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -69,6 +105,10 @@ class WirelessService : Service() {
         if (inForeground) controller.serviceInForeground = false
         if (!leaving) controller.onServiceDestroyed()
         (application as? CaroApp)?.restoreBydYieldOnExit("无线投屏服务销毁")
+        // 投屏会话断开：自动全量日志上报补一次增量（有网且配置正确才动，无网继续本地积攒）。
+        org.caro.receiver.diagnostics.AutoLogUploader.requestDrain(applicationContext, "无线会话断开")
+        stationSnapshot("无线服务结束")
+        runCatching { unregisterReceiver(stationEvents) }
         super.onDestroy()
     }
 

@@ -10,6 +10,15 @@ import kotlin.test.assertTrue
 class AudioDeepBufferAndVideoActivityTest {
 
     @Test
+    fun firstPacketAfterLoweringMediaCeilingDoesNotDiscardBacklog() {
+        val queue = AudioJitterQueue(100, 300, 9000, softOverflowDrop = true)
+        repeat(40) { queue.offer(ByteArray(400), frames = 100) }
+        queue.updateThresholds(320, 480, 2000)
+        assertEquals(0L, queue.offer(ByteArray(400), frames = 100))
+        assertEquals(4100L, queue.bufferedFrames)
+    }
+
+    @Test
     fun softOverflowDropsOnlyMinimumExcessAndUpdateThresholdsPreservesBufferedAudio() {
         val queue = AudioJitterQueue(
             startFrames = 480,

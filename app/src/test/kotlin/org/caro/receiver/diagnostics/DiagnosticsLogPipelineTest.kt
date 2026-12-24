@@ -278,4 +278,64 @@ class DiagnosticsLogPipelineTest {
         assertFalse("139 1234 5678" in rSec)
         assertTrue("hicar://<已脱敏>" in rSec)
     }
+
+    @Test
+    fun redactsDeviceNamesPlainPinCodesAndSignedUrlsWithoutMaskingCarODeviceName() {
+        // 这些格式来自真实日志泄露行（按 SECURITY.md 使用合成值替代真实姓名/PIN/签名）。
+        val deviceJson = """12-24 07:18:56.352 I [HiCar] RX payload={"batteryLevel":100,"device":{"deviceName":"测试用户的Mate 70 Pro+","modelName":"nova 9 Pro"}}"""
+        val rJson = DiagnosticsLogPipeline.redactSensitive(deviceJson)
+        assertFalse("测试用户" in rJson)
+        assertTrue(""""deviceName":"***"""" in rJson)
+
+        val btJson = """12-16 18:48:39.395 I [HiCar] TX payload={"deviceName":"测试用户的Mate 70 Pro+","btName":"测试用户的Mate 70 Pro+"}"""
+        val rBtJson = DiagnosticsLogPipeline.redactSensitive(btJson)
+        assertFalse("测试用户" in rBtJson)
+        assertTrue(""""deviceName":"***"""" in rBtJson)
+        assertTrue(""""btName":"***"""" in rBtJson)
+
+        val escapedJson = """raw={"data":"{\"deviceName\":\"测试用户的Mate 70 Pro+\",\"btName\":\"测试用户的Mate 70 Pro+\"}"}"""
+        val rEscaped = DiagnosticsLogPipeline.redactSensitive(escapedJson)
+        assertFalse("测试用户" in rEscaped)
+        assertTrue("""\"deviceName\":\"***\"""" in rEscaped)
+        assertTrue("""\"btName\":\"***\"""" in rEscaped)
+
+        val deviceKv = "12-24 07:18:33.852 I [HiCar] CAR_BRAND 初始化声明解析：source=default brand=CarO " +
+            "deviceName=测试用户的Mate 70 Pro+ utf8Bytes=120 btName=测试用户的Mate 70 Pro+"
+        val rKv = DiagnosticsLogPipeline.redactSensitive(deviceKv)
+        assertFalse("测试用户" in rKv)
+        assertTrue("deviceName=*** utf8Bytes=120" in rKv)
+        assertTrue("btName=***" in rKv)
+        val quotedKv = """deviceName="测试用户的Mate 70 Pro+" btName="测试用户的Mate 70 Pro+" """
+        val rQuotedKv = DiagnosticsLogPipeline.redactSensitive(quotedKv)
+        assertFalse("测试用户" in rQuotedKv)
+        assertTrue("""deviceName="***"""" in rQuotedKv)
+        assertTrue("""btName="***"""" in rQuotedKv)
+        // 白名单：deviceName=CarO 必须保持原样。
+        val caroKv = "CAR_BRAND 初始化声明解析：source=default brand=CarO deviceName=CarO utf8Bytes=4"
+        assertEquals(caroKv, DiagnosticsLogPipeline.redactSensitive(caroKv))
+        assertTrue(""""deviceName":"CarO"""" in DiagnosticsLogPipeline.redactSensitive("""{"deviceName":"CarO"}"""))
+        assertTrue(""""btName":"***"""" in DiagnosticsLogPipeline.redactSensitive("""{"btName":"CarO"}"""))
+
+        val pinPlain = """12-24 07:18:38.415 I [HiCar] raw={"usb_connection":false,"plain_pin_code":"246810"}"""
+        val rPinPlain = DiagnosticsLogPipeline.redactSensitive(pinPlain)
+        assertFalse("246810" in rPinPlain)
+        assertTrue(""""plain_pin_code":"<已脱敏>"""" in rPinPlain)
+
+        val pinCode = """12-24 07:18:38.415 I [HiCar] raw={"pin_code":"135790"}"""
+        val rPinCode = DiagnosticsLogPipeline.redactSensitive(pinCode)
+        assertFalse("135790" in rPinCode)
+        assertTrue(""""pin_code":"<已脱敏>"""" in rPinCode)
+
+        val pinEscaped = """raw={"is_manual_reconnect":false,\"plain_pin_code\":\"864209\"}"""
+        val rPinEscaped = DiagnosticsLogPipeline.redactSensitive(pinEscaped)
+        assertFalse("864209" in rPinEscaped)
+        assertTrue("""\"plain_pin_code\":\"<已脱敏>\"""" in rPinEscaped)
+
+        val signedUrl = "12-24 07:17:47.964 W [App] 检查更新尝试失败（GITEE GITEE_README）：拒绝不安全的更新地址或跨站重定向：" +
+            "https://raw.giteeusercontent.com/Car_O/CarO/raw/master/%E6%B5%8B%E8%AF%95%E7%89%88/README.md?signature=TEST_SIGNATURE_VALUE&foo=1"
+        val rSigned = DiagnosticsLogPipeline.redactSensitive(signedUrl)
+        assertFalse("TEST_SIGNATURE_VALUE" in rSigned)
+        assertTrue("?signature=***&foo=1" in rSigned)
+        assertTrue("&signature=***" in DiagnosticsLogPipeline.redactSensitive("https://example.com/a?x=1&signature=TEST_SIGNATURE_VALUE"))
+    }
 }

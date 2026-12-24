@@ -1,5 +1,6 @@
 package org.caro.receiver.core.session
 
+import org.caro.receiver.core.auth.AuthFailure
 import org.caro.receiver.core.auth.HiCarAuthAction
 import org.caro.receiver.core.common.MalformedMessageException
 import org.caro.receiver.core.dmsdp.DmsdpAction
@@ -882,6 +883,7 @@ class ReceiverSession internal constructor(
                         for (request in waiting) acceptDmsdp(request, out)
                     }
                 }
+                HiCarAuthAction.PairingRequired -> finish(EndReason.AuthFailed(AuthFailure.NotTrusted), out)
                 is HiCarAuthAction.Failed -> finish(EndReason.AuthFailed(a.failure), out)
                 is HiCarAuthAction.Note -> diag(SessionLayer.AUTH, a.text, out)
             }

@@ -210,6 +210,7 @@ android {
     signingConfigs {
         signingProperties?.let { props ->
             create("release") {
+                enableV1Signing = true
                 storeFile = file(props.getProperty("storeFile"))
                 storePassword = props.getProperty("storePassword")
                 keyAlias = props.getProperty("keyAlias")

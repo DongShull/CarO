@@ -5,15 +5,15 @@ import kotlin.test.assertEquals
 
 class WirelessModeTest {
     @Test
-    fun fallbackChainIsDirectThenLocalHotspotThenCarHotspot() {
+    fun fallbackChainIsDirectThenCarHotspotThenLocalHotspot() {
         assertEquals(
-            listOf(WirelessMode.LOCAL_HOTSPOT, WirelessMode.CAR_HOTSPOT),
+            listOf(WirelessMode.CAR_HOTSPOT, WirelessMode.LOCAL_HOTSPOT),
             WirelessPreferences.fallbackModesAfter(WirelessMode.DIRECT),
         )
         assertEquals(
-            listOf(WirelessMode.CAR_HOTSPOT),
-            WirelessPreferences.fallbackModesAfter(WirelessMode.LOCAL_HOTSPOT),
+            listOf(WirelessMode.LOCAL_HOTSPOT),
+            WirelessPreferences.fallbackModesAfter(WirelessMode.CAR_HOTSPOT),
         )
-        assertEquals(emptyList(), WirelessPreferences.fallbackModesAfter(WirelessMode.CAR_HOTSPOT))
+        assertEquals(emptyList(), WirelessPreferences.fallbackModesAfter(WirelessMode.LOCAL_HOTSPOT))
     }
 }

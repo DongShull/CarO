@@ -69,6 +69,7 @@ class AudioJitterQueue(
     private val chunks = ArrayDeque<Chunk>()
     private val bytePool = ArrayDeque<ByteArray>(MAX_POOL_SIZE)
 
+    private var transitionLimit = 0
     @Volatile
     private var buffered = 0L
     private var releasing = false
@@ -126,6 +127,7 @@ class AudioJitterQueue(
         lock.withLock {
             startFrames = start
             targetFrames = target
+            transitionLimit = if (softOverflowDrop && buffered > max) maxOf(maxFrames, transitionLimit) else 0
             maxFrames = max
             if (!releasing && buffered >= startFrames) {
                 releasing = true
@@ -240,10 +242,12 @@ class AudioJitterQueue(
         chunks.addLast(chunk)
         val frames = chunk.frames
         buffered += frames
-        if (buffered > maxFrames) {
+        if (buffered - frames <= maxFrames) transitionLimit = 0
+        val limit = maxOf(maxFrames, transitionLimit)
+        if (buffered > limit) {
             // 软化模式仅丢弃压回 maxFrames 以内所需的最小必要量，其余交由快放追赶平滑排空；
             // 默认模式仍丢到不超过 targetFrames（保持既有协议/语音行为兼容）。
-            val dropTarget = if (softOverflowDrop) maxFrames else targetFrames
+            val dropTarget = if (softOverflowDrop) limit else targetFrames
             while (buffered > dropTarget && chunks.size > 1) {
                 val old = chunks.removeFirst()
                 buffered -= old.frames
@@ -292,7 +296,7 @@ class AudioJitterQueue(
                             burstLastOverflowAt = null
                             // 收敛窗口期间新到达的尾包可能已把队列再次垫高：软化模式仅压回 maxFrames 以内，
                             // 禁止整段丢回 targetFrames；默认模式对齐回 targetFrames。
-                            val settleTarget = if (softOverflowDrop) maxFrames else targetFrames
+                            val settleTarget = if (softOverflowDrop) maxOf(maxFrames, transitionLimit) else targetFrames
                             while (chunks.size > 1 && buffered - chunks.first.frames >= settleTarget) {
                                 val old = chunks.removeFirst()
                                 buffered -= old.frames

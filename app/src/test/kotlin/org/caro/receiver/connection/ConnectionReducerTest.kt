@@ -268,6 +268,25 @@ class ConnectionReducerTest {
     }
 
     @Test
+    fun brandIconRequestsDoNotMoveOrStopConnectionState() {
+        // 回归 [P0-6]：收到 502 品牌图标请求（含畸形格式）不能触发未处理分支异常或改变连接状态。
+        val projecting = run(
+            *untilPhoneConnected,
+            session(SessionEvent.ControlHandshakeCompleted(encrypted = true)),
+            session(SessionEvent.DeviceSessionReady(KeepAliveMode.TCP)),
+            session(SessionEvent.ProjectionRequested(5000)),
+            session(SessionEvent.VideoNegotiated(video)),
+        )
+        val state = run(
+            session(SessionEvent.BrandIconRequested("PNG", """{"brandIconData":"PNG"}""")),
+            session(SessionEvent.BrandIconRequested("JPG", """{"brandIconData":"JPG"}""")),
+            from = projecting,
+        )
+        assertEquals(projecting, state)
+        assertTrue(state.phase == Phase.PROJECTING)
+    }
+
+    @Test
     fun lateSignalsAfterFinishingAreIgnored() {
         val idle = run(ConnectionSignal.AttemptStarted(1), ConnectionSignal.AttemptFinished(EndCause.UserStop, false, false))
         val state = run(

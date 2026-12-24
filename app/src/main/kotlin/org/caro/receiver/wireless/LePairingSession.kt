@@ -267,9 +267,12 @@ internal class LePairingSession(context: Context) {
                 // 已经注销过。
             }
         }
+        // 先摘掉本会话的占位再谈名称恢复：改名前就失败（蓝牙没开、权限缺失等）时 original 还是 null，
+        // 不能让下面的提前返回把 active 一起留在身上——否则 restoreIfNeeded 会被残留占位挡住，
+        // 上次崩溃留下的原名称记录就改不回去了（要等 GC 或重开入口才能自愈）。
+        if (LePairingNames.active === this) LePairingNames.active = null
         val name = original ?: return
         original = null
-        if (LePairingNames.active === this) LePairingNames.active = null
         // 本会话自己改的名：不看现在的名称，直接改回去。改名是异步的，刚改就取消时读到的还是原名称，
         // 按现在的名称判断会以为不用改，随后临时名称才生效，就留在车机上了；再发一次改回，系统按先后顺序处理。
         val adapter = adapter

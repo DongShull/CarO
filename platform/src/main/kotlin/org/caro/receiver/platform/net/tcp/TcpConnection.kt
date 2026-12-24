@@ -31,6 +31,9 @@ enum class TcpState {
     /** 本机在 CLOSE_WAIT 之后也发了 FIN，等它被确认。 */
     LAST_ACK,
 
+    /** 双方都发完 FIN，但我方 FIN 还没被确认（同时关闭、我方 FIN 在路上或丢了）。 */
+    CLOSING,
+
     /** 双方都发完 FIN，等 2MSL 超时后彻底关闭。 */
     TIME_WAIT,
 
@@ -131,6 +134,9 @@ class TcpConnection(
     private val out = ArrayList<OutgoingSegment>()
     private val inbound = ArrayList<ByteArray>()
 
+    /** 已从接收缓冲搬进 [inbound] 队列、还没被上层读走的字节数（窗口要把这部分算作已占用）。 */
+    private var inboundBytes = 0
+
     var finished = false
         private set
 
@@ -144,12 +150,13 @@ class TcpConnection(
     var listenedPassively: Boolean = false
         private set
 
-    /** 接收缓冲里已收到但还没被取走的字节数，用于计算通告窗口。 */
-    fun bufferedForWindow(): Int = receiveBuffer.bufferedBytes()
+    /** 接收侧已收到但还没被上层取走的字节数（接收缓冲 + 已交付队列），用于计算通告窗口。 */
+    fun bufferedForWindow(): Int = receiveBuffer.bufferedBytes() + inboundBytes
 
     /** 对端是否已发来 FIN。 */
     val peerFinReceived: Boolean get() = state == TcpState.CLOSE_WAIT || state == TcpState.LAST_ACK ||
-        state == TcpState.TIME_WAIT || (state == TcpState.FIN_WAIT_1 && peerFinArrived) ||
+        state == TcpState.TIME_WAIT || state == TcpState.CLOSING ||
+        (state == TcpState.FIN_WAIT_1 && peerFinArrived) ||
         (state == TcpState.FIN_WAIT_2 && peerFinArrived)
 
     private var peerFinArrived = false
@@ -203,11 +210,21 @@ class TcpConnection(
                 inbound[0] = head.copyOfRange(count, head.size)
             }
         }
+        if (written > 0) onAppConsumed(written)
         return written
     }
 
     /** 还有多少已收到但没被上层取走的字节（接收缓冲 + 已交付队列）。 */
-    fun availableToRead(): Int = Seq.minus(receiveBuffer.rcvNxt, receiveBuffer.delivered)
+    fun availableToRead(): Int = Seq.minus(receiveBuffer.rcvNxt, receiveBuffer.delivered) + inboundBytes
+
+    /**
+     * 上层读走数据后窗口重开：主动补一个 ACK 把新窗口通告给对端。否则应用一旦把窗口收到 0，
+     * 对端只能靠零窗口探测才能恢复发信。窗口重开超过缓冲的 1/4 才发，免得每个小块读都发空 ACK。
+     */
+    private fun onAppConsumed(bytes: Int) {
+        inboundBytes -= bytes
+        if (bytes >= options.receiveBufferBytes / 4) emitAck()
+    }
 
     /**
      * 上层关闭写方向（发 FIN）。之后本机不再发数据，但仍可读。
@@ -234,7 +251,9 @@ class TcpConnection(
     fun takeInbound(): List<ByteArray> {
         if (inbound.isEmpty()) return emptyList()
         val copy = ArrayList(inbound)
+        val taken = inboundBytes
         inbound.clear()
+        onAppConsumed(taken)
         return copy
     }
 
@@ -364,7 +383,10 @@ class TcpConnection(
         if (available <= 0) return
         val chunk = ByteArray(available)
         val count = receiveBuffer.drain(chunk, 0, chunk.size)
-        if (count > 0) inbound.add(if (count == chunk.size) chunk else chunk.copyOf(count))
+        if (count > 0) {
+            inbound.add(if (count == chunk.size) chunk else chunk.copyOf(count))
+            inboundBytes += count
+        }
     }
 
     /** 处理 FIN。 */
@@ -392,10 +414,17 @@ class TcpConnection(
                 if (closeRequested) sendFin(now)
             }
             TcpState.FIN_WAIT_1 -> {
-                // 我们的 FIN 可能刚被这个段确认了。
-                state = TcpState.TIME_WAIT
-                timeWaitUntilMillis = now + options.timeWaitMillis
-                retransmitAtMillis = null
+                // 对端发 FIN 不代表它已确认我方 FIN：只有该段捎带了覆盖 localFinSeq 的 ACK 才算
+                // 同时关闭完成，进 TIME_WAIT；否则按 RFC 793 进 CLOSING，等我方 FIN 被确认
+                // （丢了会由重传兜底），绝不能直接跳 TIME_WAIT 并取消我方 FIN 的重传。
+                val finAcked = header.ackFlag && Seq.atOrAfter(header.ack, localFinSeq + 1)
+                if (finAcked) {
+                    state = TcpState.TIME_WAIT
+                    timeWaitUntilMillis = now + options.timeWaitMillis
+                    retransmitAtMillis = null
+                } else {
+                    state = TcpState.CLOSING
+                }
             }
             TcpState.FIN_WAIT_2 -> {
                 state = TcpState.TIME_WAIT
@@ -428,6 +457,12 @@ class TcpConnection(
         if (localFinSent && ack == sendBuffer.nxt && Seq.atOrAfter(ack, localFinSeq + 1)) {
             when (state) {
                 TcpState.FIN_WAIT_1 -> state = TcpState.FIN_WAIT_2
+                TcpState.CLOSING -> {
+                    // 同时关闭中我方 FIN 终于被确认：双方 FIN 都完成了，进 TIME_WAIT。
+                    state = TcpState.TIME_WAIT
+                    timeWaitUntilMillis = now + options.timeWaitMillis
+                    retransmitAtMillis = null
+                }
                 TcpState.LAST_ACK -> {
                     state = TcpState.CLOSED
                     end("挥手完成", now)

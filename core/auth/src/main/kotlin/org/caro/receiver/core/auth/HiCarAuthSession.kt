@@ -143,7 +143,9 @@ class HiCarAuthSession(
         if (!hasPin && !auth.peerTrusted) {
             // 手机要求免码回连，但本机没有它的信任记录：不回应答，由上层断开。
             isFinished = true
-            return listOfNotNull(repeat, note, HiCarAuthAction.Failed(AuthFailure.NotTrusted))
+            return listOfNotNull(repeat, note,
+                HiCarAuthAction.Note("NotTrusted：停止免码握手，需重新发起 PIN 配对"),
+                if (usbConnection) HiCarAuthAction.Failed(AuthFailure.NotTrusted) else HiCarAuthAction.PairingRequired)
         }
         authenticator = auth
         val authMode = if (hasPin) AuthMode.PIN_PAIRING else AuthMode.TRUSTED_RECONNECT
@@ -310,6 +312,8 @@ enum class AuthMode {
 
 /** [HiCarAuthSession] 返回的动作，按顺序执行。 */
 sealed class HiCarAuthAction {
+    object PairingRequired : HiCarAuthAction()
+
     /** 写回认证 TCP 的字节（一条完整的外层 JSON，UTF-8，不加分隔符）。握手应答里含连接码，不要写日志。 */
     class Send(val bytes: ByteArray) : HiCarAuthAction() {
         override fun toString(): String = "Send(${bytes.size} 字节)"

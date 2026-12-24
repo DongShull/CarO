@@ -22,6 +22,8 @@ import kotlin.concurrent.thread
  * 自动档位探测失败后的下一次重试延迟（纯逻辑便于单测）：
  * 普通瞬时失败沿用 10 秒；权限被拒时快速降频为 60 秒 → 5 分钟 → 本轮停止，避免每 10 秒刷一条错误日志。
  */
+internal fun gearPromptDue(now: Long, after: Long, sent: Boolean) = !sent && now >= after
+
 internal fun nextGearProbeRetryDelayMs(permissionDenied: Boolean, deniedStreak: Int): Long? = when {
     !permissionDenied -> 10_000L
     deniedStreak <= 0 -> 60_000L
@@ -64,7 +66,7 @@ internal class DrivingReporter(
     @Volatile private var lastInProcessPermissionDenied = false
     private var send: ((Int, Boolean) -> Unit)? = null
     private var reading: ParkingReading? = null
-    private var manual: Int? = null
+    @Volatile private var manual: Int? = null
     private var last: Int? = null
     /** 最近一次已成功发出或正在等待 ACK 的 drivingMode（不因探针短暂重启清零，遵循官方「变化更新、不变不上报」）。 */
     private var lastTransmitted: Int? = null
@@ -117,6 +119,7 @@ internal class DrivingReporter(
         // 若首次档位读数在宽限期内未到达，按官方协议主动上报 drivingMode=-1（不支持），后续读到真实档位会立刻更新。
         main.postDelayed(initialReport, INITIAL_FALLBACK_MS)
         thread(name = "CarO-Gear", isDaemon = true) {
+            var promptSent = false
             var deniedStreak = 0
             while (!stopped) {
                 lastInProcessPermissionDenied = false
@@ -134,10 +137,26 @@ internal class DrivingReporter(
                 if (result.getOrNull() != AdbSwitchResult.READY) {
                     val reason = result.getOrNull()?.name ?: result.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
                     val permissionDenied = lastInProcessPermissionDenied || result.getOrNull() == AdbSwitchResult.NOT_APPROVED
-                    val delayMs = nextGearProbeRetryDelayMs(permissionDenied, deniedStreak)
+                    val unauthorized = result.getOrNull() == AdbSwitchResult.NOT_APPROVED
+                    if (unauthorized && gearPromptDue(android.os.SystemClock.elapsedRealtime(), promptAfterMs, promptSent) &&
+                        HiCarCapabilityRegistry.isPlugged(506) && manual == null
+                    ) {
+                        promptSent = true
+                        Log.i(TAG, "506 ADB 未授权，首帧宽限结束，单次请求授权并自动重读档位")
+                        main.post {
+                            if (!stopped) android.widget.Toast.makeText(app, "自动读取档位需要本机 ADB 授权，请确认系统提示", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                        val access = runCatching { readGearViaAdb(app, ask = true) }.getOrNull()
+                        Log.i(TAG, "506 授权后探针结果=$access")
+                        if (access == AdbSwitchResult.READY) continue
+                    }
+                    val delayMs = if (unauthorized) {
+                        if (promptSent) 30_000L else 5_000L
+                    } else nextGearProbeRetryDelayMs(permissionDenied, deniedStreak)
                     deniedStreak = if (permissionDenied) deniedStreak + 1 else 0
                     val retryDesc = when {
                         delayMs == null -> "权限被拒，本轮停止自动档位探测（重新连接后重试；手动 506 测试不受影响）"
+                        unauthorized -> "ADB 未授权，${delayMs / 1000} 秒后静默重探"
                         permissionDenied -> "权限被拒，${delayMs / 60_000} 分钟后重试探测（手动 506 测试不受影响）"
                         else -> "${delayMs / 1_000} 秒后重试探测"
                     }
@@ -165,6 +184,15 @@ internal class DrivingReporter(
     }
 
     /** 投屏进入 VideoStarted 时复核：若连接初期未拿到 506 ACK，主动补发一次当前有效档位。 */
+    @Volatile private var promptAfterMs = Long.MAX_VALUE
+
+    fun onFrameRendered() {
+        if (!stopped && promptAfterMs == Long.MAX_VALUE) {
+            promptAfterMs = android.os.SystemClock.elapsedRealtime() + 3500L
+            Log.i(TAG, "检测到首个上屏统计窗口，506 授权宽限 3500ms")
+        }
+    }
+
     fun onProjectionStarted() {
         main.post {
             if (stopped || lastAcked != null) return@post
@@ -275,7 +303,7 @@ internal class DrivingReporter(
         }
     }
 
-    private fun readGearViaAdb(app: Context) = BydBootRepairController.runWithAdb(app, ask = false) { client ->
+    private fun readGearViaAdb(app: Context, ask: Boolean = false) = BydBootRepairController.runWithAdb(app, ask = ask) { client ->
         val line = StringBuilder()
         var received = false
         var apiLogged = false

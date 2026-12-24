@@ -57,6 +57,14 @@ class AudioPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_LOW_LATENCY, true)
         set(value) = prefs.edit { putBoolean(KEY_LOW_LATENCY, value) }
 
+    /**
+     * 音频优先：投屏视频出帧时，音乐也用纯听歌深缓冲（上限 9000ms、追赶 1.10x），拿音画同步换听歌连续性。
+     * 适合「边投屏边听歌、画面多数时间静止、偶尔链路秒级停顿」的场景；看视频为主时建议关。默认关。
+     */
+    var audioPriority: Boolean
+        get() = prefs.getBoolean(KEY_AUDIO_PRIORITY, false)
+        set(value) = prefs.edit { putBoolean(KEY_AUDIO_PRIORITY, value) }
+
     /** 音乐（媒体那一路）放到车机的哪个声道：自动（默认）或 1～20 号，见 [AudioStreamChoice]。 */
     var mediaStream: Int
         get() = AudioStreamChoice.normalize(prefs.getInt(KEY_MEDIA_STREAM, AudioStreamChoice.AUTO))
@@ -159,6 +167,7 @@ class AudioPreferences(context: Context) {
         private const val KEY_MULTI_BUS = "debug_multi_bus"
         private const val KEY_DELAY = "delay_millis"
         private const val KEY_LOW_LATENCY = "debug_low_latency"
+        private const val KEY_AUDIO_PRIORITY = "audio_priority"
         private const val KEY_MEDIA_STREAM = "media_stream"
         private const val KEY_NAVIGATION_STREAM = "navigation_stream"
         private const val KEY_NAVIGATION_GAIN = "navigation_gain_db"

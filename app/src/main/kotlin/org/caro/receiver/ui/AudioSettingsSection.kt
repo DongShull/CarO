@@ -65,6 +65,7 @@ internal fun AudioSettingsSection() {
     val context = LocalContext.current
     val prefs = remember(context) { AudioPreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
+    var audioPriority by remember { mutableStateOf(prefs.audioPriority) }
     var delay by remember { mutableIntStateOf(prefs.delayMillis) }
     var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
     var navigationGain by remember { mutableIntStateOf(prefs.navigationGainDb) }
@@ -81,6 +82,16 @@ internal fun AudioSettingsSection() {
             if (it != enabled) DiagnosticDecisionLog.decision("车机声音总开关变更：$enabled -> $it")
             enabled = it
             prefs.enabled = it
+        }
+        SwitchRow(
+            title = "音频优先（听歌连续性）",
+            summary = "投屏看视频时音乐也用深缓冲（上限 9 秒），听歌不卡优先于音画同步",
+            checked = audioPriority,
+            description = "默认关。边投屏边听歌、画面大多静止时建议开；看视频为主时建议关。改动在下次缓冲模式切换或新连接时生效",
+        ) {
+            if (it != audioPriority) DiagnosticDecisionLog.decision("音频优先变更：$audioPriority -> $it")
+            audioPriority = it
+            prefs.audioPriority = it
         }
         MicSetting(prefs)
         val delays = AudioPreferences.DELAY_CHOICES

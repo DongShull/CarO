@@ -135,6 +135,27 @@ class TcpConnectionTest {
     }
 
     @Test
+    fun `已交付队列数据计入通告窗口且上层取走后主动补 ACK`() {
+        val connection = established()
+        val data = ByteArray(2048) { (it % 251).toByte() }
+        val (seg, len) = segment(5001, 1001, TcpHeader.FLAG_ACK, payload = data)
+        connection.onSegment(seg, 0, len, 20)
+        connection.takeOutgoing()
+
+        // 数据已从接收缓冲搬进上层待取队列，取走前仍占用窗口；旧实现只看接收缓冲会误报窗口全空。
+        assertEquals(2048, connection.availableToRead())
+        assertEquals(2048, connection.bufferedForWindow())
+        assertTrue(connection.takeInbound().isNotEmpty())
+        assertEquals(0, connection.bufferedForWindow())
+
+        // 上层取走超过缓冲 1/4 的数据后必须主动补一个 ACK，把重开的窗口通告给对端。
+        val reopened = connection.takeOutgoing()
+        assertEquals(1, reopened.size, "窗口重开应主动补 ACK")
+        assertEquals(TcpHeader.FLAG_ACK, reopened.single().flags)
+        assertEquals(5001 + 2048, reopened.single().ack)
+    }
+
+    @Test
     fun `乱序数据先缓存等补齐`() {
         val connection = established()
         // 先发 [5006,5011)。

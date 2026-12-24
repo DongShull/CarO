@@ -9,6 +9,8 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import org.caro.receiver.byd.BydAppYieldController
@@ -322,6 +324,15 @@ class CaroApp : Application() {
                 val reg = projectionRegistry
                 logStartupSnapshot(identityLoaded, reg)
                 org.caro.receiver.byd.BydBootRepairController.checkAccess(this, false)
+                // 无障碍假绑定自愈（WRITE_SECURE_SETTINGS 通道）：启动 5 秒后对账一次，等系统绑定窗口。
+                Handler(Looper.getMainLooper()).postDelayed({
+                    org.caro.receiver.byd.AccessibilitySelfHeal.reconcile(this, "启动")
+                }, 5_000L)
+                // 自动全量日志上报：启动 12 秒后把上次会话的日志增量（含无网络期间积攒的）补报上去，
+                // 之后断开会话、网络恢复时也会自动续报。独立于「一键上报」，互不影响。
+                Handler(Looper.getMainLooper()).postDelayed({
+                    org.caro.receiver.diagnostics.AutoLogUploader.start(this)
+                }, 12_000L)
                 RootLogoStatus.check()
                 MediaKeys.probeLongPress()
                 org.caro.receiver.byd.BydDeviceProbe.bluetooth(this)

@@ -448,6 +448,7 @@ class AudioPlayer(
                 val prefill = t.write(source, sourceOffset + done, length - done, AudioTrack.WRITE_NON_BLOCKING)
                 if (prefill == ERROR_DEAD_OBJECT) {
                     t = rebuildTrack("AudioTrack.write（预填）返回 ERROR_DEAD_OBJECT") ?: return
+                    done = 0 // 旧音轨已释放、写入它的字节作废，整块重写（framesWritten 已随新音轨归零）。
                     continue
                 }
                 if (prefill < 0) {
@@ -492,6 +493,7 @@ class AudioPlayer(
                 } catch (e: IllegalStateException) {
                     leftover?.let(queue::recycle)
                     t = rebuildTrack("AudioTrack.play 异常（${e.message}）") ?: return
+                    done = 0 // 旧音轨已释放，已计入 done 的预填字节随之作废，整块重写。
                     continue
                 }
                 playing = true
@@ -518,6 +520,7 @@ class AudioPlayer(
             val n = t.write(source, sourceOffset + done, length - done, AudioTrack.WRITE_BLOCKING)
             if (n == ERROR_DEAD_OBJECT) {
                 t = rebuildTrack("AudioTrack.write 返回 ERROR_DEAD_OBJECT") ?: return
+                done = 0 // 旧音轨里未播出的缓冲随音轨销毁丢失，整块重写，宁可重放几毫秒也不留空洞。
                 continue
             }
             if (n < 0) {
@@ -529,6 +532,7 @@ class AudioPlayer(
                 if (zeroWrites >= MAX_ZERO_WRITES) {
                     t = rebuildTrack("AudioTrack.write 连续返回 0（音轨可能被系统路由挂起）") ?: return
                     zeroWrites = 0
+                    done = 0 // 旧音轨已释放，本块已写入的部分作废，整块重写。
                     continue
                 }
                 if (t.playState != AudioTrack.PLAYSTATE_PLAYING) {
@@ -537,6 +541,7 @@ class AudioPlayer(
                     } catch (e: IllegalStateException) {
                         t = rebuildTrack("AudioTrack 恢复播放异常（${e.message}）") ?: return
                         zeroWrites = 0
+                        done = 0 // 旧音轨已释放，本块已写入的部分作废，整块重写。
                         continue
                     }
                 }
@@ -642,14 +647,25 @@ class AudioPlayer(
     /**
      * 队列高出追赶目标时不丢块，改由 AudioTrack 微速快放（上限 1.20x）平滑追赶，追平后回原速。
      * 倍率按 0.02 步进量化并带更新节流，避免每包 5ms 反复触发 AudioTrack.setPlaybackRate IPC 与日志刷屏。
+     * 媒体路在队列深积压（超过上限六成）时按积压深度临时放开追赶上限（见 [boostRateUnderPressure]）。
      */
     private fun applyCatchUp() {
         val t = track ?: return
         if (!playing || trackRate <= 0) return
         val frames = queuedFramesAtTrackRate()
         val target = queue.target.toLong()
-        val raw = if (frames > target) tuning.catchUpRateFor(usage, trackRate, frames - target) else 1.0
-        val wanted = quantizeCatchUpRate(raw)
+        val raw = if (frames > target) {
+            val base = tuning.catchUpRateFor(usage, trackRate, frames - target)
+            if (usage == AudioUsage.MEDIA) boostRateUnderPressure(base, frames) else base
+        } else {
+            1.0
+        }
+        val desired = quantizeCatchUpRate(raw)
+        val wanted = when {
+            usage != AudioUsage.MEDIA || desired <= 1.0 -> desired
+            frames > queue.maxFrames -> desired.coerceIn(1.06, 1.08)
+            else -> (kotlin.math.round(desired.coerceIn(catchUp - 0.02, catchUp + 0.02) * 100) / 100)
+        }
         val rate = (trackRate * wanted).toInt().coerceIn(trackRate / 2, trackRate * 2)
         if (rate == appliedPlaybackRate) return
         val now = System.nanoTime()
@@ -663,10 +679,28 @@ class AudioPlayer(
             t.playbackRate = rate
         } catch (_: IllegalStateException) {
         }
-        if (wanted > 1.0 && (!wasCatchingUp || now - lastCatchUpLogNanos >= CATCH_UP_LOG_INTERVAL_NANOS)) {
+        if ((wanted > 1.0) != wasCatchingUp) {
             lastCatchUpLogNanos = now
             emit(Event.CatchUp(AudioTuning.millisFor(trackRate, frames - target), wanted))
         }
+    }
+
+    /**
+     * 队列深积压时临时抬高媒体路的追赶上限：视频同步档把上限限在 1.08x 保音画同步，但手机端音频持续超发时
+     * 1.08x 永远追不平——实测积压会顶满队列上限后周期性爆仓丢音频、放空，来回循环（2026-12-24 DiLink3 日志：
+     * 10 分钟丢 10.6 秒音频）。积压超过队列上限六成后按积压深度线性放开（每 100ms +5%，与常规追赶同斜率），
+     * 最高到全局上限 [AudioTuning.MAX_CATCH_UP]；追回后随水位回落自动退回原档。此时音画本已落后 1 秒以上，
+     * 先恢复时间轴比保音高更划算。
+     */
+    private fun boostRateUnderPressure(base: Double, frames: Long): Double {
+        val ceilingFrames = queue.maxFrames.toLong()
+        if (ceilingFrames <= 0L) return base
+        val levelMs = AudioTuning.millisFor(trackRate, frames)
+        val ceilingMs = AudioTuning.millisFor(trackRate, ceilingFrames)
+        val pressureFloorMs = ceilingMs * 3L / 5L
+        if (levelMs <= pressureFloorMs) return base
+        val boost = 1.0 + (levelMs - pressureFloorMs) / 100.0 * 0.05
+        return maxOf(base, minOf(boost, AudioTuning.MAX_CATCH_UP))
     }
 
     private fun reportDrops() {

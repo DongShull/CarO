@@ -8,9 +8,9 @@ import org.caro.receiver.platform.log.Log
 class ScanPausePreferences(context: Context) : PendingJournal {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    /** 设置开关，默认关。 */
+    /** 设置开关，默认开。 */
     var enabled: Boolean
-        get() = prefs.getBoolean(KEY_ENABLED, false)
+        get() = prefs.getBoolean(KEY_ENABLED, true)
         set(value) = prefs.edit { putBoolean(KEY_ENABLED, value) }
 
     /** 同步写盘：暂停前必须先落盘，进程随时可能没了。 */
@@ -32,6 +32,11 @@ internal fun createScanPause(context: Context): ScanPause {
         journal = prefs,
         enabled = { prefs.enabled },
         worker = ExecutorWorker("caro-scan-pause"),
-        log = { Log.i("ScanPause", it) },
+        log = { Log.i("ScanPause", "t=${android.os.SystemClock.elapsedRealtime()} $it") },
+        guide = {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(context, "未暂停 WiFi 扫描，请在暂停扫描设置中检查并授权本机 ADB", android.widget.Toast.LENGTH_LONG).show()
+            }
+        },
     )
 }

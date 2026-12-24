@@ -182,6 +182,26 @@ class DesktopSessionTest {
         }
     }
 
+    @Test fun fusionHisightConfigDisablesZeroFrameSetupRenegotiation() {
+        // 回归：0.3.71 实车证实零帧重复 SETUP 会触发手机 PEER_TEARDOWN，三档桌面都默认关闭。
+        val base = WirelessSynthetic.config()
+        for (mode in DesktopMode.entries) {
+            val session = DesktopSession(mode, { null }, { _, _ -> })
+            val wired = ReceiverConfig(
+                Synthetic.IDENTITY, Synthetic.BLUETOOTH, Synthetic.LOCAL_IP, Synthetic.PORT,
+                base.display, base.authEnvelopeVersion, base.trustStore, desktop = session,
+            )
+            assertFalse(wired.hisightConfig().allowZeroFrameSetupRenegotiation, "有线 $mode")
+            val wireless = WirelessReceiverConfig(
+                Synthetic.IDENTITY, Synthetic.BLUETOOTH, base.display, base.trustStore, desktop = session,
+            )
+            assertFalse(
+                wireless.wifiPhaseConfig(Synthetic.LOCAL_IP).hisightConfig().allowZeroFrameSetupRenegotiation,
+                "无线 $mode",
+            )
+        }
+    }
+
     @Test fun phoneLauncherCapabilityIsSeparateFromLocalDesktopChoice() {
         val session = DesktopSession(DesktopMode.FUSION, { null }, { _, _ -> })
         for (value in listOf(true, false, null)) {

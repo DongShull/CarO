@@ -264,15 +264,40 @@ class UserSpaceStackTest {
         val connection = established(stack)
 
         stack.closeTcp(connection.tuple, 20)
-        stack.takeOutboundPackets()
+        // 我方 FIN 的序号要从实际发出的包里拿：连接的初始序号是随机的，不能像旧版这样硬编码 1002。
+        val finSeq = parse(stack.takeOutboundPackets().last()).header.seq
 
         // 手机确认 FIN。
-        val ack = tcpPacket(50000, 8000, 1001, 1002, TcpHeader.FLAG_ACK)
+        val ack = tcpPacket(50000, 8000, 1001, finSeq + 1, TcpHeader.FLAG_ACK)
         stack.onIpv4Packet(ack, 0, ack.size, 30)
 
-        // 手机也发 FIN。
-        val fin = tcpPacket(50000, 8000, 1001, 1002, TcpHeader.FLAG_FIN or TcpHeader.FLAG_ACK)
+        // 手机也发 FIN（捎带对我方 FIN 的确认）：双方挥手完成，进 TIME_WAIT。
+        val fin = tcpPacket(50000, 8000, 1001, finSeq + 1, TcpHeader.FLAG_FIN or TcpHeader.FLAG_ACK)
         stack.onIpv4Packet(fin, 0, fin.size, 40)
+
+        // TIME_WAIT 到期后连接被回收。
+        stack.onTick(40 + 60_000)
+        assertEquals(0, stack.connectionCount(), "TIME_WAIT 到期后连接应被回收")
+    }
+
+    @Test
+    fun `同时关闭时对端先发未捎带确认的 FIN 进 CLOSING 不丢我方 FIN`() {
+        val stack = newStack()
+        val connection = established(stack)
+
+        stack.closeTcp(connection.tuple, 20)
+        val finSeq = parse(stack.takeOutboundPackets().last()).header.seq
+
+        // 手机先发 FIN 但不带 ACK 标志（假设我方 FIN 在路上丢了）：按 RFC 793 应进 CLOSING，
+        // 我方 FIN 的重传不被取消，绝不能直接跳 TIME_WAIT 假设对方已确认。
+        val fin = tcpPacket(50000, 8000, 1001, 0, TcpHeader.FLAG_FIN)
+        stack.onIpv4Packet(fin, 0, fin.size, 30)
+        assertEquals(TcpState.CLOSING, connection.state, "未确认我方 FIN 的对端 FIN 应进 CLOSING")
+
+        // 手机随后补上对我方 FIN 的确认：双方 FIN 都完成，进 TIME_WAIT。
+        val ack = tcpPacket(50000, 8000, 1002, finSeq + 1, TcpHeader.FLAG_ACK)
+        stack.onIpv4Packet(ack, 0, ack.size, 40)
+        assertEquals(TcpState.TIME_WAIT, connection.state, "我方 FIN 被确认后应进 TIME_WAIT")
 
         // TIME_WAIT 到期后连接被回收。
         stack.onTick(40 + 60_000)

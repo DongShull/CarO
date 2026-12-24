@@ -1,5 +1,7 @@
 package org.caro.receiver.ui
 
+import android.content.ClipData
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -25,7 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import org.caro.receiver.R
+import org.caro.receiver.byd.AccessibilitySelfHeal
 import org.caro.receiver.byd.BydBootRepairController
 import org.caro.receiver.input.CaroWheelKeyService
 import org.caro.receiver.input.MediaKeys
@@ -63,6 +67,13 @@ internal fun MediaKeySettingsSection() {
     var adbNoteWarn by remember { mutableStateOf(false) }
     val serviceConnected by CaroWheelKeyService.connected.collectAsState()
     var bindState by remember(context, serviceConnected) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
+    // WRITE_SECURE_SETTINGS 无障碍自愈通道：权限状态、最近结果与手动触发（ADB 一次授权后假绑定自动修复）。
+    var healPermGranted by remember { mutableStateOf(AccessibilitySelfHeal.writePermissionGranted(context)) }
+    var healRunning by remember { mutableStateOf(false) }
+    val lastHealReport by AccessibilitySelfHeal.lastReport.collectAsState()
+    val grantCommand = remember(context) {
+        "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
+    }
 
     val protectedToast = stringResource(R.string.settings_wheel_map_toast_protected)
     val timeoutToast = stringResource(R.string.settings_wheel_map_toast_timeout)
@@ -114,7 +125,10 @@ internal fun MediaKeySettingsSection() {
                 for (task in scheduled) mainHandler.removeCallbacks(task)
                 scheduled.clear()
                 for (delay in pollDelays) {
-                    val task = Runnable { bindState = CaroWheelKeyService.queryBindState(context) }
+                    val task = Runnable {
+                        bindState = CaroWheelKeyService.queryBindState(context)
+                        healPermGranted = AccessibilitySelfHeal.writePermissionGranted(context)
+                    }
                     scheduled += task
                     mainHandler.postDelayed(task, delay)
                 }
@@ -262,6 +276,63 @@ internal fun MediaKeySettingsSection() {
                 RowNote(stringResource(R.string.settings_boot_a11y_stale_note), warn = true)
             }
             adbNote?.let { RowNote(it, warn = adbNoteWarn) }
+
+            // WRITE_SECURE_SETTINGS 自愈通道（ADB 电脑授权一次，之后假绑定自动改名单重绑）：
+            // 权限状态、上次自愈结果、未授权引导与手动触发。无授权也不报错，退回只读判定 + 上方车机 ADB 修复按钮。
+            RowNote(
+                text = if (healPermGranted) {
+                    "自动自愈：已授权——发现假绑定会自动改名单触发重绑，熄火点火后不用再管"
+                } else {
+                    "自动自愈：未授权——假绑定自动修复不可用（可点上方「ADB 启用」按钮走车机网络 ADB 修复，或按下方引导授权一次）"
+                },
+                warn = !healPermGranted,
+            )
+            RowNote(
+                text = lastHealReport?.let { r ->
+                    val time = java.text.SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(java.util.Date(r.atMillis))
+                    val outcome = when (r.healed) {
+                        true -> "成功"
+                        false -> "失败"
+                        null -> "未动作"
+                    }
+                    "上次自愈：$time（${r.source}${if (r.manual) "·手动" else ""}·$outcome）· ${r.message.take(100)}"
+                } ?: "上次自愈：未自愈过",
+                warn = false,
+            )
+            if (!healPermGranted) {
+                RowNote(
+                    text = "假绑定自动自愈需要电脑 ADB 授权一次（永久有效）。电脑连接车机后执行下面命令，或点「复制授权命令」：",
+                    warn = true,
+                )
+                RowNote(grantCommand, warn = false)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!healPermGranted) {
+                    ActionButton(
+                        text = "复制授权命令",
+                        kind = ActionKind.NORMAL,
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("CarO ADB grant", grantCommand))
+                            Toast.makeText(context, "授权命令已复制，电脑执行后回到本页会自动显示已授权", Toast.LENGTH_LONG).show()
+                        },
+                    )
+                }
+                ActionButton(
+                    text = if (healRunning) "检测中…" else "立即检测并自愈",
+                    kind = ActionKind.PRIMARY,
+                    enabled = !healRunning,
+                    onClick = {
+                        healRunning = true
+                        AccessibilitySelfHeal.reconcileManually(context)
+                        // 自愈最长等 30 秒重绑 + 写名单耗时；到点刷新权限与结果显示。
+                        mainHandler.postDelayed({
+                            healRunning = false
+                            healPermGranted = AccessibilitySelfHeal.writePermissionGranted(context)
+                        }, 36_000L)
+                    },
+                )
+            }
         }
 
         // 独立「自定义学习按键」区：按功能分类展示全部可控动作，车主自由选功能学任意方向盘键。

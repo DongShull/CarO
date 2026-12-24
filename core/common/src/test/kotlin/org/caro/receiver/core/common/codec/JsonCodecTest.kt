@@ -43,6 +43,15 @@ class JsonCodecTest {
     }
 
     @Test
+    fun excessiveNestingIsReportedWithoutCrashingOnStackOverflow() {
+        // 回归 [P1-8]：超深嵌套不能把 StackOverflowError 泄漏成崩溃，应转为带说明的 MalformedMessageException。
+        val deep = "[".repeat(50_000) + "0" + "]".repeat(50_000)
+        val e = assertFailsWith<MalformedMessageException> { JsonCodec.parse(deep, "测试消息") }
+        assertEquals("测试消息 JSON 嵌套过深", e.message)
+        assertNull(e.cause)
+    }
+
+    @Test
     fun encodesCompactUtf8() {
         val json = buildJsonObject {
             put("cmdId", "9")

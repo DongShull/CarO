@@ -12,6 +12,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppUpdateLogicTest {
+    @Test fun missingSigningInfoFallsBackWithoutMixingHistoricalSigners() {
+        val old = listOf("old")
+        val rotated = listOf("old", "new")
+        val current = listOf("new")
+        assertEquals(current, AppUpdateLogic.signingCandidates(current, rotated, old))
+        assertEquals(rotated, AppUpdateLogic.signingCandidates(emptyList(), rotated, old))
+        assertEquals(old, AppUpdateLogic.signingCandidates(emptyList(), emptyList(), old))
+    }
+
     private fun readme(version: String, code: Int) = """
         # CarO
         <!-- CARO_UPDATE_BEGIN
@@ -201,9 +210,20 @@ class AppUpdateLogicTest {
     fun enforcesHttpsGiteeOnlyWhitelist() {
         assertTrue(AppUpdateLogic.isAllowedUpdateUrl("https://gitee.com/Car_O/CarO/raw/master/%E6%B5%8B%E8%AF%95%E7%89%88/README.md"))
         assertTrue(AppUpdateLogic.isAllowedUpdateUrl("https://assets.gitee.com/CarO.apk"))
+        // Gitee raw 直链会 302 到 raw.giteeusercontent.com（带临时签名参数），必须放行否则检查更新和下载都会报“拒绝不安全的更新地址”。
+        assertTrue(
+            AppUpdateLogic.isAllowedUpdateUrl(
+                "https://raw.giteeusercontent.com/Car_O/CarO/raw/master/%E6%B5%8B%E8%AF%95%E7%89%88/CarO-0.3.103.apk?signature=abc",
+            ),
+        )
+        assertTrue(AppUpdateLogic.isAllowedUpdateUrl("https://giteeusercontent.com/CarO/README.md"))
+        assertFalse(AppUpdateLogic.isAllowedUpdateUrl("http://raw.giteeusercontent.com/Car_O/CarO/raw/master/CarO.apk"))
         assertFalse(AppUpdateLogic.isAllowedUpdateUrl("http://gitee.com/Car_O/CarO/raw/master/%E6%B5%8B%E8%AF%95%E7%89%88/README.md"))
         assertFalse(AppUpdateLogic.isAllowedUpdateUrl("https://github.com/any/repo/releases/download/v1.0.0/CarO.apk"))
         assertFalse(AppUpdateLogic.isAllowedUpdateUrl("https://evil.example.com/CarO.apk"))
+        assertFalse(AppUpdateLogic.isAllowedUpdateUrl("https://raw.giteeusercontent.com.evil.example/CarO.apk"))
+        assertFalse(AppUpdateLogic.isAllowedUpdateUrl("https://evilgiteeusercontent.com/CarO.apk"))
+        assertFalse(AppUpdateLogic.isAllowedUpdateUrl("https://giteeusercontent.com@evil.example/CarO.apk"))
 
         assertTrue(AppUpdateLogic.isAllowedReleasePageUrl("https://gitee.com/Car_O/CarO"))
         assertFalse(AppUpdateLogic.isAllowedReleasePageUrl("https://github.com/any/repo/releases"))
@@ -211,5 +231,19 @@ class AppUpdateLogicTest {
         assertFalse(AppUpdateLogic.isAllowedReleasePageUrl("tel:10086"))
         assertFalse(AppUpdateLogic.isAllowedReleasePageUrl("file:///etc/hosts"))
         assertFalse(AppUpdateLogic.isAllowedReleasePageUrl("https://evil.example.com/phish"))
+    }
+
+    @Test
+    fun sanitizesSignedUrlInUpdateMessages() {
+        val signed = "拒绝不安全的更新地址或跨站重定向：" +
+            "https://raw.giteeusercontent.com/Car_O/CarO/raw/master/%E6%B5%8B%E8%AF%95%E7%89%88/README.md?signature=TEST_SIGNATURE_SECRET"
+        val sanitized = AppUpdateLogic.sanitizeUpdateMessageForLog(signed)
+        assertFalse("TEST_SIGNATURE_SECRET" in sanitized)
+        assertTrue("signature=***" in sanitized)
+        val urlOnly = AppUpdateLogic.sanitizeUpdateUrlForLog(
+            "https://raw.giteeusercontent.com/Car_O/CarO/raw/master/%E6%B5%8B%E8%AF%95%E7%89%88/README.md?signature=TEST_SIGNATURE_SECRET",
+        )
+        assertFalse("TEST_SIGNATURE_SECRET" in urlOnly)
+        assertFalse("?" in urlOnly)
     }
 }

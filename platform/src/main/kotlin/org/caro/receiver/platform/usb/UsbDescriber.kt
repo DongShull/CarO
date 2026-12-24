@@ -44,10 +44,10 @@ object UsbDescriber {
             }
             if (hasNcmControl && hasCdcData) return PhoneUsbMode.NCM
         }
-        val productId = device.productId
-        if (productId in HuaweiPhone.NORMAL_PRODUCT_IDS) return PhoneUsbMode.NORMAL
-        if (productId == HuaweiPhone.PRODUCT_USB_DEBUGGING) return PhoneUsbMode.USB_DEBUGGING
-        return PhoneUsbMode.UNSUPPORTED
+        // 识别已放宽（见 HuaweiPhone 注释）：普通状态不再死卡产品号白名单（系统更新常带出新 PID），
+        // 除已切网卡态与 USB 调试态外一律按普通态处理；否则新产品号的手机连 carInfo 都收不到，有线投屏直接失效。
+        if (device.productId == HuaweiPhone.PRODUCT_USB_DEBUGGING) return PhoneUsbMode.USB_DEBUGGING
+        return PhoneUsbMode.NORMAL
     }
 
     /** 日志用的简短描述：厂商号、产品号、接口类别。不含序列号等设备标识。 */

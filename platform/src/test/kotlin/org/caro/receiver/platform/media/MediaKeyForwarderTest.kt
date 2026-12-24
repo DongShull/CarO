@@ -295,6 +295,36 @@ class MediaKeyForwarderTest {
     }
 
     @Test
+    fun phoneVoice505ActiveBlocksVoiceKeysAndCancelsSingleTapPassThrough() {
+        // 回归 [P1-5]：手机 505 语音助手已唤醒时，方向盘语音键必须拦截，不能同时放行原车小迪。
+        val f = ready().apply {
+            voiceKeysEnabled = true
+            doublePressVoice = true
+            blockCarVoiceDuringProjection = false
+            phoneVoiceActive = true
+        }
+        val down = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 1_000L)
+        assertTrue(down.handled)
+        assertEquals(emptyList(), down.sent())
+        assertFalse(down.deferredVoiceTrigger)
+        assertTrue(down.note.orEmpty().contains("505 语音已唤醒"), down.note)
+
+        val up = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 1_060L)
+        assertTrue(up.handled)
+        assertEquals(emptyList(), up.sent())
+
+        // 语音键未开启转发时，505 已唤醒同样吃键防止重复唤醒原车小迪。
+        val notForwarding = ready().apply {
+            voiceKeysEnabled = false
+            phoneVoiceActive = true
+        }
+        val blocked = notForwarding.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 2_000L)
+        assertTrue(blocked.handled)
+        assertEquals(emptyList(), blocked.sent())
+        assertTrue(blocked.note.orEmpty().contains("505 语音已唤醒"), blocked.note)
+    }
+
+    @Test
     fun doubleTapVoicePassesSingleTapToXiaoDiAndTriggersOnSecondTapWithin550ms() {
         val f = ready().apply {
             voiceKeysEnabled = true

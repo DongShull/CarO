@@ -42,7 +42,7 @@ internal object DiagnosticsReporter {
         )
         try {
             val app = context.applicationContext
-            val redact = org.caro.receiver.settings.AppSettings(app).redactLogs
+            Log.i(TAG, "一键上报触发：正文、副本和摘要强制脱敏，忽略本地显示开关")
             LogRecorder.flush()
             val segment = SessionLogArchiver.snapshotForReport() ?: return Result("当前没有可上报的日志")
             val start = Date(segment.startedAt)
@@ -60,11 +60,10 @@ internal object DiagnosticsReporter {
             val local = DiagnosticsExport.saveReportedLog(app, name, segment.content)
             if (local is DiagnosticsExport.Result.Failed) return Result("保存上报副本失败：${local.reason}")
             localCopy = (local as? DiagnosticsExport.Result.Saved)?.location
-            val copyLabel = if (redact) "脱敏日志副本" else "原始日志副本"
             val payload = JSONObject()
                 .put("access_token", BuildConfig.REPORT_TOKEN)
                 .put("content", Base64.encodeToString(segment.content, Base64.NO_WRAP))
-                .put("message", if (redact) DiagnosticsLogPipeline.redactSensitive(summary) else summary)
+                .put("message", DiagnosticsLogPipeline.redactSensitive(summary))
                 .toString().toByteArray(Charsets.UTF_8)
             val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/logs/$day/$name")
 
@@ -78,7 +77,7 @@ internal object DiagnosticsReporter {
                             "诊断日志上报成功（HTTP 201，${segment.content.size} 字节" +
                                 (if (cleared > 0) "，历史重试计数 $cleared 已清零" else "") + "）",
                         )
-                        return Result("上报成功，已保存同一份$copyLabel", success = true, localCopy = localCopy)
+                        return Result("上报成功，已保存同一份脱敏日志副本", success = true, localCopy = localCopy)
                     }
                     val retryable = isRetryableStatus(code)
                     val decision = retryCounter.onFailure("HTTP $code", retryable = retryable)
@@ -86,7 +85,7 @@ internal object DiagnosticsReporter {
                         is RetryCounter.Decision.Retry -> {
                             Log.w(TAG, decision.describe())
                             if (!sleepQuietly(decision.delayMillis)) {
-                                return Result("上报被中断，已保留$copyLabel", localCopy = localCopy)
+                                return Result("上报被中断，已保留脱敏日志副本", localCopy = localCopy)
                             }
                             continue
                         }
@@ -108,7 +107,7 @@ internal object DiagnosticsReporter {
                         is RetryCounter.Decision.Retry -> {
                             Log.w(TAG, decision.describe())
                             if (!sleepQuietly(decision.delayMillis)) {
-                                return Result("上报被中断，已保留$copyLabel", localCopy = localCopy)
+                                return Result("上报被中断，已保留脱敏日志副本", localCopy = localCopy)
                             }
                             continue
                         }

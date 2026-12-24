@@ -61,6 +61,7 @@ class SocketRunner(
         val onThreadStart: (String) -> Unit = {},
         /** 执行器已彻底结束（全部资源与线程收尾完毕）后的可选通知回调，省去外部单独阻塞等待守护线程。 */
         val onTerminated: () -> Unit = {},
+        val videoReceiveBytes: Int = VIDEO_SOCKET_RCVBUF_BYTES,
     ) {
         init {
             require(connectTimeoutMillis > 0) { "connectTimeoutMillis 必须为正" }
@@ -544,7 +545,10 @@ class SocketRunner(
             if (isDefaultBuffering()) {
                 try {
                     when (action.channel) {
-                        SessionChannel.VIDEO -> socket.receiveBufferSize = VIDEO_SOCKET_RCVBUF_BYTES
+                        SessionChannel.VIDEO -> {
+                            socket.receiveBufferSize = options.videoReceiveBytes
+                            options.log("视频 SO_RCVBUF 请求=${options.videoReceiveBytes} 实际=${socket.receiveBufferSize}")
+                        }
                         SessionChannel.HISIGHT_CONTROL, SessionChannel.DMSDP_CONTROL ->
                             socket.receiveBufferSize = CONTROL_TCP_RCVBUF_BYTES
                         else -> Unit
@@ -620,6 +624,10 @@ class SocketRunner(
                 if (!connection.closed.get()) {
                     post(Input.Failed(action.id, "连接 ${action.host}:${action.port} 失败：${describe(e)}"), action.channel)
                 }
+                // 当场关掉并注销资源：不然 socket 和已绑定的本地端口会一直占着，回收全靠会话层
+                // 「必发 Close」兜底；SessionLogic 是公开接口，外部实现不发 Close 就会泄漏到执行器退出。
+                connection.forceClose()
+                synchronized(lock) { resources.remove(connection.id) }
                 return@newThread
             }
             post(Input.Connected(action.id), action.channel)
@@ -727,7 +735,12 @@ class SocketRunner(
         val force = abandoned || failure != null
         val remaining = synchronized(lock) {
             closingAll = true
-            resources.values.toList().also { resources.clear() }
+            // 不能用 resources.values：ConcurrentHashMap 的迭代序是哈希序，反转得不到「创建的反序」；
+            // allResources 是 LinkedHashSet，保持创建序，且仍在里面的都是没关过的。两边都要清，防残留。
+            val open = allResources.toList()
+            allResources.clear()
+            resources.clear()
+            open
         }
         for (resource in remaining.asReversed()) {
             if (force) resource.forceClose() else resource.close()

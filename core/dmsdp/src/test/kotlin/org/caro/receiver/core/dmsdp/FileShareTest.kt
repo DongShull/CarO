@@ -312,6 +312,16 @@ class FileShareTest {
     }
 
     @Test
+    fun controlCommandTypeDoesNotWrapAroundInt() {
+        // 回归：cmdType 按 Long 原值比较，2^32+101 不能回绕成 101 后命中文件请求。
+        val raw = """{"cmdType":4294967397,"cmdContent":"[{\"fileName\":\"wrap.txt\",\"fileSize\":1}]"}""".toByteArray()
+        val session = connected()
+        val out = session.feed(DmsdpChannel.FILE_CONTROL, le32(raw.size) + raw)
+        assertTrue(out.any { it is DmsdpEvent.FileShareFailed }, out.toString())
+        assertTrue(out.none { it is DmsdpEvent.FileOffered }, "回绕后的非法命令不能当成合法 101 文件请求处理")
+    }
+
+    @Test
     fun failureReasonsDoNotCarryContent() {
         val session = connected()
         val out = session.feed(DmsdpChannel.FILE_CONTROL, frame(101, "[{\"fileName\":\"PRIVATE-NAME.jpg\",\"fileSize\":}]"))

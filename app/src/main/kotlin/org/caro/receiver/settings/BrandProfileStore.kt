@@ -357,8 +357,12 @@ object BrandProfileStore {
                 val targetFile = userIconFile(app)
                 val tmpFile = File(app.filesDir, "$USER_ICON_FILE_NAME.tmp")
                 tmpFile.writeBytes(finalBytes)
-                if (targetFile.exists()) targetFile.delete()
-                check(tmpFile.renameTo(targetFile)) { "保存图标文件失败" }
+                // 直接 renameTo 原子覆盖（Android 走 rename(2)），绝不能先 delete 再改名：
+                // 两步之间 rename 失败或进程被杀会把旧图标删丢、只留下 .tmp 残留。
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.delete()
+                    error("保存图标文件失败")
+                }
                 synchronized(lock) {
                     val nextVer = prefs(app).getLong(KEY_ICON_VERSION, 0L) + 1L
                     prefs(app).edit()

@@ -90,6 +90,8 @@ class KeepAliveTest {
             "GET_PARAMETER * DMSDP/1.0\r\nCSeq: +1\r\n\r\n",
             "GET_PARAMETER * DMSDP/1.0\r\nCSeq: 1\r\nContent-Length: 1\r\n\r\nx",
             "GET_PARAMETER * DMSDP/1.0\r\nCSeq: 1\r\nCSeq: 2\r\n\r\n",
+            // 回归 [P2-6]：回显/保活 CSeq 限制为 1–16 位 ASCII 数字。
+            "GET_PARAMETER * DMSDP/1.0\r\nCSeq: ${"1".repeat(17)}\r\n\r\n",
         )
         for (text in invalid) {
             val (session, _) = encryptedSession(nowMillis = 100_000)

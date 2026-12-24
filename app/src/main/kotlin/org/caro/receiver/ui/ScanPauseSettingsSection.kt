@@ -15,7 +15,7 @@ import org.caro.receiver.wifi.ScanPausePreferences
 import org.caro.receiver.wifi.AdbSwitchResult
 
 /**
- * 直连时暂停车机 WiFi 扫描（默认关，见 [ScanPause]）。打开前先弹框写清用途和风险，车主点「打开」才打开并检查一遍
+ * 无线投屏时暂停车机 WiFi 扫描（默认开，见 [ScanPause]）。打开前先弹框写清用途和风险，车主点「打开」才打开并检查一遍
  * （车机弹授权框）；关掉时马上恢复。提示显示正在做什么或上一次的结果：检查中和失败时直接显示，其他放进「?」里。
  */
 @Composable
@@ -28,7 +28,8 @@ internal fun ScanPauseSetting() {
     val status by app.scanPause.status.collectAsState()
     val note = when (status.phase) {
         ScanPause.Phase.CHECKING -> R.string.settings_adb_checking
-        ScanPause.Phase.PAUSING, ScanPause.Phase.PAUSED -> R.string.settings_scan_pause_paused
+        ScanPause.Phase.PAUSING -> R.string.settings_scan_pause_pausing
+        ScanPause.Phase.PAUSED -> R.string.settings_scan_pause_paused
         ScanPause.Phase.RESTORING -> R.string.settings_scan_pause_restoring
         ScanPause.Phase.IDLE -> if (!enabled) null else when (status.last) {
             null -> null
@@ -41,9 +42,10 @@ internal fun ScanPauseSetting() {
             AdbSwitchResult.FAILED -> R.string.settings_adb_failed
         }
     }
-    // 「请在车机上点允许」和失败原因要一眼看到；暂停中、检查通过放进「?」里。
+    // 「请在车机上点允许」和失败原因要一眼看到；暂停中、检查通过（含 ALREADY_ON，扫描本来就处于暂停态）放进「?」里。
     val warn = status.phase == ScanPause.Phase.CHECKING ||
-        status.phase == ScanPause.Phase.IDLE && status.last != AdbSwitchResult.DONE && status.last != AdbSwitchResult.READY
+        status.phase == ScanPause.Phase.IDLE && status.last != AdbSwitchResult.DONE &&
+            status.last != AdbSwitchResult.READY && status.last != AdbSwitchResult.ALREADY_ON
     SwitchRow(
         title = stringResource(R.string.settings_scan_pause),
         summary = stringResource(R.string.settings_scan_pause_summary),

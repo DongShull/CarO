@@ -146,6 +146,32 @@ class AdbProtocolTest {
         assertEquals(AdbClient.Access.FAILED, AdbClient(ByteArrayInputStream(ByteArray(0)), ByteArrayOutputStream(), keys, "c").connect(false))
     }
 
+    @Test
+    fun handshakeStopsAfterTooManyForeignMessages() {
+        // 回归：握手阶段协议外消息必须有上限，不能把非 adbd 端口发来的大量杂消息无限吞掉。
+        val foreign = AdbMessage(AdbMessage.OPEN, 99, 0, "junk".toByteArray())
+        val messages = Array(17) { foreign } + AdbMessage(AdbMessage.CNXN, AdbMessage.VERSION, AdbMessage.MAX_PAYLOAD, "device::\u0000".toByteArray())
+        val client = AdbClient(script(*messages), ByteArrayOutputStream(), keys, "c")
+        assertEquals(AdbClient.Access.FAILED, client.connect(mayAsk = false))
+    }
+
+    @Test
+    fun shellStopsAfterTooManyForeignStreamMessages() {
+        // 回归：shell 流收到过多其他流 id 的消息应失败，不能无界跳过。
+        val foreign = AdbMessage(AdbMessage.WRTE, 77, 99, "x".toByteArray())
+        val messages = listOf(
+            AdbMessage(AdbMessage.CNXN, AdbMessage.VERSION, AdbMessage.MAX_PAYLOAD, "device::\u0000".toByteArray()),
+        ) + List(65) { foreign } + listOf(
+            AdbMessage(AdbMessage.OKAY, 55, 1),
+            AdbMessage(AdbMessage.WRTE, 55, 1, "ok".toByteArray()),
+            AdbMessage(AdbMessage.CLSE, 55, 1),
+        )
+        val client = AdbClient(script(*messages.toTypedArray()), ByteArrayOutputStream(), keys, "c")
+        assertEquals(AdbClient.Access.READY, client.connect(mayAsk = false))
+        val e = assertFailsWith<java.io.IOException> { client.shell("echo") }
+        assertTrue("其他流" in e.message.orEmpty(), e.message)
+    }
+
     private fun script(vararg messages: AdbMessage): InputStream =
         ByteArrayInputStream(messages.fold(ByteArray(0)) { acc, m -> acc + m.encode() })
 

@@ -26,6 +26,7 @@ class CaroWheelKeyService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         _connected.value = true
+        lastConnectedAtWallMs = System.currentTimeMillis()
         Log.i(TAG, "全局方向盘按键无障碍服务已连接并绑定（HiCar / CarPlay 通用）")
     }
 
@@ -35,12 +36,14 @@ class CaroWheelKeyService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         _connected.value = false
+        lastUnboundAtWallMs = System.currentTimeMillis()
         Log.i(TAG, "全局方向盘按键无障碍服务已解绑")
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         _connected.value = false
+        lastUnboundAtWallMs = System.currentTimeMillis()
         super.onDestroy()
     }
 
@@ -71,6 +74,14 @@ class CaroWheelKeyService : AccessibilityService() {
 
         /** 当前进程内无障碍服务是否真实处于 Bound 运行态的同步读取入口。 */
         val isConnected: Boolean get() = _connected.value
+
+        /** 最近一次真绑定（onServiceConnected）的墙钟时间，供无障碍自愈对账日志；从未绑过为 null。 */
+        var lastConnectedAtWallMs: Long? = null
+            private set
+
+        /** 最近一次解绑/销毁的墙钟时间，供无障碍自愈对账日志；从未绑过为 null。 */
+        var lastUnboundAtWallMs: Long? = null
+            private set
 
         /** 返回符合 `enabled_accessibility_services` 格式的完整组件名。 */
         fun componentName(context: Context): String =

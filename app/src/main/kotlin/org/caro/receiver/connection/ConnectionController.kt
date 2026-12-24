@@ -934,7 +934,7 @@ class ConnectionController(context: Context) {
         // 创建 Attempt 时尚未完成桌面协商，首次创建解码器时才能确定实际桌面。
         val videoOptions by lazy {
             if (config.desktop?.mirrorActive == true) VideoDecoder.Options(
-                framePacing = videoPreferences.framePacing, jitterBuffer = false, mirror = true,
+                framePacing = videoPreferences.framePacing, jitterBuffer = videoPreferences.jitterBuffer, mirror = true,
             ) else videoPreferences
         }
 
@@ -995,6 +995,8 @@ class ConnectionController(context: Context) {
             }
         }
 
+        private var renderedLogged = false
+
         override fun onStats(stats: VideoStats) {
             if (stats.totalInput == 0L) return
             val current = inputTarget ?: return
@@ -1006,10 +1008,17 @@ class ConnectionController(context: Context) {
                     }
                 }
             }
+            if (!renderedLogged && stats.renderedFps > 0f) {
+                renderedLogged = true
+                current.stageTracer.markMilestone("first_rendered_window", detail = "fps=${stats.renderedFps}")
+                current.driving.onFrameRendered()
+            }
             current.videoActivity.onStats(stats.inputFps)?.let { active ->
                 current.audio.onVideoActive(active)
             }
+            Log.i(TAG, "t=${SystemClock.elapsedRealtime()} HiSight 目标=${current.bitrateController.currentBitrateBps} 实收=${stats.inputBitrateBps}bps 重放=${stats.replayed} 待送=${stats.waitingForInput} 抖动=${stats.maxArrivalJitterMs}ms")
             val decision = current.bitrateController.onStats(
+                replaying = stats.replayed > 0,
                 inputFps = stats.inputFps,
                 waitingForInput = stats.waitingForInput,
                 maxArrivalJitterMs = stats.maxArrivalJitterMs,
@@ -1018,7 +1027,10 @@ class ConnectionController(context: Context) {
             val targetBitrate = decision.targetBitrateBps ?: return
             Log.i(TAG, "[$attemptId] ${decision.reason}")
             current.post {
-                runCatching { current.session.requestVideoBitrate(targetBitrate) }.getOrElse { emptyList() }
+                runCatching { current.session.requestVideoBitrate(targetBitrate) }
+                    .onFailure { Log.w(TAG, "HiSight 请求码率失败 ${it.javaClass.simpleName}") }
+                    .getOrElse { emptyList() }
+                    .also { Log.i(TAG, "[$attemptId] HiSight 请求=$targetBitrate bps 输出动作数=${it.size}") }
             }
             reportCodecBlockingIfNeeded(current, stats, decision, targetBitrate)
         }
@@ -1130,6 +1142,7 @@ class ConnectionController(context: Context) {
                 current.stageTracer.mark(ConnectStageTracer.STAGE_TCP_CONNECTED)
             is SessionEvent.ControlHandshakeCompleted ->
                 current.stageTracer.mark(ConnectStageTracer.STAGE_WIFI_HANDSHAKE, detail = "encrypted=${event.encrypted}")
+            is SessionEvent.AuthStarted -> current.stageTracer.mark("auth_started", detail = "mode=${event.mode}")
             is SessionEvent.Authenticated ->
                 current.stageTracer.mark(ConnectStageTracer.STAGE_AUTH_DONE, detail = "mode=${event.mode}")
             is SessionEvent.VideoStarted -> {

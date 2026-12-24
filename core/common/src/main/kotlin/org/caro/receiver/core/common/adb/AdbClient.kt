@@ -44,6 +44,7 @@ class AdbClient(
     fun connect(mayAsk: Boolean): Access {
         var signed = false
         var offered = false
+        var swallowed = 0
         return try {
             send(AdbMessage(AdbMessage.CNXN, AdbMessage.VERSION, AdbMessage.MAX_PAYLOAD, "host::\u0000".toByteArray()))
             while (true) {
@@ -67,7 +68,12 @@ class AdbClient(
                             else -> return Access.NOT_APPROVED
                         }
                     }
-                    else -> Unit
+                    else -> {
+                        // 握手阶段的协议外消息限量吞掉：正常 adbd 只发 CNXN/AUTH/STLS，
+                        // 超量基本说明对端不是 adbd（端口被别的进程占用等），不能无界循环。
+                        // 兜底上限；正常终止仍靠调用方设置的套接字读超时。
+                        if (++swallowed > MAX_FOREIGN_HANDSHAKE_MESSAGES) return Access.FAILED
+                    }
                 }
             }
             @Suppress("UNREACHABLE_CODE")
@@ -105,10 +111,15 @@ class AdbClient(
     fun streamShell(command: String, receive: (ByteArray) -> Unit) {
         val local = nextLocalId++
         var remote = 0
+        var foreign = 0
         send(AdbMessage(AdbMessage.OPEN, local, 0, "shell:$command\u0000".toByteArray(Charsets.UTF_8)))
         while (true) {
             val m = read()
-            if (m.arg1 != local) continue
+            if (m.arg1 != local) {
+                // 其他流 id 的消息同样限量吞掉，防无界循环（正常单流连接里不该出现）。
+                if (++foreign > MAX_FOREIGN_STREAM_MESSAGES) throw IOException("ADB 流收到过多其他流的消息")
+                continue
+            }
             when (m.command) {
                 AdbMessage.OKAY -> if (remote == 0) remote = m.arg0
                 AdbMessage.WRTE -> {
@@ -147,5 +158,13 @@ class AdbClient(
             got += r
         }
         return buf
+    }
+
+    private companion object {
+        /** 握手阶段最多吞掉的协议外消息数。 */
+        const val MAX_FOREIGN_HANDSHAKE_MESSAGES = 16
+
+        /** 一条 shell 流最多吞掉的「别的流 id」消息数。 */
+        const val MAX_FOREIGN_STREAM_MESSAGES = 64
     }
 }

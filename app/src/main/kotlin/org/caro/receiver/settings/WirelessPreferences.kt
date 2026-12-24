@@ -6,7 +6,7 @@ import androidx.core.content.edit
 import org.caro.receiver.platform.wifi.CarHotspotSettings
 import org.caro.receiver.platform.wifi.WifiBand
 
-/** 无线方式（设置页滑块三项，顺序即优先级/回退顺序）：5 GHz 直连 → 车机开热点 → 车机自带热点。 */
+/** 无线方式（设置页滑块三项，顺序即优先级/回退顺序）：5 GHz 直连 → 车机自带热点 → 车机开热点。 */
 enum class WirelessMode {
     /** 5 GHz WiFi 直连：车机建直连组，默认方式。 */
     DIRECT,
@@ -191,9 +191,9 @@ class WirelessPreferences(context: Context) {
 
         /** 当前方式失败后的自动回退顺序：5 GHz 直连 → 车机开热点 → 车机自带热点。 */
         fun fallbackModesAfter(mode: WirelessMode): List<WirelessMode> = when (mode) {
-            WirelessMode.DIRECT -> listOf(WirelessMode.LOCAL_HOTSPOT, WirelessMode.CAR_HOTSPOT)
-            WirelessMode.LOCAL_HOTSPOT -> listOf(WirelessMode.CAR_HOTSPOT)
-            WirelessMode.CAR_HOTSPOT -> emptyList()
+            WirelessMode.DIRECT -> listOf(WirelessMode.CAR_HOTSPOT, WirelessMode.LOCAL_HOTSPOT)
+            WirelessMode.LOCAL_HOTSPOT -> emptyList()
+            WirelessMode.CAR_HOTSPOT -> listOf(WirelessMode.LOCAL_HOTSPOT)
         }
 
         /** 设置页给的几个重新发布间隔（秒）。 */

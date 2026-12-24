@@ -214,9 +214,8 @@ internal object SessionLogArchiver {
         val channels: List<String>,
     )
 
-    /** 冻结当前段正文并严格跟随诊断页眼睛开关（展开不脱敏、闭合才脱敏）。 */
+    /** 冻结当前段正文，上报副本始终脱敏。 */
     fun snapshotForReport(): ReportSegment? {
-        val redact = runCatching { appContext?.let { AppSettings(it).redactLogs } }.getOrNull() ?: true
         val snapshot = synchronized(lock) {
             privateBodyWriter?.flush()
             val file = privateBodyFile?.takeIf { it.isFile && it.length() > 0 } ?: return null
@@ -229,7 +228,7 @@ internal object SessionLogArchiver {
                 channels = channelCounts.keys.toList(),
             )
         }
-        return if (redact) snapshot.copy(content = redactReportContent(snapshot.content)) else snapshot
+        return snapshot.copy(content = redactReportContent(snapshot.content))
     }
 
     /** 纯 JVM 可测：一键上报正文强制逐行脱敏（无视本地脱敏开关）。 */

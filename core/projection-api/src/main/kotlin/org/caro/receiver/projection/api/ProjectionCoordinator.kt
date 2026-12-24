@@ -23,6 +23,17 @@ class ProjectionCoordinator {
     }
 
     private val lock = Any()
+
+    /**
+     * 串行化整个「互斥检查 → 让位 → 启动」流程：两个协议并发激活时，后到者必须在先到者 start() 返回
+     * 之后才做检查和让位，否则可能出现「互相都以为对方空闲、双双 start」的竞态（忙检查读的是异步上报的
+     * 状态快照，start() 返回时新状态还没推送）。
+     */
+    private val activationLock = Any()
+
+    /** 已下达 start() 但后端状态还没离开 IDLE 上报的协议。占用期间其他协议激活时会先把它让位停掉。 */
+    private val starting = HashSet<String>()
+
     private val backends = LinkedHashMap<String, ProjectionBackend>()
     private val backendListeners = LinkedHashMap<String, (ProjectionBackendState) -> Unit>()
     private val hostListeners = LinkedHashSet<() -> Unit>()
@@ -30,7 +41,10 @@ class ProjectionCoordinator {
     /** 注册一个协议后端；重复 id 抛异常。 */
     fun register(backend: ProjectionBackend) {
         val id = backend.protocol.id
-        val stateListener: (ProjectionBackendState) -> Unit = { notifyHostListeners() }
+        val stateListener: (ProjectionBackendState) -> Unit = { _ ->
+            synchronized(lock) { starting.remove(id) }
+            notifyHostListeners()
+        }
         synchronized(lock) {
             require(id !in backends) { "投屏协议已注册：$id" }
             backends[id] = backend
@@ -47,6 +61,7 @@ class ProjectionCoordinator {
         synchronized(lock) {
             removed = backends.remove(protocolId) ?: return false
             stateListener = backendListeners.remove(protocolId)
+            starting.remove(protocolId)
         }
         if (stateListener != null) removed.removeStateListener(stateListener)
         if (removed.state.isActive) removed.stop()
@@ -92,23 +107,37 @@ class ProjectionCoordinator {
     fun activate(protocolId: String, forceSwitch: Boolean = false): ActivateResult {
         val target: ProjectionBackend
         val toStop: List<ProjectionBackend>
-        synchronized(lock) {
-            target = backends[protocolId] ?: return ActivateResult.NotFound(protocolId)
-            if (!target.enabled) return ActivateResult.Disabled(target.protocol)
-            val others = backends.values.filter { it.protocol.id != protocolId && it.state.isActive }
-            if (!forceSwitch) {
-                // 另一协议正在连接或投屏时严禁自动打断，必须等待对方停止或用户显式强制切换。
-                val busy = others.firstOrNull {
-                    it.state.phase == ProjectionPhase.PROJECTING || it.state.phase == ProjectionPhase.CONNECTING
+        // 整个检查→让位→启动串行化（activationLock）：保证先到者的 start() 返回之后，后到者才检查并让位。
+        synchronized(activationLock) {
+            synchronized(lock) {
+                target = backends[protocolId] ?: return ActivateResult.NotFound(protocolId)
+                if (!target.enabled) return ActivateResult.Disabled(target.protocol)
+                starting.remove(protocolId)
+                // 除了状态上已活跃的协议，「start 已下达、状态还没上报」的占位协议也算其他协议：
+                // 它们的状态快照仍是 IDLE，漏掉会退回双双启动的竞态。占位语义上等同「等待中」，让位不打断。
+                val others = backends.values.filter {
+                    it.protocol.id != protocolId && (it.state.isActive || starting.contains(it.protocol.id))
                 }
-                if (busy != null) return ActivateResult.Busy(busy.protocol)
+                if (!forceSwitch) {
+                    // 另一协议正在连接或投屏时严禁自动打断，必须等待对方停止或用户显式强制切换。
+                    val busy = others.firstOrNull {
+                        it.state.phase == ProjectionPhase.PROJECTING || it.state.phase == ProjectionPhase.CONNECTING
+                    }
+                    if (busy != null) return ActivateResult.Busy(busy.protocol)
+                }
+                toStop = others
+                starting.add(protocolId)
             }
-            toStop = others
+            for (other in toStop) {
+                if (forceSwitch) other.stop() else other.yieldToOtherProtocol()
+            }
+            try {
+                target.start()
+            } catch (t: Throwable) {
+                synchronized(lock) { starting.remove(protocolId) }
+                throw t
+            }
         }
-        for (other in toStop) {
-            if (forceSwitch) other.stop() else other.yieldToOtherProtocol()
-        }
-        target.start()
         return ActivateResult.Started
     }
 

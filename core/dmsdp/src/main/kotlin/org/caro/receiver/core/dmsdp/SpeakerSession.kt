@@ -415,7 +415,12 @@ internal class SpeakerSession(
         val active = current
         if (active != null && active.info.dataSessionId == sessionId) {
             note(active.info, "手机重复触发同一个数据会话，已回 200" + if (active.port != 0) "，重发 SETUP" else "")
-            if (active.port != 0) sendSetup(active, nowMillis)
+            if (active.port != 0) {
+                // 重发前先清掉旧的待应答 CSeq：不清的话旧 SETUP 的迟到应答会再发一次
+                // AudioSessionEstablished，并把 acceptedAtMillis 刷新，推迟「应答了却不连」的判超时。
+                setups.entries.removeAll { it.value === active }
+                sendSetup(active, nowMillis)
+            }
             return
         }
         if (active != null) end(active, AudioEndReason.REPLACED, nowMillis)

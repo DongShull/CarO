@@ -6,7 +6,7 @@ package org.caro.receiver.platform.media
  * 严格约束：
  * - **永不改变分辨率与帧率**，只输出新的目标码率（bit/s）；
  * - **默认保持满画质码率**，仅在实测发生断流/高抖动/积压时，
- *   按阶梯温和降码率（每步降 20%，下限不低于满码率的 40% 且不低于 [MIN_FLOOR_BPS]）；
+ *   按阶梯温和降码率（首降 30%，后续 20%，下限不低于满码率的 40% 且不低于 [MIN_FLOOR_BPS]）；
  * - **拥塞退出且流恢复健康后立刻恢复满码率**，避免持续糊画质。
  */
 class CongestionBitrateController(
@@ -54,10 +54,16 @@ class CongestionBitrateController(
         waitingForInput: Int,
         maxArrivalJitterMs: Float,
         nowMillis: Long,
+        replaying: Boolean = false,
     ): Decision {
         val start = startedAt ?: nowMillis.also { startedAt = it }
-        jitterWindows = if (nowMillis - start >= 2000 && maxArrivalJitterMs >= JITTER_THRESHOLD_MS) jitterWindows + 1 else 0
-        val congested = (nowMillis - start >= 1000 && waitingForInput >= 4) || jitterWindows >= JITTER_REQUIRED_WINDOWS
+        if (replaying) {
+            healthySinceMs = -1L
+            jitterWindows = 0
+            return Decision(null, reason = "前台重放，跳过拥塞采样")
+        }
+        jitterWindows = if (nowMillis - start >= 500 && maxArrivalJitterMs >= JITTER_THRESHOLD_MS) jitterWindows + 1 else 0
+        val congested = (nowMillis - start >= 500 && waitingForInput >= 4) || jitterWindows >= JITTER_REQUIRED_WINDOWS
 
         if (congested) {
             healthySinceMs = -1L
@@ -71,7 +77,7 @@ class CongestionBitrateController(
             if (nowMillis - lastChangeAtMs < stepDownCooldownMs) {
                 return Decision(null)
             }
-            val next = maxOf(floorBitrateBps, ((currentBitrateBps.toLong() * 80L) / 100L).toInt())
+            val next = maxOf(floorBitrateBps, ((currentBitrateBps.toLong() * (if (currentBitrateBps == fullBitrateBps) 70L else 80L)) / 100L).toInt())
             if (next >= currentBitrateBps) return Decision(null)
             currentBitrateBps = next
             lastChangeAtMs = nowMillis
@@ -83,12 +89,12 @@ class CongestionBitrateController(
         }
 
         // 未拥塞：如果之前降过码率，且输入帧率健康无积压，尽快恢复满码率。
-        if (currentBitrateBps < fullBitrateBps && inputFps >= 5f && maxArrivalJitterMs < 150f && waitingForInput == 0) {
+        if (currentBitrateBps < fullBitrateBps && maxArrivalJitterMs < 150f && waitingForInput == 0) {
             if (healthySinceMs < 0L) {
                 healthySinceMs = nowMillis
             }
             if (nowMillis - healthySinceMs >= restoreHoldMs) {
-                currentBitrateBps = (currentBitrateBps + fullBitrateBps / 10).coerceAtMost(fullBitrateBps)
+                currentBitrateBps = (currentBitrateBps + fullBitrateBps / 5).coerceAtMost(fullBitrateBps)
                 lastChangeAtMs = nowMillis
                 lastRestoreAtMs = nowMillis
                 jitterWindows = 0
@@ -120,10 +126,10 @@ class CongestionBitrateController(
         const val DEFAULT_FULL_BITRATE_BPS = 9_000_000
         const val MIN_FLOOR_BPS = 2_000_000
         const val MAX_BITRATE_BPS = 20_000_000
-        const val DEFAULT_STEP_DOWN_COOLDOWN_MS = 2_000L
-        const val DEFAULT_RESTORE_HOLD_MS = 6_000L
-        const val DEFAULT_RESTORE_COOLDOWN_MS = 60_000L
+        const val DEFAULT_STEP_DOWN_COOLDOWN_MS = 1_000L
+        const val DEFAULT_RESTORE_HOLD_MS = 2_000L
+        const val DEFAULT_RESTORE_COOLDOWN_MS = 3_000L
         const val JITTER_THRESHOLD_MS = 200f
-        const val JITTER_REQUIRED_WINDOWS = 3
+        const val JITTER_REQUIRED_WINDOWS = 2
     }
 }

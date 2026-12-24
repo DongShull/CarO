@@ -33,7 +33,9 @@ class ScanPauseTest {
     private var results = ArrayDeque<AdbSwitchResult>()
 
     /** 每次跑记下命令和是否请求授权，结果按 [results] 依次给，用完了都给 DONE。 */
+    private var guides = 0
     private val pause = ScanPause(
+        guide = { guides++ },
         runner = { command, ask ->
             // 暂停前记号必须已经落盘。
             if (command == ScanSwitchMain.PAUSE) assertTrue(journal.pending, "暂停前先记下待恢复")
@@ -45,6 +47,15 @@ class ScanPauseTest {
         worker = worker,
         log = {},
     )
+
+    @Test
+    fun missingAuthorizationShowsGuidanceWithoutClaimingPaused() {
+        results.addLast(AdbSwitchResult.NOT_APPROVED)
+        pause.sessionStarted(1)
+        assertEquals(1, guides)
+        assertEquals(ScanPause.Phase.IDLE, pause.status.value.phase)
+        assertFalse(journal.pending)
+    }
 
     @Test
     fun pausesForTheSessionAndRestoresWhenItEnds() {

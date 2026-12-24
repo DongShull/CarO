@@ -41,6 +41,17 @@ class WirelessHandshakeTest {
     }
 
     @Test
+    fun untrustedWirelessReconnectRequestsNewPinRoundWithoutGrantingTrust() {
+        val store = InMemoryTrustStore()
+        val seed = Vectors.string(Vectors.scenario("pair"), "carSeed")
+        val actions = wirelessSession(store, seed).feed(bytes(handshake(false, false)))
+        assertTrue(actions.contains(HiCarAuthAction.PairingRequired))
+        assertTrue(actions.none { it is HiCarAuthAction.Send || it is HiCarAuthAction.Failed })
+        val next = wirelessSession(store, seed).feed(bytes(handshake(true, false)))
+        assertEquals(1, next.sentText().size)
+    }
+
+    @Test
     fun pinPairingAnswersWithoutPinCodeAndDerivesSameKey() {
         val s = wirelessSession(InMemoryTrustStore(), Vectors.string(Vectors.scenario("pair"), "carSeed"))
         val first = s.feed(bytes(handshake(hasPin = true, usb = false)))

@@ -140,6 +140,9 @@ internal class FrameCache(
     }
 
     /** 下一个要送的条目的序号，没有为 -1。 */
+    fun staleBacklog(nowMs: Long): Boolean =
+        pendingEntries >= 3 && !isReplay(cursor) && nowMs - arrivalMs(cursor) > 300L
+
     fun nextToFeed(): Long = if (cursor < endSeq) cursor else NONE
 
     /** [nextToFeed] 给出的条目已经送进解码器。 */

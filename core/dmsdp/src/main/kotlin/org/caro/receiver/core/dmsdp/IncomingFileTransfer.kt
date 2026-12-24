@@ -208,18 +208,20 @@ internal class IncomingFileTransfer(
             val code = (message["cmdType"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
             val content = (message["cmdContent"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             if (code == null || content == null) throw MalformedMessageException("文件控制消息缺少 cmdType 或 cmdContent")
-            when (code.toInt()) {
-                CMD_OFFER -> onOffer(content, nowMillis, out)
-                CMD_PEER_STARTED -> {
+            // 必须按 Long 原值比较：toInt() 会把 2^32 之外的值回绕成合法命令号
+            // （如 2^32+101 被当成 101 的文件请求），非法 cmdType 反而命中有效分支。
+            when (code) {
+                CMD_OFFER.toLong() -> onOffer(content, nowMillis, out)
+                CMD_PEER_STARTED.toLong() -> {
                     if (!expectStart) throw MalformedMessageException("文件分享开始通知来得不对")
                     expectStart = false
                     offer?.takeIf { it.stage == Stage.RECEIVING }?.lastActivity = nowMillis
                 }
-                CMD_PEER_TIMEOUT -> offer?.let { endOffer(DmsdpEvent.FileOfferEnded.Reason.PEER_TIMEOUT, out) }
-                CMD_PEER_CANCELLED -> offer?.let { endOffer(DmsdpEvent.FileOfferEnded.Reason.PEER_CANCELLED, out) }
-                CMD_PEER_FAILED -> offer?.let { endOffer(DmsdpEvent.FileOfferEnded.Reason.PEER_FAILED, out) }
+                CMD_PEER_TIMEOUT.toLong() -> offer?.let { endOffer(DmsdpEvent.FileOfferEnded.Reason.PEER_TIMEOUT, out) }
+                CMD_PEER_CANCELLED.toLong() -> offer?.let { endOffer(DmsdpEvent.FileOfferEnded.Reason.PEER_CANCELLED, out) }
+                CMD_PEER_FAILED.toLong() -> offer?.let { endOffer(DmsdpEvent.FileOfferEnded.Reason.PEER_FAILED, out) }
                 // 手机说发完了：只代表它那边发完，本机是否收齐看数据连接，这里不改状态。
-                CMD_COMPLETE -> Unit
+                CMD_COMPLETE.toLong() -> Unit
                 else -> throw MalformedMessageException("文件控制命令 $code 没有实现")
             }
         }

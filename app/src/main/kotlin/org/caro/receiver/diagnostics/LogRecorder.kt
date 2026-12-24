@@ -116,6 +116,15 @@ internal object LogRecorder {
         // 先接上自己的日志，之后打的每一行都不再依赖 logcat。
         Log.sink = Log.Sink { priority, tag, message, error -> enqueue(priority, tag, message, error) }
         mark("进程 $pid 开始记录")
+        // 设置快照：本会话全部偏好设置的原始值（敏感键脱敏）。实车问题与设置项的相关性分析靠它，
+        // 不用再逐项追问测试者「你这个开关是不是开着」；设置项中途被改动时仍以日志原文为准。
+        runCatching {
+            val snapshot = SettingsSnapshotDump.lines(app)
+            for (line in snapshot) {
+                enqueue(android.util.Log.INFO, "设置", line.removePrefix("[设置] "), null)
+            }
+            enqueue(android.util.Log.INFO, "设置", "设置快照结束（共 ${snapshot.size} 条）", null)
+        }
         Thread({ drainLoop() }, "CarO-LogWriter").apply { isDaemon = true }.start()
         Thread({ logcatLoop() }, "CarO-LogRecorder").apply { isDaemon = true }.start()
     }

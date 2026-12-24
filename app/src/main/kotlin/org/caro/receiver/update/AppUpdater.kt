@@ -545,7 +545,9 @@ internal object AppUpdater {
                 }
                 return
             } catch (e: Exception) {
-                lastError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                lastError = AppUpdateLogic.sanitizeUpdateMessageForLog(
+                    e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName,
+                )
                 Log.w(TAG, "检查更新尝试失败（${candidate.route} ${candidate.format}）：$lastError")
             }
         }
@@ -636,7 +638,9 @@ internal object AppUpdater {
                         mutableState.value = UpdateState.Available(release, route)
                         return
                     }
-                    lastError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                    lastError = AppUpdateLogic.sanitizeUpdateMessageForLog(
+                        e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName,
+                    )
                     val retryable = AppUpdateLogic.isRetryableDownloadError(lastError)
                     val routeDecision = routeCounter.onFailure(lastError, retryable = retryable)
                     val overallDecision = overallCounter.onFailure("$route:$lastError", retryable = true)
@@ -793,7 +797,7 @@ internal object AppUpdater {
     ): String? {
         val pm = app.packageManager
         val sigFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
         } else {
             @Suppress("DEPRECATION")
             PackageManager.GET_SIGNATURES
@@ -826,11 +830,10 @@ internal object AppUpdater {
         } catch (_: Exception) {
             return "无法读取当前应用签名证书"
         }
-        val installedCerts = signingCertSha256Set(installedInfo)
-        val archiveCerts = signingCertSha256Set(archiveInfo)
-        if (installedCerts.isEmpty() || archiveCerts.isEmpty()) {
-            return "安装包缺少签名证书，已拒绝安装"
-        }
+        val installedCerts = signingCertSha256Set(installedInfo, "已安装")
+        val archiveCerts = signingCertSha256Set(archiveInfo, "下载包")
+        if (installedCerts.isEmpty()) return "无法读取已安装应用签名证书，已拒绝安装"
+        if (archiveCerts.isEmpty()) return "无法读取下载包签名证书，已拒绝安装"
         if (archiveCerts != installedCerts) {
             Log.w(TAG, "安装包签名证书不匹配：expected=$installedCerts actual=$archiveCerts")
             return "安装包签名证书与当前应用不一致，已拒绝安装"
@@ -838,22 +841,22 @@ internal object AppUpdater {
         return null
     }
 
-    private fun signingCertSha256Set(info: android.content.pm.PackageInfo): Set<String> {
-        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val signingInfo = info.signingInfo ?: return emptySet()
-            if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
-        } else {
-            @Suppress("DEPRECATION")
-            info.signatures
-        } ?: return emptySet()
+    @Suppress("DEPRECATION")
+    private fun signingCertSha256Set(info: android.content.pm.PackageInfo, side: String): Set<String> {
+        val signing = if (Build.VERSION.SDK_INT >= 28) info.signingInfo else null
+        val current = signing?.apkContentsSigners.orEmpty()
+        val history = signing?.signingCertificateHistory.orEmpty()
+        val sigs = AppUpdateLogic.signingCandidates(current.toList(), history.toList(), info.signatures.orEmpty().toList())
         val md = MessageDigest.getInstance("SHA-256")
-        return sigs.map { sig ->
+        val fingerprints = sigs.map { sig ->
             md.reset()
             md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
         }.toSet()
+        Log.i(TAG, "$side sdk=${Build.VERSION.SDK_INT} signingInfoNull=${signing == null} multiple=${signing?.hasMultipleSigners()} current=${current.size} history=${history.size} sha256=$fingerprints")
+        return fingerprints
     }
 
-    /** 手动跟随 301/302/303/307/308 跨主机重定向（强制 HTTPS + 域名白名单，拒绝降级与任意跨站跳转）。 */
+    /** 手动跟随 301/302/303/307/308 跨主机重定向（强制 HTTPS + Gitee 自有域名白名单，含 raw 内容 CDN，拒绝降级与任意跨站跳转）。 */
     @Throws(IOException::class)
     private fun openWithRedirects(
         startUrl: String,
@@ -864,7 +867,7 @@ internal object AppUpdater {
         var current = startUrl
         for (hop in 0..MAX_REDIRECTS) {
             if (!AppUpdateLogic.isAllowedUpdateUrl(current)) {
-                throw IOException("拒绝不安全的更新地址或跨站重定向：$current")
+                throw IOException("拒绝不安全的更新地址或跨站重定向：${AppUpdateLogic.sanitizeUpdateUrlForLog(current)}")
             }
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false

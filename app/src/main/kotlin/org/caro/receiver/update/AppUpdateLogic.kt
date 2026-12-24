@@ -6,6 +6,9 @@ package org.caro.receiver.update
  *   不访问 GitHub，不依赖第三方代理站。
  */
 internal object AppUpdateLogic {
+    fun <T> signingCandidates(current: List<T>, history: List<T>, legacy: List<T>): List<T> =
+        current.ifEmpty { history.ifEmpty { legacy } }
+
     const val GITEE_OWNER = "Car_O"
     const val GITEE_REPO = "CarO"
     /** 可通过 Gradle / CI 动态注入的 Gitee 更新通道配置（换镜像仓库时无需改代码）。 */
@@ -254,10 +257,15 @@ internal object AppUpdateLogic {
         return if (SAFE_TAG_REGEX.matches(trimmed)) trimmed else null
     }
 
-    /** 校验更新请求与重定向目标：强制 https://，仅允许 gitee.com 与其子域。 */
+    /**
+     * 校验更新请求与重定向目标：强制 https://，仅允许 Gitee 自有域名。
+     * - `gitee.com` 与其子域：更新清单与 APK 直链；
+     * - `giteeusercontent.com` 与其子域：Gitee raw 直链 302 后的内容 CDN（如 `raw.giteeusercontent.com`，带临时签名参数）。
+     */
     internal fun isAllowedUpdateUrl(url: String): Boolean {
         val host = extractHttpsHost(url) ?: return false
-        return host == "gitee.com" || host.endsWith(".gitee.com")
+        return host == "gitee.com" || host.endsWith(".gitee.com") ||
+            host == "giteeusercontent.com" || host.endsWith(".giteeusercontent.com")
     }
 
     internal fun extractHttpsHost(url: String): String? {
@@ -272,6 +280,15 @@ internal object AppUpdateLogic {
         }
     }
 
+    /** 更新检查/下载失败日志脱敏：Gitee raw CDN 的临时签名参数不得写入日志或界面错误信息。 */
+    internal fun sanitizeUpdateMessageForLog(message: String): String =
+        SIGNATURE_PARAM_REGEX.replace(message) { "${it.groupValues[1]}***" }
+
+    /** 日志里只保留 URL 的协议/主机/路径，避免连带查询参数中的临时签名一起记录。 */
+    internal fun sanitizeUpdateUrlForLog(url: String): String =
+        url.substringBefore('#').substringBefore('?')
+
+    private val SIGNATURE_PARAM_REGEX = Regex("""([?&]signature=)[^&\s"'<>]+""", RegexOption.IGNORE_CASE)
     private val SAFE_APK_NAME_REGEX = Regex("^[A-Za-z0-9._-]+\\.[Aa][Pp][Kk]$")
     private val SAFE_TAG_REGEX = Regex("^[A-Za-z0-9._+-]{1,64}$")
     private val HTTP_STATUS_REGEX = Regex("""HTTP\s+(\d{3})""")

@@ -275,6 +275,8 @@ class ControlSessionTest {
             CRYPTO_SELECT.replace("aes128-ctr", "aes256-gcm") + "\r\n",
             CRYPTO_SELECT.replace("CryptoVer: 1", "CryptoVer: 2") + "\r\n",
             CRYPTO_SELECT.replace("CSeq: 1", "CSeq: x") + "\r\n",
+            // 回归 [P2-6]：回显的 CSeq 只允许 1–16 位 ASCII 数字。
+            CRYPTO_SELECT.replace("CSeq: 1", "CSeq: " + "1".repeat(17)) + "\r\n",
             CRYPTO_SELECT + "CryptoAlg: aes128-ctr\r\n\r\n",
             CRYPTO_SELECT + "Content-Length: 1\r\n\r\n",
             CRYPTO_SELECT + "UdpKA: 2\r\n\r\n",
@@ -295,6 +297,50 @@ class ControlSessionTest {
         val tcp = session.feed(DmsdpChannel.CONTROL, phone.plainFrame(CRYPTO_SELECT + "UdpKA: 0\r\nUdpKAport: 12345\r\n\r\n"))
         assertEquals(KeepAliveMode.TCP, (tcp.last() as DmsdpEvent.EncryptionEnabled).keepAliveMode)
         assertTrue(tcp.none { it is DmsdpAction.OpenKeepAliveSocket })
+
+        // 16 位 CSeq 是边界合法值，应正常加密并原样回显；17 位在上面的 invalid 中已拒绝。
+        val boundary = DmsdpSession(Synthetic.config(), Synthetic.KEY, SequenceRandom())
+        boundary.onConnected(DmsdpChannel.CONTROL, 0)
+        val cseq16 = "1234567890123456"
+        val ok = boundary.feed(
+            DmsdpChannel.CONTROL,
+            phone.plainFrame(CRYPTO_SELECT.replace("CSeq: 1", "CSeq: $cseq16") + "\r\n"),
+        )
+        assertTrue(boundary.isEncrypted)
+        assertTrue(String(phone.openControlFrame(assertIs<DmsdpAction.Send>(ok.first()).bytes)).contains("CSeq: $cseq16"))
+    }
+
+    @Test
+    fun missingOrNullMetadataNeverBecomesLiteralNullAndCodecSupportParsesStrings() {
+        val (session, _) = encryptedSession()
+        val msg531 = """{"MessageData":{"Status":0,"Type":2,"Id":1020,"Title":null,"AppName":null,"MainText":null,"SubText":null,"OptText":null,"AppPackage":null,"Button1":null}}""".toByteArray()
+        val ev531 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 531, msg531))
+            .filterIsInstance<DmsdpEvent.MessageMetaDataReceived>().single()
+        assertNull(ev531.title)
+        assertNull(ev531.appName)
+        assertNull(ev531.mainText)
+        assertNull(ev531.subText)
+        assertNull(ev531.optText)
+        assertNull(ev531.appPackage)
+        assertNull(ev531.button1)
+        assertEquals(1020, ev531.id)
+
+        val app533 = """{"status":1,"appType":null,"appName":null}""".toByteArray()
+        val ev533 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 533, app533))
+            .filterIsInstance<DmsdpEvent.ForegroundAppUpdated>().single()
+        assertNull(ev533.appType)
+        assertNull(ev533.appName)
+
+        // 回归 [P1-8]：字符串形式的布尔值按大小写不敏感解析，显式 null 不能当成 false。
+        val upper535 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 535, """{"isSupport":"TRUE"}""".toByteArray()))
+            .only<DmsdpEvent.CodecAbilityReceived>()
+        assertEquals(true, upper535.isSupport)
+        val false535 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 535, """{"isSupport":"false"}""".toByteArray()))
+            .only<DmsdpEvent.CodecAbilityReceived>()
+        assertEquals(false, false535.isSupport)
+        val null535 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 535, """{"isSupport":null}""".toByteArray()))
+            .only<DmsdpEvent.CodecAbilityReceived>()
+        assertNull(null535.isSupport)
     }
 
     /**

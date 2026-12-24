@@ -51,6 +51,8 @@ class ConnectionService : Service() {
         } catch (e: RuntimeException) {
             Log.w(TAG, "创建有线 WakeLock 失败：${e.message}")
         }
+        // 无障碍假绑定自愈：有线投屏前台服务起来时后台对账一次（不碰本服务逻辑）。
+        org.caro.receiver.byd.AccessibilitySelfHeal.reconcile(this, "前台服务")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -75,6 +77,8 @@ class ConnectionService : Service() {
         if (inForeground) controller.serviceInForeground = false
         if (!leaving) controller.onServiceDestroyed()
         (application as? CaroApp)?.restoreBydYieldOnExit("有线投屏服务销毁")
+        // 有线投屏会话断开：自动全量日志上报补一次增量（独立模块，不碰一键上报；无网继续本地积攒）。
+        org.caro.receiver.diagnostics.AutoLogUploader.requestDrain(applicationContext, "有线会话断开")
         super.onDestroy()
     }
 

@@ -75,7 +75,7 @@ internal class AudioOutput(
             startWindowMillis = 0,
             trimHoldMillis = 600_000,
             extraDelayMillis = it.extraDelayMillis,
-            catchUpToleranceMillis = it.catchUpToleranceMillis,
+            catchUpToleranceMillis = if (wireless) 320 else it.catchUpToleranceMillis,
             lowLatency = false,
             mediaStream = it.mediaStream,
             navigationStream = it.navigationStream,
@@ -474,23 +474,51 @@ internal class AudioOutput(
      * - [active] == false：切至纯听歌深缓冲模式（上限 9000ms，超 3 秒才启用最高 1.10x 追赶）。
      * 对已建的 MEDIA 播放器就地渐变更新阈值，不重建 AudioTrack、不整段丢弃既有音频。
      */
+    private val deactivateVideo = Runnable { applyVideoMode(false) }
+
     fun onVideoActive(active: Boolean) {
+        callHandler.removeCallbacks(deactivateVideo)
+        if (active) applyVideoMode(true) else callHandler.postDelayed(deactivateVideo, 2500L)
+    }
+
+    private fun applyVideoMode(active: Boolean) {
         val prev = videoActive
         videoActive = active
         if (prev == active) return
-        val nextTuning = mediaTuningFor(active)
         val updated = synchronized(lock) {
             if (closed) return
-            streams.values.filter { it.usage == AudioUsage.MEDIA }.onEach { it.player.updateTuning(nextTuning) }.size
+            streams.values.filter { it.usage == AudioUsage.MEDIA }.onEach { it.player.updateTuning(mediaTuningFor(active)) }.size
+        }
+        val modeLabel = when {
+            prefs.audioPriority -> "纯听歌深缓冲（音频优先，上限 ${AUDIO_ONLY_MAX_MILLIS}ms）"
+            active -> "音画同步（上限 2000ms）"
+            else -> "纯听歌深缓冲（上限 ${AUDIO_ONLY_MAX_MILLIS}ms）"
         }
         Log.i(
             TAG,
-            "[$attemptId] 音乐缓冲模式渐变切换：${if (active) "音画同步（上限 2000ms）" else "纯听歌深缓冲（上限 ${AUDIO_ONLY_MAX_MILLIS}ms）"}（已平滑更新 $updated 路活跃播放器）",
+            "[$attemptId] 音乐缓冲模式渐变切换：$modeLabel（已平滑更新 $updated 路活跃播放器）",
         )
     }
 
+    /** 音乐路的缓冲档位：「音频优先」开着时不看视频活跃度，一律用纯听歌深缓冲（拿音画同步换连续性）。 */
     private fun mediaTuningFor(activeVideo: Boolean): AudioTuning =
-        if (activeVideo) videoTuning else audioOnlyDeepTuning
+        when {
+            prefs.audioPriority -> audioOnlyDeepTuning
+            wireless && activeVideo -> videoTuning.withCushion(sharedDelayMs - videoTuning.startMillis)
+            wireless -> audioOnlyDeepTuning.withCushion(sharedDelayMs - audioOnlyDeepTuning.startMillis)
+            activeVideo -> videoTuning
+            else -> audioOnlyDeepTuning
+        }
+
+    @Volatile var sharedDelayMs = 700
+        private set
+
+    @Volatile private var measuredMediaDelay = 700
+    @Volatile private var mediaSampleAt = 0L
+
+    fun videoDelayMs(): Int = if (SystemClock.elapsedRealtime() - mediaSampleAt < 1500L) {
+        measuredMediaDelay
+    } else sharedDelayMs
 
     private data class StreamKey(val dataSessionId: String, val lane: Long, val route: AudioRoute = AudioRoute.MEDIA)
 
@@ -499,18 +527,62 @@ internal class AudioOutput(
         val bornAt = SystemClock.elapsedRealtime()
         lateinit var player: AudioPlayer
         var packets = 0L
+        private var lastPacket = 0L
+        private var meanGap = 0.0
+        private var variance = 0.0
+        private var samples = 0
+
+        fun observeMedia(now: Long) {
+            val latency = player.latency
+            val measured = latency?.let { it.totalMillis ?: (it.queueMillis + it.trackMillis + it.decoderMillis) }
+            if (measured != null && now - mediaSampleAt >= 100L) {
+                val desired = (measured - player.tuning.extraDelayMillis).coerceIn(600L, 900L).toInt()
+                measuredMediaDelay += (desired - measuredMediaDelay).coerceIn(-8, 8)
+                mediaSampleAt = now
+            }
+            val gap = now - lastPacket
+            lastPacket = now
+            if (gap !in 0L..1500L) return
+            samples++
+            val delta = gap - meanGap
+            meanGap += delta / samples
+            variance += delta * (gap - meanGap)
+            if (samples < 128) return
+            val deviation = kotlin.math.sqrt(variance / samples)
+            val next = (600 + deviation * 8).toInt().coerceIn(600, 900)
+            samples = 0
+            meanGap = 0.0
+            variance = 0.0
+            if (kotlin.math.abs(next - sharedDelayMs) < 50) return
+            val old = sharedDelayMs
+            sharedDelayMs += (next - old).coerceIn(-50, 50)
+            player.updateTuning(mediaTuningFor(videoActive))
+            Log.i(TAG, "[$attemptId] MEDIA 间隔标准差=$deviation ms 音画缓冲 $old → $sharedDelayMs ms 生效=${player.tuning}")
+        }
         private var sounding = false
         private var finished = false
+
+        /** TCP 声音积压型卡顿的 UDP 建议只提示一次，免得每 5ms 一包的日志刷屏。 */
+        private var udpHintEmitted = false
 
         override fun onAudioPlayerEvent(event: AudioPlayer.Event) {
             Log.i(TAG, "[$attemptId] ${label()}播放器：$event")
             if (event is AudioPlayer.Event.Starved || event is AudioPlayer.Event.Dropped) {
                 val detail = runCatching {
+                    // 打印播放器「当前生效」的 tuning：外层的 base tuning 在模式切换后是过时值，排障会误导。
                     "droppedMillis=${player.droppedMillis} starvations=${player.starvations} " +
-                        "trackUnderruns=${player.trackUnderruns} latency=${player.latency} tuning=$tuning"
+                        "trackUnderruns=${player.trackUnderruns} latency=${player.latency} tuning=${player.tuning}"
                 }.getOrNull()
                 if (detail != null) {
                     Log.w(TAG, "[$attemptId] ${label()}音频异常诊断：$event | $detail")
+                }
+                if (usage == AudioUsage.MEDIA && !udpHintEmitted && player.droppedMillis >= UDP_HINT_DROPPED_MILLIS) {
+                    udpHintEmitted = true
+                    Log.w(
+                        TAG,
+                        "[$attemptId] ${label()}TCP 声音累计丢 ${player.droppedMillis}ms：发送侧持续超发或链路秒级停顿；" +
+                            "若此手机支持 UDP 声音（老鸿蒙名单机制），加入 UDP 名单可消除积压型卡顿",
+                    )
                 }
             }
             when (event) {
@@ -741,6 +813,7 @@ internal class AudioOutput(
                 )
                 AudioCodec.AAC -> target.queueAac(packet.data, packet.offset, packet.length)
             }
+            if (wireless && !prefs.audioPriority && stream.usage == AudioUsage.MEDIA) stream.observeMedia(now)
             stream.packets++
             if (stream.packets == 1L) {
                 statsLine = "[$attemptId] ${stream.label()}首包已送进播放器（codec=${packet.codec.label} len=${packet.length}B " +
@@ -1128,6 +1201,9 @@ internal class AudioOutput(
 
         /** 无线时额外增加的硬上限突发裕量（不超过 AudioTuning.MAX_EXTRA_DELAY_MILLIS = 1000ms）。 */
         private const val WIRELESS_EXTRA_HEADROOM_MILLIS = 900
+
+        /** 媒体路 TCP 声音累计丢到这个毫秒数，提示一次「可尝试 UDP 名单」。 */
+        private const val UDP_HINT_DROPPED_MILLIS = 5_000L
 
         /** 控制连接上的声音这么久之内收到过，就算还在放。 */
         private const val CONTROL_AUDIO_ACTIVE_MS = 1_500L

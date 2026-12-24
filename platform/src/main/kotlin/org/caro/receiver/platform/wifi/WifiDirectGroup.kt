@@ -210,7 +210,17 @@ class WifiDirectGroupOwner(
         }
         if (!on) return fail("车机 WiFi 关着，建不了直连组（等了 ${WIFI_ON_WAIT_MS / 1000} 秒也没开）")
         val station = stationFrequency()
-        plan = if (legacy) DirectGroupRules.pinnedPlan(station, fiveGhzSupported()) else DirectGroupRules.plan(station)
+        // 使用系统最近扫描结果，避免发起额外扫描影响正在使用的网络。
+        val occupied = runCatching {
+            val wifi = app.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val now = android.os.SystemClock.elapsedRealtime()
+            wifi.scanResults.filter { now - it.timestamp / 1000 in 0L..120_000L }.map { it.frequency }
+        }.getOrElse {
+            log("建组前读取扫描结果失败 ${it.javaClass.simpleName}，使用默认信道")
+            emptyList()
+        }
+        plan = if (legacy) DirectGroupRules.pinnedPlan(station, fiveGhzSupported()) else DirectGroupRules.plan(station, occupied)
+        log("t=${android.os.SystemClock.elapsedRealtime()} 建组 station=$station MHz 扫描占用=${occupied.groupingBy { it }.eachCount()} 候选=$plan")
         log(
             "开始建直连组：车机 WiFi ${if (station > 0) "连在 $station MHz" else "没连"}，" +
                 "依次试 ${plan.joinToString("、") { it?.let { mhz -> "$mhz" } ?: "由系统定" }}" +

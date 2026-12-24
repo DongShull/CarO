@@ -194,7 +194,7 @@ class VideoDecoder @JvmOverloads constructor(
          */
         STREAM_GAP,
 
-        /** 镜像解码积压，主动请求同步帧；未收到前仍继续解码原参考链。 */
+        /** 解码积压，主动请求同步帧；未收到前仍继续解码原参考链。 */
         MIRROR_BACKLOG,
     }
 
@@ -259,6 +259,23 @@ class VideoDecoder @JvmOverloads constructor(
     // ---------------------------------------------------------------- 送帧线程独占
 
     private val scan = AccessUnitScan()
+    private val arrivalScan = AccessUnitScan()
+    var playoutDelayMs: (() -> Int)? = null
+    private val delayedToken = Any()
+    private var queuedBytes = 0
+    private var queuedUnits = 0
+    private var delayGeneration = 0
+    private var lastDue = 0L
+    private var delayedGap = false
+
+    private fun clearDelayedLocked() {
+        delayGeneration++
+        handler.removeCallbacksAndMessages(delayedToken)
+        queuedBytes = 0
+        queuedUnits = 0
+        lastDue = 0L
+        delayedGap = false
+    }
 
     /** 最近一帧到达的时间（毫秒，任意线程可读），还没收到过为 -1。 */
     @Volatile
@@ -320,6 +337,8 @@ class VideoDecoder @JvmOverloads constructor(
     private var lastPhonePtsUs: Long = -1L
 
     /** 抖动缓冲里扣着的输出序号（属于 outputCodec），按 FIFO 顺序排队。 */
+    private val backlogPolicy = MirrorDecoderPolicy()
+    @Volatile private var jitterDepth = 1
     private val jitterQueue = ArrayDeque<Int>(4)
     private var jitterNextDueNs = FramePacer.NONE
     private var jitterScheduledAtNs = FramePacer.NONE
@@ -335,6 +354,8 @@ class VideoDecoder @JvmOverloads constructor(
 
     private val thread = HandlerThread("CarO-VideoDecoder", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY).also { it.start() }
     private val handler = Handler(thread.looper)
+    /** 已拆下、排队等解码线程异步释放的解码器。close() 会把还没执行的补齐释放，防止硬件解码器实例泄漏。 */
+    private val pendingAsyncReleases = ArrayList<MediaCodec>()
     private val codecCallback = CodecCallback()
     /** MediaCodec 实际上屏时间，与 System.nanoTime 同一时基。占位 Surface 不算。 */
     @Volatile var lastRenderedNanos: Long = 0L
@@ -477,8 +498,9 @@ class VideoDecoder @JvmOverloads constructor(
         if (closed) return false
         lastArrivalMs = now()
         stats.onInput(length)
-        scan.scan(data, offset, length)
-        if (scan.sliceCount > 0) {
+        val incoming = if (playoutDelayMs == null) scan else arrivalScan
+        incoming.scan(data, offset, length)
+        if (incoming.sliceCount > 0) {
             stats.onArrival(System.nanoTime(), streamPtsUs)
             if (streamPtsUs >= 0) {
                 val prev = lastPhonePtsUs
@@ -491,6 +513,37 @@ class VideoDecoder @JvmOverloads constructor(
                 }
             }
         }
+        val delay = playoutDelayMs?.invoke()
+        if (delay != null) return lock.withLock {
+            if (closed) return false
+            if (length > options.cacheMaxBytes - queuedBytes || queuedUnits >= options.cacheMaxFrames) {
+                delayedGap = true
+                stats.onDropped()
+                return false
+            }
+            val bytes = data.copyOfRange(offset, offset + length)
+            val generation = delayGeneration
+            val gap = afterGap || delayedGap
+            delayedGap = false
+            val due = maxOf(lastDue, android.os.SystemClock.uptimeMillis() + delay)
+            lastDue = due
+            queuedBytes += length
+            queuedUnits++
+            handler.postAtTime({
+                lock.withLock {
+                    if (!closed && generation == delayGeneration) {
+                        queuedBytes -= length
+                        queuedUnits--
+                        scan.scan(bytes, 0, length)
+                        deliverUnit(bytes, 0, length, streamPtsUs, gap)
+                    }
+                }
+            }, delayedToken, due)
+        }
+        return deliverUnit(data, offset, length, streamPtsUs, afterGap)
+    }
+
+    private fun deliverUnit(data: ByteArray, offset: Int, length: Int, streamPtsUs: Long, afterGap: Boolean): Boolean {
         return try {
             lock.withLock { !closed && feedLocked(data, offset, length, streamPtsUs, afterGap) }
         } catch (e: RuntimeException) {
@@ -506,6 +559,7 @@ class VideoDecoder @JvmOverloads constructor(
         val detached = lock.withLock {
             if (closed) return
             val c = teardownLocked(null, asyncRelease = false)
+            clearDelayedLocked()
             params.clear()
             sawBSlice = false
             maxInputSize = 0
@@ -519,6 +573,7 @@ class VideoDecoder @JvmOverloads constructor(
         val detached = lock.withLock {
             if (closed) return
             closed = true
+            clearDelayedLocked()
             val c = teardownLocked(null, asyncRelease = false)
             cache.release()
             viewSurface = null
@@ -526,6 +581,14 @@ class VideoDecoder @JvmOverloads constructor(
         }
         detached?.let { releaseQuietly(it) }
         handler.removeCallbacksAndMessages(null)
+        // removeCallbacks 把之前排队、还没执行的异步释放一并删掉了：这里必须补齐释放，
+        // 否则停流/重协商拆下的 MediaCodec 就此泄漏，反复进出投屏会耗尽硬件解码器槽位。
+        val orphaned = lock.withLock {
+            val list = ArrayList(pendingAsyncReleases)
+            pendingAsyncReleases.clear()
+            list
+        }
+        for (c in orphaned) releaseQuietly(c)
         // 刷新回调登记在解码线程的 Choreographer 上，也在那个线程上撤掉（退出前会执行已经到时的消息）。
         handler.post { choreographer?.removeFrameCallback(vsyncCallback) }
         thread.quitSafely()
@@ -591,15 +654,15 @@ class VideoDecoder @JvmOverloads constructor(
         val nowMs = now()
         if (scan.isSyncPoint) {
             startChainLocked(nowMs)
-        } else if (mirrorPolicy != null && current != null && !flushing && current !== retiringCodec &&
-            cache.pendingEntries >= 3 && !cache.isReplay(cache.cursor)
+        } else if (current != null && !flushing && current !== retiringCodec &&
+            cache.staleBacklog(nowMs)
         ) {
             val oldestMs = nowMs - cache.arrivalMs(cache.cursor)
-            if (mirrorPolicy.requestRefresh(nowMs, cache.pendingEntries, oldestMs)) {
+            if (backlogPolicy.requestRefresh(nowMs, cache.pendingEntries, oldestMs)) {
                 Log.i(TAG, "镜像解码积压 $codecName 待送=${cache.pendingEntries} 最老=${oldestMs}ms，提示手机刷新关键帧")
                 notifyListener { onKeyFrameNeeded(ResyncReason.MIRROR_BACKLOG) }
             }
-            if (oldestMs >= 80 && scan.disposable) {
+            if (scan.disposable) {
                 stats.onDropped()
                 return false
             }
@@ -839,14 +902,14 @@ class VideoDecoder @JvmOverloads constructor(
     private fun enqueueJitter(index: Int) {
         val now = System.nanoTime()
         // 队列最多扣两帧；再多说明刚经历突发，先把最早的一帧送出去，避免占满解码器输出缓冲。
-        if (jitterQueue.size >= 2) {
+        if (jitterQueue.size >= jitterDepth + 1) {
             val early = jitterQueue.removeFirst()
             showOutput(early)
         }
         jitterQueue.addLast(index)
         val interval = phoneFrameIntervalNs
         if (jitterNextDueNs == FramePacer.NONE) {
-            jitterNextDueNs = now + interval
+            jitterNextDueNs = now + interval * jitterDepth
         } else if (now > jitterNextDueNs + interval / 2) {
             // 发生欠载（上一帧已经显示、下一帧晚到）：这一帧尽快上，别再多等一帧。
             jitterNextDueNs = now
@@ -1298,7 +1361,12 @@ class VideoDecoder @JvmOverloads constructor(
         if (lost > 0) stats.onDropped(lost)
         requireSyncLocked(reason)
         if (released != null && asyncRelease) {
-            handler.post { releaseQuietly(released) }
+            // 登记后交给解码线程释放；条目与 runnable 一一对应，close() 可据此补齐未执行的释放。
+            pendingAsyncReleases.add(released)
+            handler.post {
+                val c = synchronized(lock) { pendingAsyncReleases.removeFirstOrNull() }
+                c?.let { releaseQuietly(it) }
+            }
             return null
         }
         return released
@@ -1586,6 +1654,21 @@ class VideoDecoder @JvmOverloads constructor(
         )
         if (options.mirror && (waitingForInput > 0 || snapshot.avgDecodeLatencyMs > 100)) {
             Log.i(TAG, "镜像延迟 $codecName 待送=$waitingForInput 队首等待=${oldestMs}ms 解码均值=${snapshot.avgDecodeLatencyMs}ms")
+        }
+        if (jitterBuffer && snapshot.replayed == 0) {
+            val depth = when {
+                snapshot.maxArrivalJitterMs >= 100f -> 3
+                snapshot.maxArrivalJitterMs >= 40f -> 2
+                else -> 1
+            }
+            if (depth != jitterDepth) {
+                Log.i(TAG, "抖动=${snapshot.maxArrivalJitterMs}ms 缓冲 $jitterDepth → $depth 帧")
+                if (jitterNextDueNs != FramePacer.NONE) {
+                    jitterNextDueNs += (depth - jitterDepth) * phoneFrameIntervalNs
+                    scheduleJitter(System.nanoTime())
+                }
+                jitterDepth = depth
+            }
         }
         lastStats = snapshot
         if (options.statsLogEvery > 0 && ++ticksSinceLog >= options.statsLogEvery) {

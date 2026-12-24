@@ -26,6 +26,10 @@ class VideoPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_JITTER_BUFFER, true)
         set(value) = prefs.edit { putBoolean(KEY_JITTER_BUFFER, value) }
 
+    var smallWirelessBuffer: Boolean
+        get() = prefs.getBoolean("small_wireless_rcvbuf", true)
+        set(value) = prefs.edit { putBoolean("small_wireless_rcvbuf", value) }
+
     /** 下一次连接的解码器选项。 */
     fun decoderOptions(): VideoDecoder.Options =
         VideoDecoder.Options(framePacing = framePacing, jitterBuffer = jitterBuffer)

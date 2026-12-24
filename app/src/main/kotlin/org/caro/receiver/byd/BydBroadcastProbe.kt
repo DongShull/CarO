@@ -45,11 +45,40 @@ internal object BydBroadcastProbe : BroadcastReceiver() {
     }
 }
 
-/** An optional media receiver may be started cold by the system. Never consume or forward. */
+/**
+ * 清单静态注册的媒体键广播接收器（`android.intent.action.MEDIA_BUTTON` 与比亚迪私有 `byd.intent.action.MEDIA_BUTTON`）。
+ *
+ * 现已把 `EXTRA_KEY_EVENT` 里的按键转发给 [MediaKeys.onBroadcastKey]（去重用现成的 MediaKeyForwarder，
+ * 不新造过滤规则）：这是无障碍假绑定期间切歌/播放暂停的独立冗余通道——方向盘特殊键靠无障碍，
+ * 标准媒体键靠这条广播，两条路互不依赖。只转 ACTION_DOWN 一次，UP 忽略防双触发；未知键码由
+ * MediaKeyForwarder 现有映射自然过滤。探针日志全量保留。
+ */
 class BydStaticMediaProbe : BroadcastReceiver() {
+    private companion object {
+        const val TAG = "CarO-BydKeys"
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_MEDIA_BUTTON || intent.action == "byd.intent.action.MEDIA_BUTTON") {
-            BydBroadcastProbe.trace(intent)
+        if (intent.action != Intent.ACTION_MEDIA_BUTTON && intent.action != "byd.intent.action.MEDIA_BUTTON") return
+        BydBroadcastProbe.trace(intent)
+        // 清单静态注册的 receiver，onReceive 就在主线程，MediaKeys 要求的主线程天然满足。
+        val event = intent.getParcelableExtraCompat(Intent.EXTRA_KEY_EVENT) ?: run {
+            Log.w(TAG, "媒体键广播无 EXTRA_KEY_EVENT（action=${intent.action}），只记不转")
+            return
         }
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            Log.i(TAG, "媒体键广播 ${event.keyCode} 非 ACTION_DOWN，忽略（防双触发）")
+            return
+        }
+        org.caro.receiver.input.MediaKeys.onBroadcastKey(event.keyCode, "媒体键广播")
     }
 }
+
+/** {@link Intent#getParcelableExtra} 在 API 33 起废弃，新旧两个版本取同一个 Extra。 */
+@Suppress("DEPRECATION")
+private fun Intent.getParcelableExtraCompat(name: String): KeyEvent? =
+    if (android.os.Build.VERSION.SDK_INT >= 33) {
+        getParcelableExtra(name, KeyEvent::class.java)
+    } else {
+        getParcelableExtra(name) as? KeyEvent
+    }

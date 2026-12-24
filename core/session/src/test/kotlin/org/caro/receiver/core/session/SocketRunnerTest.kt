@@ -301,6 +301,39 @@ class SocketRunnerTest {
     }
 
     @Test
+    fun failedConnectReleasesBoundLocalPortForImmediateRetry() {
+        // 回归：连接失败时当场关闭 socket 并注销资源，否则已绑定的本地源端口会一直被占着，
+        // 即使会话没有按「必发 Close」兜底，重试同源端口也应立即可用。
+        val localPort = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val refusedPort = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { phone ->
+            phone.soTimeout = 5_000
+            val session = ScriptedSession()
+            val errors = Collections.synchronizedList(ArrayList<String>())
+            session.onStart = {
+                listOf(SessionAction.Connect(1, SessionChannel.CONTROL, "127.0.0.1", refusedPort, "127.0.0.1", localPort, localPort))
+            }
+            session.onError = { id, message ->
+                errors += "$id:$message"
+                if (id == 1) {
+                    listOf(SessionAction.Connect(2, SessionChannel.CONTROL, "127.0.0.1", phone.localPort, "127.0.0.1", localPort, localPort))
+                } else {
+                    emptyList()
+                }
+            }
+            session.onConnect = { id -> if (id == 2) listOf(SessionAction.Write(2, "ok".bytes())) else emptyList() }
+            val runner = runner(session)
+            phone.accept().use { peer ->
+                peer.soTimeout = 5_000
+                assertEquals("ok", peer.getInputStream().readExactly(2))
+            }
+            runner.close()
+            assertTrue(runner.isTerminated)
+            assertTrue(errors.none { "绑定源端口失败" in it }, errors.toString())
+        }
+    }
+
+    @Test
     fun listenFailureIsReportedToTheSession() {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { taken ->
             val session = ScriptedSession()

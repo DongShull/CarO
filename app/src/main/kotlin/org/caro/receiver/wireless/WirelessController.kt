@@ -364,6 +364,7 @@ class WirelessController(
     private val triggers = ReconnectTriggers(RECONNECT_COOLDOWN_MS)
 
     /** 统一重试与熔断守卫：自动回连、认证失败、热点开启、蓝牙拨号四路计数/退避/上限/成功清零。 */
+    private var pinRecoveryStarted: Long? = null
     private val retryGuard = WirelessRetryGuard(log = { Log.i(TAG, it) })
 
     /** 有线在等插线时来了要拨的手机：先请有线停下，等它停好再拨（[onWiredChanged]）。 */
@@ -439,6 +440,8 @@ class WirelessController(
      */
     fun start() = post {
         if (attempt != null) return@post
+        pinRecoveryStarted = null
+        Log.i(TAG, "点击无线开始，等待蓝牙")
         retryGuard.onManualStart()
         cancelAutoRetry()
         cancelPendingSurfaceDial()
@@ -568,6 +571,10 @@ class WirelessController(
                     Log.i(TAG, "这次没拨成，让有线回到等插线")
                     resumeWiredWaiting()
                 }
+            } else if (pending.resumeWiredAfter && attempt == null && !wiredActive()) {
+                // 条件不再满足、待拨就此放弃：有线是为这次让出来的，按承诺让它回到等插线，不能静默丢掉。
+                Log.i(TAG, "界面已到前台但拨号条件不满足，让有线回到等插线")
+                resumeWiredWaiting()
             }
             syncHotspotStandby()
             return@post
@@ -1355,12 +1362,12 @@ class WirelessController(
         }
         if (attempt != null || waitingForUi) {
             Log.i(TAG, "已经有连接在进行或在等界面，不拨手机（$why）")
-            return
+            return giveUp()
         }
         if (otherProtocolActive()) {
             Log.i(TAG, "其他投屏协议正在运行，不拨手机（$why）")
             setAutoHold(AutoHold.OTHER_PROTOCOL_ACTIVE)
-            return
+            return giveUp()
         }
         val hold = ReconnectPolicy.hold(reconnectConditions(forDial = true)).takeUnless { it == AutoHold.READY }
         if (hold != null) {
@@ -1440,6 +1447,12 @@ class WirelessController(
         val pending = pendingSurfaceDial ?: return
         pendingSurfaceDial = null
         handler.removeCallbacks(pending.timeout)
+        // 待拨取消 = 这次没拨成：按承诺让有线回到等插线（与蓝牙断开取消待拨的处理一致；
+        // 有线已自己回来、只跑有线模式或还有连接在跑时不补）。
+        if (pending.resumeWiredAfter && attempt == null && !wirelessPrefs.wiredOnly && !wiredActive()) {
+            Log.i(TAG, "待拨任务已取消，让有线回到等插线")
+            resumeWiredWaiting()
+        }
     }
 
     private fun cancelPendingBluetoothDial(logReason: String? = null) {
@@ -1870,6 +1883,7 @@ class WirelessController(
             { event -> onProtocolEvent(this, event) },
             SocketRunner.Options(
                 threadName = "CarO-Wireless-$id",
+                videoReceiveBytes = if (org.caro.receiver.settings.VideoPreferences(app).smallWirelessBuffer) 512 * 1024 else 2 * 1024 * 1024,
                 log = { Log.i(TAG, "[$id] 执行器：$it") },
                 onThreadStart = { ThreadBoost.boostNetworkThread(it) },
                 onTerminated = { post { onRunnerTerminated(this) } },
@@ -1879,7 +1893,7 @@ class WirelessController(
         // 创建 Attempt 时尚未完成桌面协商，首次创建解码器时才能确定实际桌面。
         val videoOptions by lazy {
             if (config.desktop?.mirrorActive == true) VideoDecoder.Options(
-                framePacing = videoPreferences.framePacing, jitterBuffer = false, mirror = true,
+                framePacing = videoPreferences.framePacing, jitterBuffer = videoPreferences.jitterBuffer, mirror = true,
             ) else videoPreferences
         }
         val bitrateController = CongestionBitrateController(
@@ -2023,8 +2037,16 @@ class WirelessController(
         when (event) {
             is WirelessEvent.BluetoothHandshakeCompleted ->
                 current.stageTracer.mark(ConnectStageTracer.STAGE_BT_HANDSHAKE, detail = "encrypted=${event.encrypted}")
-            is WirelessEvent.WifiNetworkReady ->
-                current.stageTracer.mark(ConnectStageTracer.STAGE_HOTSPOT_READY, detail = "freq=${event.frequencyMhz}MHz")
+            is WirelessEvent.WifiNetworkReady -> {
+                val mhz = event.frequencyMhz
+                val channel = when (mhz) {
+                    2484 -> 14
+                    in 2412..2472 -> (mhz - 2407) / 5
+                    in 5000..5895 -> (mhz - 5000) / 5
+                    else -> -1
+                }
+                current.stageTracer.mark(ConnectStageTracer.STAGE_HOTSPOT_READY, detail = "freq=${mhz}MHz channel=$channel")
+            }
             else -> Unit
         }
         if (event is WirelessEvent.Ended) {
@@ -2039,6 +2061,7 @@ class WirelessController(
         }
         post {
             if (current !== attempt || current.finished) return@post
+            Log.i(TAG, "[${current.id}] 无线阶段=${event.javaClass.simpleName} elapsed=${SystemClock.elapsedRealtime() - current.startedAt}ms")
             when (event) {
                 // 蓝牙控制监听开好了，手机连上来有地方接：这时才挂 GATT、发广播。
                 is WirelessEvent.PairingReady -> current.beacon?.onListenerReady()
@@ -2090,8 +2113,13 @@ class WirelessController(
                 current.stageTracer.mark(ConnectStageTracer.STAGE_TCP_CONNECTED)
             is SessionEvent.ControlHandshakeCompleted ->
                 current.stageTracer.mark(ConnectStageTracer.STAGE_WIFI_HANDSHAKE, detail = "encrypted=${event.encrypted}")
+            is SessionEvent.AuthStarted -> current.stageTracer.mark("auth_started", detail = "mode=${event.mode}")
             is SessionEvent.Authenticated -> {
                 current.stageTracer.mark(ConnectStageTracer.STAGE_AUTH_DONE, detail = "mode=${event.mode}")
+                pinRecoveryStarted?.let {
+                    Log.i(TAG, "PIN 重连认证成功 mode=${event.mode} 等待=${SystemClock.elapsedRealtime() - it}ms")
+                    pinRecoveryStarted = null
+                }
                 retryGuard.onAuthenticated()
             }
             is SessionEvent.VideoStarted -> {
@@ -2126,7 +2154,7 @@ class WirelessController(
                 if (current.useCarHotspot) {
                     Log.i(TAG, "[${current.id}] 投屏开始：车机自己的 WiFi${if (searchingBesideHotspot) "开着、没连网络（会一直搜）" else "没在搜"}")
                 }
-                if (current.directGroup || searchingBesideHotspot) scanPause?.sessionStarted(current.id)
+                scanPause?.sessionStarted(current.id)
                 current.phoneAddress?.let { address ->
                     if (wirelessPrefs.rememberPhone(address, current.sessionTrust.sessionPeer)) Log.i(TAG, "记下连成功的手机（${(address ?: "(无)")}），之后会自动连它")
                 }
@@ -3351,6 +3379,7 @@ class WirelessController(
                 DecoderListener(current.id),
                 current.videoOptions,
             ).also {
+                it.playoutDelayMs = { current.audio.videoDelayMs() }
                 current.videoDecoder = it
                 current.sink.target = it
                 mutableDecoder.value = it
@@ -3375,6 +3404,8 @@ class WirelessController(
             }
         }
 
+        private var renderedLogged = false
+
         override fun onStats(stats: VideoStats) {
             if (stats.totalInput == 0L) return
             val current = inputTarget ?: return
@@ -3386,10 +3417,17 @@ class WirelessController(
                     }
                 }
             }
+            if (!renderedLogged && stats.renderedFps > 0f) {
+                renderedLogged = true
+                current.stageTracer.markMilestone("first_rendered_window", detail = "fps=${stats.renderedFps}")
+                current.driving.onFrameRendered()
+            }
             current.videoActivity.onStats(stats.inputFps)?.let { active ->
                 current.audio.onVideoActive(active)
             }
+            Log.i(TAG, "t=${SystemClock.elapsedRealtime()} HiSight 目标=${current.bitrateController.currentBitrateBps} 实收=${stats.inputBitrateBps}bps 重放=${stats.replayed} 待送=${stats.waitingForInput} 抖动=${stats.maxArrivalJitterMs}ms")
             val decision = current.bitrateController.onStats(
+                replaying = stats.replayed > 0,
                 inputFps = stats.inputFps,
                 waitingForInput = stats.waitingForInput,
                 maxArrivalJitterMs = stats.maxArrivalJitterMs,
@@ -3398,7 +3436,10 @@ class WirelessController(
             val targetBitrate = decision.targetBitrateBps ?: return
             Log.i(TAG, "[$attemptId] ${decision.reason}")
             current.runner.submit {
-                runCatching { current.bridge.requestVideoBitrate(targetBitrate) }.getOrElse { emptyList() }
+                runCatching { current.bridge.requestVideoBitrate(targetBitrate) }
+                    .onFailure { Log.w(TAG, "HiSight 请求码率失败 ${it.javaClass.simpleName}") }
+                    .getOrElse { emptyList() }
+                    .also { Log.i(TAG, "[$attemptId] HiSight 请求=$targetBitrate bps 输出动作数=${it.size}") }
             }
             reportCodecBlockingIfNeeded(current, stats, decision, targetBitrate)
         }
@@ -3619,6 +3660,20 @@ class WirelessController(
         }
         // 点「开始」时车机拨通了手机、手机却没跟着连（没确认、要输码……）：再亮一次二维码等扫码，这次不拨，不会来回重复。
         val reason = (current.causes.result() as? WirelessEndCause.Session)?.reason
+        val recovery = pinRecoveryStarted
+        pinRecoveryStarted = null
+        if (recovery != null) Log.i(TAG, "PIN 等待结束，耗时=${SystemClock.elapsedRealtime() - recovery}ms，结果=$reason")
+        if (recovery == null && reason is WirelessEndReason.ReconnectFailed && reason.needsPairing &&
+            current.stopReason == null && !current.projected && !wirelessPrefs.wiredOnly &&
+            !wiredActive() && !otherProtocolActive()
+        ) {
+            pinRecoveryStarted = SystemClock.elapsedRealtime()
+            Log.i(TAG, "${reason.detail}，结束旧链路 → 重新广播二维码/连接码，等待 has_pin=true")
+            retryGuard.onManualStart()
+            begin(Kind.MANUAL)
+            if (attempt != null) return
+            pinRecoveryStarted = null
+        }
         if (tryModeFallback(current, reason)) return
         val retryDecision = retryGuard.onAttemptEnded(
             reason = reason,
@@ -3655,8 +3710,8 @@ class WirelessController(
 
     /**
      * 无线方式的自动回退：本次在 WiFi 组网或手机加入 WiFi 阶段失败（不是用户停止、还没投屏成功）时，
-     * 按 5 GHz 直连 → 车机开热点 → 车机自带热点 的顺序改试下一种，并把设置页的无线方式更新为回退后的方式；
-     * 最后回退到车机自带热点时需要车主在设置里配好热点（必要时填写热点名与密码）。
+     * 按 5 GHz 直连 → 车机自带热点 → 车机开热点 的顺序改试下一种，并把设置页的无线方式更新为回退后的方式；
+     * 回退到车机自带热点时需要车主在设置里配好热点（必要时填写热点名与密码）。
      */
     private fun tryModeFallback(current: Attempt, reason: WirelessEndReason?): Boolean {
         if (current.projected || current.stopReason != null || current.fallbackRemaining.isEmpty()) return false
@@ -3694,6 +3749,7 @@ class WirelessController(
         Log.i(TAG, "蓝牙触发静默运行首拨未成，${delayMillis / 1000} 秒后执行单次自动重拨（${(address ?: "(无)")}）")
         val retry = Runnable {
             autoRetry = null
+            autoRetryPending = false
             if (attempt != null || wiredActive() || otherProtocolActive() || phoneOnCable()) return@Runnable
             val decision = BluetoothSilentPolicy.evaluateTrigger(
                 silentEnabled = wirelessPrefs.bluetoothSilentMode,
@@ -3716,6 +3772,9 @@ class WirelessController(
             beginReconnect(address, "蓝牙静默失败后单次自动重拨", preemptWired = true, silentBackground = true)
         }
         autoRetry = retry
+        // 置位「两次等待之间」标志：前台服务通知靠它显示「正在等已配对的手机回连」。
+        // 之前全工程只有置 false 的地方（声明与 cancelAutoRetry），这个标志从未生效过。
+        autoRetryPending = true
         handler.postDelayed(retry, delayMillis)
     }
 

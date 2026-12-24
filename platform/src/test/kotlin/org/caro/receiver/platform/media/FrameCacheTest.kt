@@ -38,6 +38,18 @@ class FrameCacheTest {
     }
 
     @Test
+    fun onlyLiveBacklogOverThreeHundredMillisIsStale() {
+        val cache = FrameCache(4096, 16, 128)
+        cache.startChain()
+        repeat(3) { cache.add(frame(it)) }
+        assertFalse(cache.staleBacklog(300))
+        assertTrue(cache.staleBacklog(301))
+        cache.feedAll()
+        cache.rewind(400)
+        assertFalse(cache.staleBacklog(800))
+    }
+
+    @Test
     fun keyFrameWaitingForInputIsKeptAndFedFirstThenFollowingFramesInOrder() {
         // 刚建好的解码器还没给输入缓冲：关键帧和紧跟着的帧都留着，不丢，拿到缓冲后按到达顺序补送。
         val cache = FrameCache(maxBytes = 1024, maxFrames = 16)

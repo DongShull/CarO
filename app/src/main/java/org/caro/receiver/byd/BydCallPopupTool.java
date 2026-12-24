@@ -101,7 +101,7 @@ public final class BydCallPopupTool {
         Object thread = activityThread.getMethod("systemMain").invoke(null);
         Context system = (Context) activityThread.getMethod("getSystemContext").invoke(thread);
         Context shell = system.createPackageContext("com.android.shell", 0);
-        lease = new BydCallPopupLease(new PackageOps(shell), SystemClock::elapsedRealtime, this::report);
+        lease = new BydCallPopupLease(new PackageOps(shell), SystemClock::elapsedRealtime, this::report, new OriginalStoreFile());
         Runnable restore = () -> {
             lease.stop();
             long deadline = SystemClock.elapsedRealtime() + 10_000L;
@@ -183,6 +183,60 @@ public final class BydCallPopupTool {
         @Override
         public void set(int mode) throws Exception {
             setMode.invoke(manager, op, uid, PACKAGE, mode);
+        }
+    }
+
+    /**
+     * 原始模式账本（DIRECTORY/original.mode，uid 2000、0600、无符号链接）：
+     * 接管前写入、成功还原后销毁；助手被 SIGKILL 后账本仍在，下个租约据此识别并还原遗留的 MODE_IGNORED。
+     * 读写任何异常都不向上传播（read 返回 null、clear 吞掉），账本故障只退化为「遗留不可识别」，不影响租约主链路。
+     */
+    private static final class OriginalStoreFile implements BydCallPopupLease.OriginalStore {
+        private static final String PATH = DIRECTORY + "/original.mode";
+
+        @Override
+        public Integer read() {
+            try {
+                FileDescriptor fd = Os.open(
+                        PATH,
+                        OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW | OsConstants.O_CLOEXEC,
+                        0);
+                try (FileInputStream in = new FileInputStream(fd)) {
+                    if (Os.fstat(fd).st_uid != 2000 || !OsConstants.S_ISREG(Os.fstat(fd).st_mode)) {
+                        return null;
+                    }
+                    byte[] buf = new byte[8];
+                    int n = in.read(buf);
+                    if (n <= 0) return null;
+                    String text = new String(buf, 0, n, StandardCharsets.US_ASCII).trim();
+                    if (!text.matches("[0-4]")) return null;
+                    return Integer.valueOf(text);
+                }
+            } catch (Exception error) {
+                return null;
+            }
+        }
+
+        @Override
+        public void write(int value) throws Exception {
+            FileDescriptor fd = Os.open(
+                    PATH,
+                    OsConstants.O_CREAT | OsConstants.O_TRUNC | OsConstants.O_WRONLY | OsConstants.O_NOFOLLOW | OsConstants.O_CLOEXEC,
+                    0600);
+            try (FileOutputStream out = new FileOutputStream(fd)) {
+                out.write(String.valueOf(value).getBytes(StandardCharsets.US_ASCII));
+            }
+        }
+
+        @Override
+        public void clear() {
+            try {
+                // android.system.Os 没有 unlink：目录是本 uid 的 0700 私有目录，File.delete 即 unlink(2)，
+                // 文件本就不存在时返回 false，无需处理。
+                new File(PATH).delete();
+            } catch (Exception error) {
+                // 不存在即已清，忽略。
+            }
         }
     }
 }

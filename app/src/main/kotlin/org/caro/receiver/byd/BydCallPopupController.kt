@@ -32,6 +32,8 @@ import java.util.concurrent.TimeUnit
  * - 第一层（防弹出）：CarO 投屏或融合桌面处于前台时，复用本应用共用的 `127.0.0.1:5555` 本地网络 ADB 钥匙，
  *   临时对 `com.byd.bluetoothcall` 设置包级 `SYSTEM_ALERT_WINDOW=ignore`，阻止原生蓝牙来电大弹窗弹出；
  *   脱离运行的 [BydCallPopupTool] 带 10 秒心跳超时自动还原机制，即便 CarO 闪退或被强杀也会在 10 秒内恢复原状；
+ *   助手接管前会把原始模式记进账本（original.mode），若助手被 SIGKILL 无机会还原，下个租约或关闭开关时的
+ *   一次性清理会按账还原遗留的 MODE_IGNORED（appops 跨重启持久，无此机制会永久屏蔽来电弹窗）；
  * - 第二层（原厂 HiCar 联动，免 ADB 亦生效）：HiCar 通话/微信语音激活或挂断时，按比亚迪 `BluetoothCallService`
  *   原厂广播契约发送 `com.hicar.action.CALL_STATE`（`sys.hicar.callstate=1/0`），通知原车蓝牙电话主动销毁并退出通话弹窗；
  * - 后台运行绝不弹 ADB 授权框；仅在设置页用户点击开启或测试（[check]）时发起授权请求。
@@ -128,7 +130,7 @@ internal class BydCallPopupController(context: Context) {
         }
     }
 
-    /** 设置开关关闭时立即释放租约并恢复原生来电浮窗及原车蓝牙 HFP。 */
+    /** 设置开关关闭时立即释放租约并恢复原生来电浮窗及原车蓝牙 HFP，并顺手清理可能的历史遗留屏蔽。 */
     fun onSettingChanged(enabled: Boolean) {
         if (!enabled) {
             onHiCarCallState(false, source = "开关关闭")
@@ -143,10 +145,54 @@ internal class BydCallPopupController(context: Context) {
                 }
             }
             scheduleSyncPopupWatcher()
+            recoverLeftoverOnce()
         } else {
             val (sessionOwner, sessionMac) = synchronized(gate) { hiCarSessionOwner to hiCarSessionMac }
             if (sessionOwner != null && sessionMac != null && HiCarCapabilityRegistry.isPlugged(523) && isDeviceCandidate()) {
                 signalWorker.execute { hfpGuard.activate(sessionOwner, sessionMac) }
+            }
+        }
+    }
+
+    /**
+     * 清理可能的历史遗留屏蔽：若此前的助手进程被系统强杀（SIGKILL 没机会执行还原），`com.byd.bluetoothcall`
+     * 的 SYSTEM_ALERT_WINDOW 会遗留在 MODE_IGNORED 且跨重启持久，关闭开关也不会自行恢复。
+     * 起一个一次性助手走 START→STOP：新租约按账本（original.mode）识别遗留并先还原，再接管、再还原，
+     * 等价于把模式交回原值；无遗留时空跑一遍无副作用。后台执行、绝不弹 ADB 授权框；无 ADB 时跳过
+     * （下次投屏的正常租约 START 也会按账自愈）。助手还在收尾时可能撞 active.lock，跳过即可。
+     */
+    private fun recoverLeftoverOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !isDeviceCandidate()) return
+        checkWorker.execute {
+            runCatching {
+                val keys = LocalAdbRunner.loadKeys(app)
+                val socket = openSocket() ?: return@execute
+                try {
+                    socket.tcpNoDelay = true
+                    socket.soTimeout = HANDSHAKE_TIMEOUT_MS
+                    val client = AdbClient(
+                        BufferedInputStream(socket.getInputStream()),
+                        socket.getOutputStream(),
+                        keys,
+                        LocalAdbRunner.KEY_COMMENT,
+                    )
+                    val access = client.connect(mayAsk = false)
+                    if (access != AdbClient.Access.READY) {
+                        Log.i(TAG, "遗留屏蔽清理跳过：本机 ADB $access（下次投屏自愈链路会兜底）")
+                        return@execute
+                    }
+                    socket.soTimeout = COMMAND_TIMEOUT_MS
+                    val channel = LeaseChannel.prepare(app.applicationInfo.sourceDir) { cmd -> client.shell(cmd) }
+                    channel.use { ch ->
+                        val start = ch.exchange("START")
+                        val stop = ch.exchange("STOP")
+                        Log.i(TAG, "遗留屏蔽清理完成：START=$start STOP=$stop ${ch.modes}")
+                    }
+                } finally {
+                    runCatching { socket.close() }
+                }
+            }.onFailure { e ->
+                Log.i(TAG, "遗留屏蔽清理未执行：${e.javaClass.simpleName}：${e.message}")
             }
         }
     }

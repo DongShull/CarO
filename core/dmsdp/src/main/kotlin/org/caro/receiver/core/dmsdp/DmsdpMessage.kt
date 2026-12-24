@@ -57,8 +57,8 @@ class DmsdpMessage private constructor(
 
         /**
          * 拆一条文本消息：头部区必须是 ASCII，每个头部行都要有冒号。头部结束认第一个 CRLFCRLF；没有时依次认
-         * LFLF（含 CRLF 之后直接 LF）、整条以换行结尾（只有头部、没有正文）、整条没有换行（只有首行）。
-         * 头部行之间 CRLF、LF 混用都行。这里不判断方法、版本、重名和 Content-Length。
+         * LFLF（含 CRLF 之后直接 LF）、LFCRLF（行尾 LF、空行 CRLF）、整条以换行结尾（只有头部、没有正文）、
+         * 整条没有换行（只有首行）。头部行之间 CRLF、LF 混用都行。这里不判断方法、版本、重名和 Content-Length。
          */
         fun parse(payload: ByteArray): DmsdpMessage {
             val (headerEnd, bodyStart) = headerEnd(payload)
@@ -84,6 +84,11 @@ class DmsdpMessage private constructor(
             if (blank >= 0) return blank to blank + 4
             for (i in 0 until payload.size - 1) {
                 if (payload[i] == LF && payload[i + 1] == LF) return i to i + 2
+            }
+            // 行尾用 LF、空行用 CRLF 的混用（字节序列 LF CR LF）：上面两个模式都匹配不上，
+            // 不认的话整条消息会被当缺空行抛错，明文握手阶段直接作废整个会话。
+            for (i in 0 until payload.size - 2) {
+                if (payload[i] == LF && payload[i + 1] == CR && payload[i + 2] == LF) return i to i + 3
             }
             if (payload.none { it == LF }) return payload.size to payload.size
             if (payload.last() == LF) {

@@ -8,9 +8,15 @@ import kotlin.test.assertTrue
 class DirectGroupRulesTest {
 
     @Test
+    fun preferLessOccupiedChannelUnlessStationNeedsAlignment() {
+        assertEquals(5180, DirectGroupRules.plan(null, listOf(5745, 5765)).first())
+        assertEquals(5745, DirectGroupRules.plan(5745, listOf(5745, 5765)).first())
+    }
+
+    @Test
     fun withoutStationFiveGhzComesFirst() {
         // 免点连接时手机热点关着、车机 WiFi 多半没连：先 5 GHz 的 149、36，再 2.4 GHz，最后交给系统。
-        val expected = listOf(5745, 5180, 2437, 2412, 2462, null)
+        val expected = listOf(5745, 5180, 2412, 2462, 2437, null)
         assertEquals(expected, DirectGroupRules.plan(null))
         assertEquals(expected, DirectGroupRules.plan(0))
     }
@@ -18,28 +24,28 @@ class DirectGroupRulesTest {
     @Test
     fun stationOnFiveGhzKeepsTheSameChannelOrFallsBackToTwoPointFour() {
         // 车机连着手机热点（5745）：同频建，不在别的 5 GHz 信道建。
-        assertEquals(listOf(5745, 2437, 2412, 2462, null), DirectGroupRules.plan(5745))
-        assertEquals(listOf(5200, 2437, 2412, 2462, null), DirectGroupRules.plan(5200))
+        assertEquals(listOf(5745, 2412, 2462, 2437, null), DirectGroupRules.plan(5745))
+        assertEquals(listOf(5200, 2412, 2462, 2437, null), DirectGroupRules.plan(5200))
         // 需要雷达避让的信道（5500）不跟，也不去别的 5 GHz 信道，直接 2.4 GHz。
-        assertEquals(listOf(2437, 2412, 2462, null), DirectGroupRules.plan(5500))
+        assertEquals(listOf(2412, 2462, 2437, null), DirectGroupRules.plan(5500))
     }
 
     @Test
     fun stationOnTwoPointFourStillTriesFiveGhzFirst() {
-        assertEquals(listOf(5745, 5180, 2412, 2437, 2462, null), DirectGroupRules.plan(2412))
+        assertEquals(listOf(5745, 5180, 2412, 2462, 2437, null), DirectGroupRules.plan(2412))
         assertEquals(listOf(5745, 5180, 2437, 2412, 2462, null), DirectGroupRules.plan(2437))
         // 13 信道（2472）不在明确信道里，不对齐。
-        assertEquals(listOf(5745, 5180, 2437, 2412, 2462, null), DirectGroupRules.plan(2472))
+        assertEquals(listOf(5745, 5180, 2412, 2462, 2437, null), DirectGroupRules.plan(2472))
     }
 
     /** 安卓 6～9 只能用指定的信道：不交给系统定；车机不支持 5 GHz 时只试 2.4 GHz，连着的 2.4 GHz 信道排最前。 */
     @Test
     fun pinnedPlanDropsSystemChoiceAndUnsupportedFiveGhz() {
-        assertEquals(listOf(5745, 5180, 2437, 2412, 2462), DirectGroupRules.pinnedPlan(null, fiveGhz = true))
-        assertEquals(listOf(2437, 2412, 2462), DirectGroupRules.pinnedPlan(null, fiveGhz = false))
-        assertEquals(listOf(2447, 2437, 2412, 2462), DirectGroupRules.pinnedPlan(2447, fiveGhz = false))
-        assertEquals(listOf(5745, 2437, 2412, 2462), DirectGroupRules.pinnedPlan(5745, fiveGhz = true))
-        assertEquals(listOf(2437, 2412, 2462), DirectGroupRules.pinnedPlan(5745, fiveGhz = false))
+        assertEquals(listOf(5745, 5180, 2412, 2462, 2437), DirectGroupRules.pinnedPlan(null, fiveGhz = true))
+        assertEquals(listOf(2412, 2462, 2437), DirectGroupRules.pinnedPlan(null, fiveGhz = false))
+        assertEquals(listOf(2447, 2412, 2462, 2437), DirectGroupRules.pinnedPlan(2447, fiveGhz = false))
+        assertEquals(listOf(5745, 2412, 2462, 2437), DirectGroupRules.pinnedPlan(5745, fiveGhz = true))
+        assertEquals(listOf(2412, 2462, 2437), DirectGroupRules.pinnedPlan(5745, fiveGhz = false))
     }
 
     @Test

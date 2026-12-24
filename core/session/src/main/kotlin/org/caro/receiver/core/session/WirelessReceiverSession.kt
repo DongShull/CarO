@@ -942,6 +942,9 @@ class WirelessReceiverSession internal constructor(
                     // 没通过认证的连接都不该付这个代价；手机约 1 秒后才发协商请求，到时还没开好就等开好再回。
                     if (network == null) startNetwork(nowMillis, out)
                 }
+                HiCarAuthAction.PairingRequired -> finish(
+                    WirelessEndReason.ReconnectFailed("免码回连缺少配对记录", needsPairing = true), nowMillis, out,
+                )
                 is HiCarAuthAction.Failed -> finish(WirelessEndReason.AuthFailed(a.failure), nowMillis, out)
                 is HiCarAuthAction.Note -> diag(SessionLayer.AUTH, a.text, out)
             }

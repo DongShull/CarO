@@ -243,6 +243,7 @@ internal object DiagnosticsLogPipeline {
             "${m.groupValues[1]}$masked${m.groupValues[3]}"
         }
         out = SHARE_TOKEN_URL.replace(out) { m -> "${m.groupValues[1]}<已脱敏>" }
+        out = SIGNATURE_PARAM.replace(out) { m -> "${m.groupValues[1]}***" }
         out = IPV4.replace(out) { m ->
             val ip = m.value
             if (ip == "127.0.0.1" || ip == "0.0.0.0") {
@@ -262,6 +263,30 @@ internal object DiagnosticsLogPipeline {
         out = QR_FIELD.replace(out) { "hicar://<已脱敏>" }
         out = SESSION_KEY_FIELD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>${m.groupValues[3]}" }
         out = CALL_META_PII.replace(out) { m -> "${m.groupValues[1]}<已脱敏>${m.groupValues[3]}" }
+        out = DEVICE_NAME_JSON.replace(out) { m ->
+            val raw = m.groupValues[2]
+            if (m.groupValues[1].contains("deviceName", ignoreCase = true) && raw == "CarO") {
+                m.value
+            } else {
+                "${m.groupValues[1]}***${m.groupValues[3]}"
+            }
+        }
+        out = DEVICE_NAME_KV_QUOTED.replace(out) { m ->
+            val raw = m.groupValues[2]
+            if (m.groupValues[1].contains("deviceName", ignoreCase = true) && raw == "CarO") {
+                m.value
+            } else {
+                "${m.groupValues[1]}***${m.groupValues[3]}"
+            }
+        }
+        out = DEVICE_NAME_KV_UNQUOTED.replace(out) { m ->
+            val raw = m.groupValues[2]
+            if (m.groupValues[1].contains("deviceName", ignoreCase = true) && raw == "CarO") {
+                m.value
+            } else {
+                "${m.groupValues[1]}***"
+            }
+        }
         out = CN_MOBILE.replace(out) { m ->
             val digits = m.value.filter { it.isDigit() }
             val core = if (digits.length > 11 && digits.startsWith("86")) digits.substring(2) else digits
@@ -650,10 +675,15 @@ internal object DiagnosticsLogPipeline {
     )
     private val LONG_HEX_FIELD = Regex("""((?:publicKey|usbTransportIdentifier|usbIdentifier|serialNumber|deviceId|token)\s*[:=：]\s*"?)([0-9A-Za-z_-]{12,})("?)""", RegexOption.IGNORE_CASE)
     private val SHARE_TOKEN_URL = Regex("""(/d/)[0-9a-fA-F]{16,}""")
+    private val SIGNATURE_PARAM = Regex("""([?&]signature=)[^&\s"']+""", RegexOption.IGNORE_CASE)
     private val IPV4 = Regex("""(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])""")
     private val IPV6 = Regex("""(?<![0-9A-Fa-f:])(?:fe80|fc[0-9a-fA-F]{2}|fd[0-9a-fA-F]{2}|2[0-9a-fA-F]{3})::[0-9A-Fa-f:]+(?![0-9A-Fa-f:])""", RegexOption.IGNORE_CASE)
     private val GEO_COORD = Regex("""((?:lat|lon|latitude|longitude|纬度|经度)\s*[:=：]\s*)-?\d{1,3}\.\d{3,}""", RegexOption.IGNORE_CASE)
-    private val PIN_FIELD = Regex("""((?:pin|pinCode|连接码|配对码)\s*[:=：]\s*"?)(\d{4,8})("?)""", RegexOption.IGNORE_CASE)
+    // 允许转义 JSON 的 \" 前后缀；长字段名排在前，避免 pin 抢先匹配 pin_code / plain_pin_code。
+    private val PIN_FIELD = Regex(
+        """((?:plain_pin_code|pin_code|pinCode|pin|连接码|配对码)\\*"?\s*[:=：]\s*\\*"?)(\d{4,8})(\\*"?)""",
+        RegexOption.IGNORE_CASE,
+    )
     private val QR_FIELD = Regex("""hicar://[^\s"'，,]+""", RegexOption.IGNORE_CASE)
     private val SESSION_KEY_FIELD = Regex(
         """((?:sessionKey|sharedSecret|authData|access_token|CAR_KEY|exAuthInfo|session_key)\s*[:=：]\s*"?)([0-9A-Za-z+/=_-]{8,})("?)""",
@@ -661,6 +691,20 @@ internal object DiagnosticsLogPipeline {
     )
     // 允许截断未闭合引号("?)，防止 516 预览截断在 ContactName/RemoteNumber 中间导致明文泄漏。
     private val CALL_META_PII = Regex("""("(?:ContactName|RemoteNumber)"\s*:\s*")([^"\r\n]*)("?)""", RegexOption.IGNORE_CASE)
+    // 覆盖普通 JSON 与二次转义 JSON（\"deviceName\":\"...\"）中的设备名/蓝牙名；闭合引号允许带转义反斜杠。
+    private val DEVICE_NAME_JSON = Regex(
+        """(\\*"(?:deviceName|btName)\\*"\s*:\s*\\*")([^"\\\r\n]*)(\\*"?)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val DEVICE_NAME_KV_QUOTED = Regex(
+        """((?<![A-Za-z])(?:deviceName|btName)\s*[:=：]\s*\\*")([^"\\\r\n]*)(\\*"?)""",
+        RegexOption.IGNORE_CASE,
+    )
+    // 键值对形式允许值内带空格（如“Mate 70 Pro+”），在逗号、分号、&、括号或下一个 key= 前结束。
+    private val DEVICE_NAME_KV_UNQUOTED = Regex(
+        """((?<![A-Za-z])(?:deviceName|btName)\s*[:=：]\s*)([^"\s,;&，；。、）】\r\n][^";&，；。、）】\r\n]*?)(?=\s*(?:[,;&，；。、）】\r\n]|$|\s+[A-Za-z_][\w.-]*\s*[:=：]))""",
+        RegexOption.IGNORE_CASE,
+    )
     private val CN_MOBILE = Regex("""(?<!\d)(?:\+?86[\s-]?)?1[3-9]\d[\s-]?\d{4}[\s-]?\d{4}(?!\d)""")
     private val CN_LANDLINE = Regex("""(?<!\d)(0\d{2,3})-(\d{7,8})(?!\d)""")
     private val BENIGN_ANOMALY_PHRASES = listOf(

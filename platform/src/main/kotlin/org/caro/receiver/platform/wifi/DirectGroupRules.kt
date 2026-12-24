@@ -26,8 +26,12 @@ object DirectGroupRules {
     /** 先试的 5 GHz 频率：149、36 信道。 */
     val FIVE_GHZ = listOf(5745, 5180)
 
-    /** 2.4 GHz 频率：6、1、11 信道。 */
-    val TWO_GHZ = listOf(2437, 2412, 2462)
+    /**
+     * 2.4 GHz 频率：1、11、6 信道。蓝牙在 2402～2480 MHz 全段跳频，三个信道都会重叠，但选两端的 1/11 时
+     * 共存引擎的蓝牙自适应跳频（AFH）能把中段让出来避开 Wi-Fi，干扰最小；6 居中、两侧都要躲，排最后。
+     * 投屏和手机蓝牙挤在 2.4 GHz 时（2026-11-22 实车）优先用 1/11。
+     */
+    val TWO_GHZ = listOf(2412, 2462, 2437)
 
     /** 车机 WiFi 在这些 5 GHz 频率上时，组建在同一频率（不需要雷达避让的信道）。 */
     private val ALIGNABLE_5G = setOf(5180, 5200, 5220, 5240, 5745, 5765, 5785, 5805, 5825)
@@ -36,14 +40,17 @@ object DirectGroupRules {
      * 依次尝试的频率（MHz），最后一个 null 表示不指定、交给系统自己定。[stationMhz] 是车机作为终端正连着的
      * WiFi 的频率，没连为 null 或 0。
      */
-    fun plan(stationMhz: Int?): List<Int?> {
+    fun plan(stationMhz: Int?, occupied: List<Int> = emptyList()): List<Int?> {
+        val candidates = FIVE_GHZ.sortedBy { channel ->
+            occupied.count { kotlin.math.abs(it - channel) < 80 }
+        }
         val station = stationMhz?.takeIf { it > 0 }
         val out = LinkedHashSet<Int?>()
         when {
-            station == null -> out += FIVE_GHZ
+            station == null -> out += candidates
             isFiveGhz(station) -> if (station in ALIGNABLE_5G) out += station
             else -> {
-                out += FIVE_GHZ
+                out += candidates
                 if (isAlignable24(station)) out += station
             }
         }

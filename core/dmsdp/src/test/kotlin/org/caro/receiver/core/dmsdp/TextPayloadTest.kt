@@ -36,6 +36,16 @@ class TextPayloadTest {
         assertEquals("DMSDP/1.0 200 OK", DmsdpMessage.parse(only).startLine)
     }
 
+    /** 回归 [P0-7]：头部行尾用 LF、空行用 CRLF（LFCRLF）的混用不能被当成缺空行而作废整个会话。 */
+    @Test
+    fun mixedLfHeaderLineWithCrLfBlankLineIsParsed() {
+        val mixed = bytes("SET_PARAMETER * DMSDP/1.0\nCSeq: 5\n\r\nbody")
+        assertTrue(DmsdpMessage.looksLikeText(mixed))
+        val parsed = DmsdpMessage.parse(mixed)
+        assertEquals("5", parsed.header("CSeq"))
+        assertEquals("body", String(parsed.body, Charsets.US_ASCII))
+    }
+
     /** 二进制块碰巧以大写字母开头、中间含空行：不当文字。 */
     @Test
     fun binaryBlocksStartingWithCapitalsAreNotText() {

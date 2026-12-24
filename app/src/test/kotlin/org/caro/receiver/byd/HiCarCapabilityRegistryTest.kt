@@ -88,4 +88,45 @@ class HiCarCapabilityRegistryTest {
             assertTrue(entry.stepSend.startsWith("已写入本地传输层"))
         }
     }
+
+    @Test
+    fun markWrittenOnlyPromotes501And503AndIgnoresBlockedOrUnpluggedEntries() {
+        // 回归 [P1-13]：501/503 只有真正写入本地传输层后才从等待变为可用；514 等仍需等手机响应。
+        HiCarCapabilityRegistry.resetForTest()
+        for (type in listOf(501, 503)) {
+            HiCarCapabilityRegistry.update(
+                type,
+                HiCarCapabilityRegistry.Availability.WAITING,
+                "queued",
+                stepSend = "等待写入 {}",
+            )
+            HiCarCapabilityRegistry.markWritten(type)
+            val entry = HiCarCapabilityRegistry.entries.value.first { it.type == type }
+            assertEquals(HiCarCapabilityRegistry.Availability.AVAILABLE, entry.state)
+            assertTrue(entry.stepSend.startsWith("已写入本地传输层"))
+        }
+        for (type in listOf(514, 528, 529)) {
+            HiCarCapabilityRegistry.update(
+                type,
+                HiCarCapabilityRegistry.Availability.WAITING,
+                "queued",
+                stepSend = "等待写入 {}",
+            )
+            HiCarCapabilityRegistry.markWritten(type)
+            val entry = HiCarCapabilityRegistry.entries.value.first { it.type == type }
+            assertEquals(HiCarCapabilityRegistry.Availability.WAITING, entry.state)
+            assertTrue(entry.stepSend.startsWith("已写入本地传输层"))
+        }
+        // 已阻断（没有「等待写入」前缀）的条目不能被误标为已写入。
+        HiCarCapabilityRegistry.update(
+            501,
+            HiCarCapabilityRegistry.Availability.WAITING,
+            "blocked",
+            stepSend = "已阻断（未接通或未生成报文，未发送）",
+        )
+        HiCarCapabilityRegistry.markWritten(501)
+        val blocked = HiCarCapabilityRegistry.entries.value.first { it.type == 501 }
+        assertEquals("已阻断（未接通或未生成报文，未发送）", blocked.stepSend)
+        assertEquals(HiCarCapabilityRegistry.Availability.WAITING, blocked.state)
+    }
 }

@@ -40,6 +40,7 @@ class ScanPause(
     private val enabled: () -> Boolean,
     private val worker: AdbWorker,
     private val log: (String) -> Unit,
+    private val guide: () -> Unit = {},
 ) {
     enum class Phase { IDLE, CHECKING, PAUSING, PAUSED, RESTORING }
 
@@ -67,7 +68,9 @@ class ScanPause(
 
     /** 一次「5 GHz 直连」投屏开始了（[id] 是这次连接的编号）。设置关着时什么都不做。 */
     fun sessionStarted(id: Int) = worker.execute {
-        if (!enabled()) return@execute
+        val on = enabled()
+        log("投屏开始 id=$id 暂停扫描开关=$on")
+        if (!on) return@execute
         owner = id
         cancelRetries()
         val hadPending = journal.pending
@@ -80,11 +83,12 @@ class ScanPause(
             else -> {
                 // 什么都没改；之前留下的待恢复记号保留。
                 if (!hadPending) journal.pending = false
+                if (result == AdbSwitchResult.NOT_APPROVED || result == AdbSwitchResult.ADB_OFF) guide()
                 log("没能暂停车机 WiFi 扫描：$result")
             }
         }
         // 跑的这几秒里连接要是结束了，[sessionEnded] 排在后面，会接着恢复。
-        update(if (journal.pending) Phase.PAUSED else Phase.IDLE, result)
+        update(if (result == AdbSwitchResult.DONE) Phase.PAUSED else Phase.IDLE, result)
     }
 
     /** 这次投屏结束（不管是不是直连、有没有暂停过都可以调）：暂停过就恢复。 */
