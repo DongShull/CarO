@@ -6,6 +6,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
 import android.os.SystemClock
 import org.caro.receiver.core.common.adb.AdbClient
 import org.caro.receiver.platform.log.Log
@@ -24,8 +27,6 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 
 /**
  * 比亚迪车机原生来电浮窗屏蔽控制器（HiCar + CarPlay 通用；比亚迪车机默认开启）：
@@ -52,7 +53,7 @@ internal class BydCallPopupController(context: Context) {
     private val worker = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "CarO-BydCallPopup").apply { isDaemon = true }
     }
-    /** 独立非阻塞调度线程：专门执行 `com.hicar.action.CALL_STATE` 补发脉冲，绝不被 [runLease] 的 ADB 长连接阻塞。 */
+    /** 注册监听和处理 HFP 切换，避免被 [runLease] 的 ADB 长连接阻塞。 */
     private val signalWorker = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "CarO-BydCallPopup-Signal").apply { isDaemon = true }
     }
@@ -74,7 +75,7 @@ internal class BydCallPopupController(context: Context) {
     private var leased = false
     private var activeSocket: Socket? = null
     private var hiCarCallSignaled = false
-    private val hiCarCallFollowups = ArrayList<ScheduledFuture<*>>()
+    private val hiCarCallFollowups = ArrayList<Runnable>()
     private var lastSignalSentAtMs = 0L
     private var hiCarSessionOwner: Any? = null
     private var hiCarSessionMac: String? = null
@@ -99,19 +100,19 @@ internal class BydCallPopupController(context: Context) {
         }
     }
 
+    // 原车在 Dialog.show 前发通知。投屏主线程繁忙时也要及时处理这条广播。
+    private val popupHandler by lazy {
+        val thread = HandlerThread("CarO-CallWindow", Process.THREAD_PRIORITY_DISPLAY)
+        thread.start()
+        Handler(thread.looper)
+    }
+
     private val popupWatcher = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
-            if (!settings.hideBydCallPopup) return
-            val active = synchronized(gate) { owner != null }
-            if (!active) return
-            if (action == ACTION_HFP_CLIENT_CALL_CHANGED && isHfpCallTerminated(intent)) {
-                Log.i(TAG, "收到 HFP 通话结束广播（CALL_STATE_TERMINATED），忽略弹窗销毁触发")
-                return
-            }
-            val urgent = action == ACTION_BYD_CLOSE_SPLIT_SCREEN_DIALOG
-            Log.i(TAG, "捕获比亚迪原生通话弹窗触发广播（$action），立即触发原厂 HiCar 销毁链路")
-            onHiCarCallState(true, source = action, forceImmediate = urgent)
+            if (action != ACTION_BYD_CLOSE_SPLIT_SCREEN_DIALOG && action != ACTION_HFP_CLIENT_CALL_CHANGED) return
+            if (action == ACTION_HFP_CLIENT_CALL_CHANGED && isHfpCallTerminated(intent)) return
+            onHiCarCallState(true, source = action, forceImmediate = true)
         }
     }
 
@@ -231,46 +232,45 @@ internal class BydCallPopupController(context: Context) {
     /**
      * 联动比亚迪原生 `com.byd.bluetoothcall` 的 HiCar 通话广播（`BluetoothCallService$3` 原厂接收，无需额外权限）：
      * - [active]=true 时通知原车电话立即调用 `setHicarUI(true) -> destroyUI()` 销毁 `PhoneCallDialog`/`PhoneCallFloatScreen`，
-     *   并在独立的非阻塞 [signalWorker] 上按 +150ms / +450ms 补发兜底滞后到达的 HFP 呼叫事件；
+     *   在独立线程补发，覆盖原车窗口尚未完成注册的情况；
      * - [forceImmediate]=true 时跳过节流（如捕获到 `PhoneCallDialog.show()` 发出的 `CLOSE_SPLIT_SCREEN_DIALOG`），
-     *   确保首帧绘制前即销毁弹窗；
+     *   尽量在首帧绘制前销毁弹窗；
      * - [active]=false 时仅在先前发过激活态的情况下复位为 `"0"`，绝不遗留脏状态。
      */
     fun onHiCarCallState(active: Boolean, source: String = "HiCar", forceImmediate: Boolean = false) {
         if (!isDeviceCandidate()) return
-        if (active && !settings.hideBydCallPopup) return
-        val shouldBroadcast = synchronized(gate) {
-            cancelFollowupsLocked()
-            if (active) {
-                hiCarCallSignaled = true
-                val now = SystemClock.elapsedRealtime()
-                val emitNow = forceImmediate || now - lastSignalSentAtMs >= SIGNAL_DEBOUNCE_MS
-                if (emitNow) lastSignalSentAtMs = now
-                for (delayMs in HICAR_CALL_FOLLOWUP_DELAYS_MS) {
-                    hiCarCallFollowups += signalWorker.schedule(
-                        {
-                            val stillActive = synchronized(gate) { hiCarCallSignaled && settings.hideBydCallPopup }
-                            if (stillActive) sendHiCarCallStateBroadcast(active = true, tagSuffix = "补发+${delayMs}ms/$source")
-                        },
-                        delayMs,
-                        TimeUnit.MILLISECONDS,
-                    )
-                }
-                emitNow
-            } else {
-                val wasSignaled = hiCarCallSignaled
+        synchronized(gate) {
+            if (active && (owner == null || !settings.hideBydCallPopup)) return
+            if (!active) {
+                cancelFollowupsLocked()
+                if (hiCarCallSignaled) sendHiCarCallStateBroadcast(false, "复位/$source")
                 hiCarCallSignaled = false
                 lastSignalSentAtMs = 0L
-                wasSignaled
+                return
             }
-        }
-        if (shouldBroadcast) {
-            sendHiCarCallStateBroadcast(active = active, tagSuffix = "即时/$source")
+            val now = SystemClock.elapsedRealtime()
+            if (!shouldSignalPopup(forceImmediate, hiCarCallSignaled, now - lastSignalSentAtMs)) return
+            hiCarCallSignaled = true
+            lastSignalSentAtMs = now
+            sendHiCarCallStateBroadcast(true, "即时/$source")
+            cancelFollowupsLocked()
+            val session = generation
+            for (delayMs in popupRetryDelays(forceImmediate)) {
+                val task = Runnable {
+                    synchronized(gate) {
+                        if (session == generation && owner != null && hiCarCallSignaled && settings.hideBydCallPopup) {
+                            sendHiCarCallStateBroadcast(true, "补发+${delayMs}ms/$source")
+                        }
+                    }
+                }
+                popupHandler.postDelayed(task, delayMs)
+                hiCarCallFollowups += task
+            }
         }
     }
 
     private fun cancelFollowupsLocked() {
-        for (task in hiCarCallFollowups) task.cancel(false)
+        for (task in hiCarCallFollowups) popupHandler.removeCallbacks(task)
         hiCarCallFollowups.clear()
     }
 
@@ -284,14 +284,15 @@ internal class BydCallPopupController(context: Context) {
         if (popupWatcherRegistered == wantActive) return
         if (wantActive) {
             val filter = IntentFilter().apply {
+                priority = IntentFilter.SYSTEM_HIGH_PRIORITY - 1
                 addAction(ACTION_BYD_CLOSE_SPLIT_SCREEN_DIALOG)
                 addAction(ACTION_HFP_CLIENT_CALL_CHANGED)
             }
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    app.registerReceiver(popupWatcher, filter, Context.RECEIVER_EXPORTED)
+                    app.registerReceiver(popupWatcher, filter, null, popupHandler, Context.RECEIVER_EXPORTED)
                 } else {
-                    app.registerReceiver(popupWatcher, filter)
+                    app.registerReceiver(popupWatcher, filter, null, popupHandler)
                 }
                 popupWatcherRegistered = true
                 Log.i(TAG, "已开启比亚迪通话弹窗实时监听（CLOSE_SPLIT_SCREEN_DIALOG / HFP CALL_CHANGED）")
@@ -308,7 +309,7 @@ internal class BydCallPopupController(context: Context) {
     private fun sendHiCarCallStateBroadcast(active: Boolean, tagSuffix: String) {
         runCatching {
             app.sendBroadcast(buildHiCarCallStateIntent(active))
-            Log.i(TAG, "已同步比亚迪原生电话 HiCar 通话态($tagSuffix)：$EXTRA_HICAR_CALLSTATE=${if (active) "1" else "0"}")
+            Log.i(TAG, "已发送比亚迪原生电话 HiCar 通话态($tagSuffix)：$EXTRA_HICAR_CALLSTATE=${if (active) "1" else "0"}")
         }.onFailure { e ->
             Log.w(TAG, "发送比亚迪 HiCar 通话态广播失败：${e.javaClass.simpleName}：${e.message}")
         }
@@ -645,7 +646,12 @@ internal class BydCallPopupController(context: Context) {
         internal const val ACTION_HFP_CLIENT_CALL_CHANGED = "android.bluetooth.headsetclient.profile.action.CALL_CHANGED"
         private const val EXTRA_HFP_CLIENT_CALL = "android.bluetooth.headsetclient.extra.CALL"
         internal const val HFP_CALL_STATE_TERMINATED = 7
-        private val HICAR_CALL_FOLLOWUP_DELAYS_MS = longArrayOf(150L, 450L)
+        internal fun shouldSignalPopup(urgent: Boolean, signaled: Boolean, elapsedMs: Long) =
+            urgent || !signaled || elapsedMs >= SIGNAL_DEBOUNCE_MS
+
+        internal fun popupRetryDelays(urgent: Boolean) =
+            if (urgent) listOf(8L, 32L, 150L, 450L) else listOf(150L, 450L)
+
         private const val SIGNAL_DEBOUNCE_MS = 80L
         private const val LOCALHOST = "127.0.0.1"
         private const val PORT = 5555
@@ -661,6 +667,7 @@ internal class BydCallPopupController(context: Context) {
         fun buildHiCarCallStateIntent(active: Boolean): Intent =
             Intent(ACTION_HICAR_CALL_STATE)
                 .setPackage(BydCallPopupTool.PACKAGE)
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND or Intent.FLAG_RECEIVER_REGISTERED_ONLY)
                 .putExtra(EXTRA_HICAR_CALLSTATE, if (active) "1" else "0")
 
         /**
