@@ -3440,7 +3440,7 @@ class WirelessController(
                 runCatching { current.bridge.requestVideoBitrate(targetBitrate) }
                     .onFailure { Log.w(TAG, "HiSight 请求码率失败 ${it.javaClass.simpleName}") }
                     .getOrElse { emptyList() }
-                    .also { Log.i(TAG, "[$attemptId] HiSight 请求=$targetBitrate bps 输出动作数=${it.size}") }
+                    .also { Log.i(TAG, "[$attemptId] HiSight 请求=$targetBitrate bps 请求前窗口实收=${stats.inputBitrateBps}bps 输出动作数=${it.size}") }
             }
             reportCodecBlockingIfNeeded(current, stats, decision, targetBitrate)
         }

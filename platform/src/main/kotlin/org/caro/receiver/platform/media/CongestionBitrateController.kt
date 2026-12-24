@@ -29,6 +29,7 @@ class CongestionBitrateController(
     private var lastRestoreAtMs: Long = Long.MIN_VALUE / 2
     private var healthySinceMs: Long = -1L
     private var startedAt: Long? = null
+    private var graceUsed = false
     private var jitterWindows = 0
 
     /** 一次评估的结果。 */
@@ -62,7 +63,8 @@ class CongestionBitrateController(
             jitterWindows = 0
             return Decision(null, reason = "前台重放，跳过拥塞采样")
         }
-        jitterWindows = if (nowMillis - start >= 500 && maxArrivalJitterMs >= JITTER_THRESHOLD_MS) jitterWindows + 1 else 0
+        val still = inputFps in 0f..3f && waitingForInput == 0
+        jitterWindows = if (!still && nowMillis - start >= 500 && maxArrivalJitterMs >= JITTER_THRESHOLD_MS) jitterWindows + 1 else 0
         val congested = (nowMillis - start >= 500 && waitingForInput >= 4) || jitterWindows >= JITTER_REQUIRED_WINDOWS
 
         if (congested) {
@@ -89,12 +91,13 @@ class CongestionBitrateController(
         }
 
         // 未拥塞：如果之前降过码率，且输入帧率健康无积压，尽快恢复满码率。
-        if (currentBitrateBps < fullBitrateBps && maxArrivalJitterMs < 150f && waitingForInput == 0) {
+        if (currentBitrateBps < fullBitrateBps && (still || maxArrivalJitterMs < 150f) && waitingForInput == 0) {
+            graceUsed = false
             if (healthySinceMs < 0L) {
                 healthySinceMs = nowMillis
             }
             if (nowMillis - healthySinceMs >= restoreHoldMs) {
-                currentBitrateBps = (currentBitrateBps + fullBitrateBps / 5).coerceAtMost(fullBitrateBps)
+                currentBitrateBps = (currentBitrateBps + fullBitrateBps / 4).coerceAtMost(fullBitrateBps)
                 lastChangeAtMs = nowMillis
                 lastRestoreAtMs = nowMillis
                 jitterWindows = 0
@@ -105,6 +108,8 @@ class CongestionBitrateController(
                     reason = "投屏流恢复稳定（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps），逐步恢复码率 ${currentBitrateBps / 1000} kbps",
                 )
             }
+        } else if (healthySinceMs >= 0 && waitingForInput == 0 && !graceUsed) {
+            graceUsed = true
         } else {
             healthySinceMs = -1L
         }

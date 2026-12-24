@@ -46,9 +46,9 @@ class CongestionBitrateControllerTest {
         // 流恢复健康：首个健康样本起计时，保持 1s 后仅恢复一级
         assertNull(c.onStats(30f, 0, 10f, nowMillis = 17_000L).targetBitrateBps)
         val restored = c.onStats(30f, 0, 10f, nowMillis = 18_000L)
-        assertEquals(6_000_000, restored.targetBitrateBps)
+        assertEquals(6_500_000, restored.targetBitrateBps)
         assertTrue(restored.restored)
-        assertEquals(6_000_000, c.currentBitrateBps)
+        assertEquals(6_500_000, c.currentBitrateBps)
     }
 
     @Test
@@ -68,8 +68,18 @@ class CongestionBitrateControllerTest {
 
         assertNull(c.onStats(24f, 0, 5f, nowMillis = 3_000L).targetBitrateBps)
         val restored = c.onStats(24f, 0, 5f, nowMillis = 4_000L)
-        assertEquals(8_100_000, restored.targetBitrateBps)
+        assertEquals(8_550_000, restored.targetBitrateBps)
         assertTrue(restored.restored)
+    }
+
+    @Test
+    fun isolatedJitterKeepsRecoveryAndIdleGapsAreExempt() {
+        val c = CongestionBitrateController()
+        repeat(3) { assertNull(c.onStats(2f, 0, 900f, it * 1000L).targetBitrateBps) }
+        c.onStats(30f, 5, 10f, 3000)
+        c.onStats(30f, 0, 10f, 4000)
+        c.onStats(30f, 0, 250f, 5000)
+        assertTrue(c.onStats(30f, 0, 10f, 6000).restored)
     }
 
     @Test
@@ -111,11 +121,11 @@ class CongestionBitrateControllerTest {
         assertEquals(6_300_000, c.onStats(0f, 4, -1f, 1_000L).targetBitrateBps)
         assertNull(c.onStats(30f, 0, 10f, 3_000L).targetBitrateBps)
         val restored = c.onStats(30f, 0, 10f, 4_000L)
-        assertEquals(8_100_000, restored.targetBitrateBps)
+        assertEquals(8_550_000, restored.targetBitrateBps)
         assertTrue(restored.restored)
         // 恢复后 3 秒冷却期内即使再次拥塞也保持当前码率，避免来回振荡。
         assertNull(c.onStats(0f, 4, -1f, 5_000L).targetBitrateBps)
         assertNull(c.onStats(0f, 4, -1f, 6_999L).targetBitrateBps)
-        assertEquals(6_480_000, c.onStats(0f, 4, -1f, 7_000L).targetBitrateBps)
+        assertEquals(6_840_000, c.onStats(0f, 4, -1f, 7_000L).targetBitrateBps)
     }
 }
