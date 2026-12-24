@@ -911,6 +911,16 @@ class WirelessController(
         if (!WirelessNetworkPlan.hotspotSupported(Build.VERSION.SDK_INT)) {
             return blocked(kind, WirelessNotice.HotspotUnsupported, AutoHold.HOTSPOT_UNSUPPORTED)
         }
+        val wifi = WifiStatus.read(app)
+        val requestedMode = modeOverride ?: wirelessPrefs.wirelessMode
+        val selectedMode = WirelessPreferences.startMode(requestedMode, wifi.wifiEnabled)
+        if (selectedMode != requestedMode) {
+            val hint = "WiFi 已关闭，本次改用车机热点。使用直连请先打开 WiFi"
+            Log.i(TAG, hint)
+            if (kind == Kind.MANUAL || manualReconnect) {
+                android.widget.Toast.makeText(app, hint, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
         val identity = when (val loaded = IdentityLoader.load(app)) {
             is IdentityLoader.Result.Loaded -> loaded.assets
             IdentityLoader.Result.Missing -> return blocked(kind, WirelessNotice.IdentityMissing, AutoHold.IDENTITY_MISSING)
@@ -941,7 +951,6 @@ class WirelessController(
         if (BluetoothStatus.state(adapter) != BluetoothStatus.State.ON) {
             return blocked(kind, WirelessNotice.BluetoothOff, AutoHold.BLUETOOTH_OFF)
         }
-        val wifi = WifiStatus.read(app)
         val missing = WirelessPermissions.missing(Build.VERSION.SDK_INT) { granted(it) }
         if (missing.isNotEmpty()) {
             return blocked(kind, WirelessNotice.PermissionsDenied(missing, permanently = false), AutoHold.PERMISSIONS_MISSING)
@@ -979,7 +988,6 @@ class WirelessController(
         if (kind == Kind.AUTO && beacon == null) {
             return blocked(kind, WirelessNotice.StartFailed("发不了 BLE 广播"), AutoHold.ADVERTISING_UNSUPPORTED)
         }
-        val selectedMode = modeOverride ?: wirelessPrefs.wirelessMode
         val fallbackQueue = if (modeOverride != null) fallbackRemaining else WirelessPreferences.fallbackModesAfter(selectedMode)
         val useCarHotspot = selectedMode == WirelessMode.CAR_HOTSPOT
         val carHotspotBand = wirelessPrefs.carHotspotBand
@@ -2121,6 +2129,9 @@ class WirelessController(
                     pinRecoveryStarted = null
                 }
                 retryGuard.onAuthenticated()
+                if (event.mode == org.caro.receiver.core.auth.AuthMode.TRUSTED_RECONNECT) {
+                    current.phoneAddress?.let { wirelessPrefs.rememberPhone(it, current.sessionTrust.sessionPeer) }
+                }
             }
             is SessionEvent.VideoStarted -> {
                 current.projected = true
@@ -2156,7 +2167,7 @@ class WirelessController(
                 }
                 scanPause?.sessionStarted(current.id)
                 current.phoneAddress?.let { address ->
-                    if (wirelessPrefs.rememberPhone(address, current.sessionTrust.sessionPeer)) Log.i(TAG, "记下连成功的手机（${(address ?: "(无)")}），之后会自动连它")
+                    if (wirelessPrefs.rememberPhone(address, current.sessionTrust.sessionPeer)) Log.i(TAG, "记下连成功的手机，之后会自动连它")
                 }
             }
             is SessionEvent.VideoNegotiated -> {

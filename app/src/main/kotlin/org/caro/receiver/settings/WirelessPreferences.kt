@@ -190,6 +190,10 @@ class WirelessPreferences(context: Context) {
         const val MAX_REPUBLISH_SECONDS = 3600
 
         /** 当前方式失败后的自动回退顺序：5 GHz 直连 → 车机开热点 → 车机自带热点。 */
+        // 直连依赖 WiFi 客户端，两个热点模式可以在客户端关闭时启动。
+        fun startMode(mode: WirelessMode, wifiEnabled: Boolean): WirelessMode =
+            if (!wifiEnabled && mode == WirelessMode.DIRECT) WirelessMode.CAR_HOTSPOT else mode
+
         fun fallbackModesAfter(mode: WirelessMode): List<WirelessMode> = when (mode) {
             WirelessMode.DIRECT -> listOf(WirelessMode.CAR_HOTSPOT, WirelessMode.LOCAL_HOTSPOT)
             WirelessMode.LOCAL_HOTSPOT -> emptyList()

@@ -4,6 +4,14 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class WirelessModeTest {
+    @Test fun onlyDirectSwitchesToCarHotspotWhenWifiOff() {
+        for (mode in WirelessMode.values()) {
+            assertEquals(mode, WirelessPreferences.startMode(mode, true))
+            val expected = if (mode == WirelessMode.DIRECT) WirelessMode.CAR_HOTSPOT else mode
+            assertEquals(expected, WirelessPreferences.startMode(mode, false))
+        }
+    }
+
     @Test
     fun fallbackChainIsDirectThenCarHotspotThenLocalHotspot() {
         assertEquals(
