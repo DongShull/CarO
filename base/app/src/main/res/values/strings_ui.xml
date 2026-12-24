@@ -27,7 +27,6 @@
     <string name="settings_group_car_integration">车机联动</string>
     <string name="settings_group_advanced">高级与诊断</string>
     <string name="settings_group_automation">自动化</string>
-    <string name="settings_group_byd">比亚迪功能</string>
     <string name="settings_group_hicar_spec">华为 HiCar 规范</string>
     <string name="settings_subtitle_hicar_spec">官方接口热插拔通断与实时链路监控</string>
     <string name="settings_subtitle_display_audio">投屏清晰度、缩放、全屏与车机扬声器、麦克风</string>
@@ -109,7 +108,6 @@
     <string name="settings_subtitle_connection">无线网络方式、蓝牙地址与数据线优先策略</string>
     <string name="settings_subtitle_startup">车机开机自启、后台放行与自动回连设置</string>
     <string name="settings_subtitle_automation">蓝牙自动连手机、静默运行、开机自启与后台放行</string>
-    <string name="settings_subtitle_byd">原车仪表歌名、投屏停用高德、来电浮窗屏蔽等车机深度增强</string>
     <string name="settings_auth_banner_title">存在待完成的系统授权</string>
     <string name="settings_auth_banner_a11y_disabled">方向盘无障碍服务未开启，按键转发与蓝牙静默将不可用</string>
     <string name="settings_auth_banner_a11y_stale">方向盘无障碍处于假启用（未绑定），需在无障碍开关中关闭后重开</string>
@@ -121,7 +119,7 @@
     <string name="settings_subtitle_diagnostics">导出诊断报告与查看车机实时运行日志</string>
     <string name="settings_footer_brand">CarO · 开源车载投屏接收端</string>
     <string name="settings_footer_license">GPL-3.0 开源</string>
-    <string name="settings_footer_disclaimer">基于 GGBondLab/OpenHC 社区衍生 · 仅限个人学习与车机使用，与华为、比亚迪等品牌无关</string>
+    <string name="settings_footer_disclaimer">基于 GGBondLab/OpenHC 社区衍生 · 仅限个人学习与车机使用，与任何车企或手机厂商无关</string>
 
     <!-- 宿主机网络状态徽章 -->
     <string name="host_net_wifi">Wi-Fi</string>
@@ -177,8 +175,7 @@
     <string name="update_perm_action">去开启</string>
     <string name="update_perm_granted_hint">已允许本应用在车机上直接覆盖安装更新包。</string>
     <string name="update_perm_missing_hint">开启后可在应用内直接升级新版；若跳转到了「应用详情」，请拉到底部打开「安装未知应用」。</string>
-    <string name="update_perm_byd_hint">比亚迪车机系统不支持单独打开「安装未知应用」页面，下载完成后直接点「立即覆盖安装」即可拉起车机软件安装器。</string>
-    <string name="update_perm_open_failed">这台车机屏蔽了系统授权页，可直接点击下方「存到下载目录」并用比亚迪自带「文件管理」安装。</string>
+    <string name="update_perm_open_failed">这台车机屏蔽了系统授权页，可直接点击下方「存到下载目录」并用用户车机自带「文件管理」安装。</string>
     <string name="update_action_check">检查更新</string>
     <string name="update_action_download">下载并覆盖安装</string>
     <string name="update_action_install">立即覆盖安装</string>
@@ -192,10 +189,7 @@
     <string name="update_no_browser">车机未找到可用浏览器，请直接在应用内下载安装</string>
     <string name="update_no_file_manager">未找到可直达的文件管理器，请从桌面打开车机自带「文件管理」进入「%1$s」安装</string>
     <string name="update_install_failed">车机限制了应用内直装，已尝试导出安装包到「下载/CarO」目录，请用车机自带「文件管理」点击安装</string>
-    <string name="update_dialog_byd_tip">若比亚迪等车机拦截应用内直装，可先保存到系统「下载/CarO」目录，再打开车机自带「文件管理」点击安装。</string>
     <string name="update_dialog_exported_path">已导出到：%1$s</string>
-    <string name="settings_advanced_expand">展开高级选项</string>
-    <string name="settings_advanced_collapse">收起高级选项</string>
     <string name="settings_picture_advanced_title">画面高级设置</string>
     <string name="settings_picture_advanced_summary">帧率 %1$s · 上屏节拍 · 抖动缓冲 · 桌面图标</string>
     <string name="settings_connection_advanced_title">连接高级设置</string>
@@ -203,33 +197,6 @@
     <string name="settings_boot_permissions_title">系统权限与自启动</string>
     <string name="settings_boot_permissions_ready">悬浮窗等必需权限均已就绪，点击可展开查看或调整</string>
     <string name="settings_boot_permissions_badge_ready">已就绪</string>
-    <string name="settings_byd_call_popup_title">屏蔽比亚迪原生来电浮窗</string>
-    <string name="settings_byd_call_popup_summary">投屏与融合桌面前台期间隐藏车机原生来电弹窗（比亚迪默认开，HiCar / CarPlay 通用）</string>
-    <string name="settings_byd_call_popup_hint">在投屏画面或融合桌面处于前台时，通过本机网络 ADB 临时禁用 com.byd.bluetoothcall 的悬浮窗权限，并在 HiCar 通话时同步原厂 HiCar 通话态，避免原生来电浮窗盖住画面；退出前台、断开投屏或异常闪退后自动恢复原状。</string>
-    <string name="settings_byd_call_popup_confirm_text">开启后将复用本应用已授权的车机本机网络 ADB（127.0.0.1:5555），仅在投屏前台期间临时屏蔽比亚迪原生蓝牙电话（com.byd.bluetoothcall）的来电浮窗。\n\n• 仅修改该单个应用的悬浮窗权限，不影响接打电话和蓝牙回连；\n• 内置 10 秒心跳超时自动还原，应用异常退出时尝试恢复。\n\n请在弹出的车机调试授权框中勾选「一律允许」并点击「允许」。</string>
-    <string name="settings_byd_call_popup_ready">网络 ADB 检查通过，投屏前台时尝试屏蔽。</string>
-    <string name="settings_byd_call_popup_hidden">已回读悬浮窗权限为忽略，实际来电表现请在车机核实。</string>
-    <string name="settings_byd_call_popup_unsupported">这台车机系统版本低于 Android 10 或未安装比亚迪原生蓝牙电话组件，不支持此功能。</string>
-    <string name="settings_byd_song_title">比亚迪仪表盘显示当前歌名</string>
-    <string name="settings_byd_song_summary">尝试同步当前播放歌名与歌手至仪表多媒体卡片（HiCar / CarPlay 通用，需网络 ADB）</string>
-    <string name="settings_byd_song_hint">复用本应用已授权的本机网络 ADB 钥匙，在 HiCar 或 CarPlay 播放音乐时将歌名与歌手同步至比亚迪原车仪表盘；退出投屏自动清空，未授权时自动跳过。</string>
-    <string name="settings_byd_song_confirm_text">开启后将复用本应用已授权的车机本机网络 ADB（127.0.0.1:5555），在 HiCar 或 CarPlay 播放音乐时将当前歌名与歌手写入比亚迪原车仪表多媒体卡片。\n\n• 仅同步媒体标题与播放状态，不改动其他车机设置；\n• 若此前已在车机点过「一律允许」，无需重复授权。</string>
-    <string name="settings_byd_song_ready">网络 ADB 已连接。仪表能否显示取决于车型和固件，请播放音乐核实。</string>
-    <string name="settings_byd_amap_yield_title">投屏时停用车机高德</string>
-    <string name="settings_byd_amap_yield_summary">HiCar / CarPlay 认证就绪后尝试停用高德车机版，减少导航播报与资源抢占（需网络 ADB）</string>
-    <string name="settings_byd_amap_yield_hint">复用本应用本机网络 ADB（127.0.0.1:5555）执行 pm disable-user，仅作用于车机高德（com.autonavi.amapauto），严格保护原车「你好小迪」语音组件不作改动；若高德原本已停用则自动跳过，不会破坏原状态；未授权时静默跳过，绝不阻塞投屏。卸载或清除 CarO 应用数据前请先确认高德已恢复可用。</string>
-    <string name="settings_byd_amap_yield_currently_disabled">当前已由 CarO 临时停用：%1$s（退出投屏或关闭 CarO 时将自动恢复）</string>
-    <string name="settings_byd_amap_restore_title">投屏结束时恢复高德</string>
-    <string name="settings_byd_amap_restore_summary">投屏断开、应用被划掉或异常退出重启时自动恢复 CarO 停用的高德</string>
-    <string name="settings_byd_amap_manual_yield_title">手动停用车机高德</string>
-    <string name="settings_byd_amap_manual_yield_summary">立即尝试停用车机高德，退出投屏或点「恢复车机高德」可还原</string>
-    <string name="settings_byd_amap_manual_yield_hint">不需要开启投屏，立即通过本机网络 ADB 尝试停用车机高德（com.autonavi.amapauto）；仅影响高德，退出投屏或点「恢复车机高德」可还原。</string>
-    <string name="settings_byd_amap_manual_yield_btn">停用车机高德</string>
-    <string name="settings_byd_amap_manual_yielding">停用中…</string>
-    <string name="settings_byd_amap_manual_restore_title">手动恢复车机高德</string>
-    <string name="settings_byd_amap_manual_restore_summary">仅恢复由 CarO 停用的高德。手动停用后也可在这里恢复。</string>
-    <string name="settings_byd_amap_manual_restore_btn">恢复车机高德</string>
-    <string name="settings_byd_amap_manual_restoring">恢复中…</string>
     <string name="home_warning_details">待处理提示</string>
     <string name="home_warning_more">+%1$d</string>
     <string name="home_warning_count_title">提示（%1$d）</string>
@@ -285,5 +252,16 @@
     <string name="usb_approval_title">CarO USB 授权自动确认</string>
     <string name="usb_approval_description">仅在 CarO 请求手机 USB 访问后，检查系统对话框并确认本次访问。不处理 ADB 调试授权。</string>
     <string name="settings_brand_profile">品牌图标与名称</string>
-    <string name="settings_byd_song_unsupported">当前车机不支持仪表歌名显示</string>
+    <string name="update_dialog_manual_tip">若车机拦截应用内直装，可先保存到系统「下载/Caro」目录，再打开车机自带「文件管理」点击安装。</string>
+    <string name="settings_group_vehicle">车型设置</string>
+    <string name="settings_subtitle_vehicle">当前车型提供的设置项</string>
+    <string name="settings_boot_no_settings_page">这台车机上没有对应的系统设置页，请在车机的系统设置里手动找。</string>
+    <string name="settings_adb_checking">正在连车机的网络 ADB……车机弹出「允许调试吗」时，请勾选「一律允许」再点「允许」。</string>
+    <string name="settings_adb_adb_off">连不上车机的网络 ADB：请先在车机的开发者选项里打开网络 ADB（端口 5555），再关掉、打开这个开关重新检查。</string>
+    <string name="settings_adb_not_approved">车机没有授权：关掉、再打开这个开关，在车机弹出的框里勾选「一律允许」再点「允许」。</string>
+    <string name="settings_adb_tls_only">这台车机只支持加密的「无线调试」，这个功能用不了。</string>
+    <string name="settings_scan_pause_denied">车机系统不让改，这个功能用不了。</string>
+    <string name="settings_adb_failed">没有成功（超时或出错）。请导出诊断日志反馈。</string>
+    <string name="settings_adb_cancel">取消</string>
+    <string name="settings_adb_confirm">打开</string>
 </resources>

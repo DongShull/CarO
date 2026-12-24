@@ -207,12 +207,14 @@ internal object AppUpdater {
             false
         }
 
-    /** 是否为比亚迪 DiLink 车机（该系统对 ACTION_MANAGE_UNKNOWN_APP_SOURCES 会弹出「多媒体不支持这个操作」并直接退回）。 */
-    fun isBydHeadUnit(context: Context): Boolean {
-        val brand = "${Build.MANUFACTURER} ${Build.BRAND} ${Build.MODEL} ${Build.PRODUCT}".lowercase()
-        if ("byd" in brand || "dilink" in brand) return true
-        return org.caro.receiver.startup.BootStart.autostartGuideIntent(context) != null
-    }
+    /**
+     * 当前车型是否限制「安装未知应用」页（由车型 UI 插件按车型提供；未知/generic 设备走通用安卓流程）。
+     * 原 DiLink 逻辑（指纹关键字 + 自启引导入口）已收进车型模块，底座不再内置任何车型判断。
+     */
+    fun isRestrictedInstaller(context: Context): Boolean =
+        org.caro.receiver.vehicle.VehicleUi.plugin(context)
+            ?.installerUi(org.caro.receiver.vehicle.VehicleUi.host(context))
+            ?.restrictedInstaller == true
 
     /**
      * 打开本应用「允许安装未知应用」系统授权页的候选 Intent 链（与悬浮窗权限一致，不加 `FLAG_ACTIVITY_NEW_TASK`，
@@ -225,7 +227,7 @@ internal object AppUpdater {
         val pkgUri = Uri.fromParts("package", context.packageName, null)
         val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
         val security = Intent(Settings.ACTION_SECURITY_SETTINGS)
-        if (isBydHeadUnit(context)) {
+        if (isRestrictedInstaller(context)) {
             return listOf(appDetails, security)
         }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

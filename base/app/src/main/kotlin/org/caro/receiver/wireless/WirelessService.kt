@@ -95,7 +95,7 @@ class WirelessService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        (application as? CaroApp)?.restoreBydYieldOnExit("无线服务/应用从最近任务划掉")
+        (application as? CaroApp)?.restoreVehicleYieldOnExit("无线服务/应用从最近任务划掉")
         super.onTaskRemoved(rootIntent)
     }
 
@@ -104,7 +104,7 @@ class WirelessService : Service() {
         controller.removeHostListener(listener)
         if (inForeground) controller.serviceInForeground = false
         if (!leaving) controller.onServiceDestroyed()
-        (application as? CaroApp)?.restoreBydYieldOnExit("无线投屏服务销毁")
+        (application as? CaroApp)?.restoreVehicleYieldOnExit("无线投屏服务销毁")
         // 投屏会话断开：自动全量日志上报补一次增量（有网且配置正确才动，无网继续本地积攒）。
         org.caro.receiver.diagnostics.AutoLogUploader.requestDrain(applicationContext, "无线会话断开")
         stationSnapshot("无线服务结束")

@@ -1070,23 +1070,26 @@ private fun FusionMessage531Dialog(
                 modifier = Modifier.weight(1f),
             )
         }
-        if (!item.mainText.isNullOrBlank()) {
+        val mainText = item.mainText
+        if (!mainText.isNullOrBlank()) {
             Text(
-                text = item.mainText,
+                text = mainText,
                 style = UiType.rowTitle(compact),
                 color = Palette.Text,
             )
         }
-        if (!item.subText.isNullOrBlank()) {
+        val subText = item.subText
+        if (!subText.isNullOrBlank()) {
             Text(
-                text = item.subText,
+                text = subText,
                 style = UiType.hint,
                 color = Palette.Text2,
             )
         }
-        if (!item.optText.isNullOrBlank()) {
+        val optText = item.optText
+        if (!optText.isNullOrBlank()) {
             Text(
-                text = item.optText,
+                text = optText,
                 style = UiType.footer(compact),
                 color = Palette.Muted,
             )

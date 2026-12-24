@@ -3,7 +3,6 @@ package org.caro.receiver.byd
 import android.content.Context
 import android.net.Uri
 import org.caro.receiver.platform.log.Log
-import org.caro.receiver.platform.log.BydResults
 
 object BydDeviceProbe {
     private const val TAG = "CarO-BydProbe"

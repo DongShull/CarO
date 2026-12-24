@@ -77,17 +77,3 @@ internal fun ScanPauseSetting() {
     }
 }
 
-/** 用到车机网络 ADB 的功能打开前的确认：用途、要车主自己做的事、风险。点框外不关，免得误触。 */
-@Composable
-internal fun AdbConfirmDialog(title: String, text: String, onCancel: () -> Unit, onConfirm: () -> Unit) {
-    DialogCard(
-        title = title,
-        onDismiss = onCancel,
-        buttons = {
-            ActionButton(stringResource(R.string.settings_adb_cancel), onClick = onCancel)
-            ActionButton(stringResource(R.string.settings_adb_confirm), onClick = onConfirm, kind = ActionKind.PRIMARY)
-        },
-    ) {
-        DialogText(text)
-    }
-}

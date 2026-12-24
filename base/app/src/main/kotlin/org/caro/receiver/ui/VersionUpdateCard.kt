@@ -1,4 +1,5 @@
 package org.caro.receiver.ui
+import org.caro.receiver.vehicle.rememberVehicleUiHost
 
 import android.content.ActivityNotFoundException
 import android.os.Build
@@ -52,6 +53,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import org.caro.receiver.BuildConfig
 import org.caro.receiver.R
+import org.caro.receiver.vehicle.VehicleUi
 import org.caro.receiver.SystemIntents
 import org.caro.receiver.net.HostNetworkMonitor
 import org.caro.receiver.update.AppUpdateLogic
@@ -273,7 +275,11 @@ private fun VersionUpdateDialog(
     val selectedChannel by AppUpdater.channel.collectAsState()
     val compact = LocalCompact.current
     var canInstall by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
-    val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
+    val host = rememberVehicleUiHost()
+    val installerUi = remember(host) {
+        VehicleUi.pluginFor(host.vehicle.identity.id)?.installerUi(host)
+    }
+    val restrictedInstaller = installerUi?.restrictedInstaller == true
     val installPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         canInstall = AppUpdater.canInstallPackages(context)
         val ready = AppUpdater.state.value as? UpdateState.ReadyToInstall
@@ -474,21 +480,20 @@ private fun VersionUpdateDialog(
                         )
                     }
                     Text(
-                        text = stringResource(
-                            when {
-                                canInstall -> R.string.update_perm_granted_hint
-                                isByd -> R.string.update_perm_byd_hint
-                                else -> R.string.update_perm_missing_hint
-                            },
-                        ),
+                        text = when {
+                            canInstall -> stringResource(R.string.update_perm_granted_hint)
+                            restrictedInstaller -> installerUi?.permissionHint
+                                ?: stringResource(R.string.update_perm_missing_hint)
+                            else -> stringResource(R.string.update_perm_missing_hint)
+                        },
                         style = UiType.footer(compact),
-                        color = if (canInstall || isByd) Palette.Muted else Palette.Warn,
+                        color = if (canInstall || restrictedInstaller) Palette.Muted else Palette.Warn,
                     )
                 }
                 if (!canInstall) {
                     ActionButton(
-                        text = stringResource(if (isByd) R.string.settings_boot_open_app_settings else R.string.update_perm_action),
-                        kind = if (isByd) ActionKind.NORMAL else ActionKind.PRIMARY,
+                        text = stringResource(if (restrictedInstaller) R.string.settings_boot_open_app_settings else R.string.update_perm_action),
+                        kind = if (restrictedInstaller) ActionKind.NORMAL else ActionKind.PRIMARY,
                         onClick = { openUnknownSources() },
                     )
                 }
@@ -581,7 +586,7 @@ private fun VersionUpdateDialog(
                     text = if (exportedPath != null) {
                         stringResource(R.string.update_dialog_exported_path, exportedPath)
                     } else {
-                        stringResource(R.string.update_dialog_byd_tip)
+                        installerUi?.dialogTip ?: stringResource(R.string.update_dialog_manual_tip)
                     },
                     style = UiType.footer(compact),
                     color = if (exportedPath != null) Palette.Positive else Palette.Text2,

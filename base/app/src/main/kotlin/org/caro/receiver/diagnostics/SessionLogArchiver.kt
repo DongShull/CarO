@@ -431,7 +431,7 @@ internal object SessionLogArchiver {
     }
 
     private fun pruneOldFiles(dir: File, keepMax: Int) {
-        val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: return
+        val files = dir.listFiles()?.filter { it.isFile }?.sortedWith(compareBy<File> { it.lastModified() }.reversed()) ?: return
         if (files.size <= keepMax) return
         for (old in files.drop(keepMax)) {
             runCatching { old.delete() }

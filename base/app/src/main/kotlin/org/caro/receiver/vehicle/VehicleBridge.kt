@@ -10,6 +10,7 @@ import org.caro.receiver.vehicle.api.MirrorFrameSpec
 import org.caro.receiver.vehicle.api.SystemEntry
 import org.caro.receiver.vehicle.api.Vehicle
 import org.caro.receiver.vehicle.api.VehicleDisplay
+import org.caro.receiver.vehicle.api.VehicleIdentityProvider
 import org.caro.receiver.vehicle.api.VehicleLifecycle
 import org.caro.receiver.vehicle.api.VehicleInsets
 import org.caro.receiver.vehicle.api.VehicleOutputs
@@ -148,6 +149,10 @@ internal object VehicleBridge {
     ) {
         signals(context)?.onVehicleData(module, type, data, label, reply)
     }
+
+    /** 当前车型的身份分类标签（只用于上报目录/日志头；缺失或异常时返回 null，由调用方退回 generic）。 */
+    fun identityProvider(context: Context): VehicleIdentityProvider? =
+        VehicleRuntime.current(context).identityProvider
 
     /** 当前车型（只读，供需要整只车型对象的地方用）。 */
     fun vehicle(context: Context): Vehicle = VehicleRuntime.current(context)

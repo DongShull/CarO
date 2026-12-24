@@ -1,7 +1,6 @@
 package org.caro.receiver.byd
 
 import android.content.Context
-import org.caro.receiver.platform.log.BydResults
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock

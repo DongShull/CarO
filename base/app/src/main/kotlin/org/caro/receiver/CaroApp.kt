@@ -104,7 +104,22 @@ class CaroApp : Application() {
     private val scanPauseLazy = lazy { createScanPause(this) }
     private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
     private val hostHotspotProvisionerLazy = lazy { HostHotspotProvisioner(this) }
-    private val mirrorOverlayLazy = lazy { MirrorOverlayWindow(this) }
+    private val mirrorOverlayLazy = lazy {
+        MirrorOverlayWindow(
+            app = this,
+            frameSpecProvider = { org.caro.receiver.vehicle.VehicleBridge.mirrorFrame(this) },
+            videoHostFactory = { ctx -> org.caro.receiver.projection.ProjectionView(ctx) },
+            openMainApp = { ctx ->
+                ctx.startActivity(Intent(ctx, MainActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                    )
+                })
+            },
+        )
+    }
 
     /** 「连接时暂停车机 WiFi 扫描」（可选，默认关）。 */
     internal val scanPause: ScanPause by scanPauseLazy
@@ -185,7 +200,7 @@ class CaroApp : Application() {
     }
 
     /** 应用关闭、从最近任务划掉或投屏服务销毁时的车机高德强还原兜底。 */
-    internal fun restoreBydYieldOnExit(reason: String, forceIgnoreActive: Boolean = false) {
+    internal fun restoreVehicleYieldOnExit(reason: String, forceIgnoreActive: Boolean = false) {
         if (forceIgnoreActive || !hasAnyProjectionActive()) {
             mirrorOverlayIfCreated?.dismiss("退出兜底:$reason")
         }
@@ -317,9 +332,6 @@ class CaroApp : Application() {
                     if (removed) migration.edit().putBoolean("removed_multi_device", true).apply()
                 }
                 org.caro.receiver.audio.VolumeChangeLogger.start(this)
-                org.caro.receiver.byd.BydBroadcastProbe.register(this, org.caro.receiver.byd.BydDeviceProbe.NAV)
-                org.caro.receiver.byd.BydBroadcastProbe.register(this, "byd.intent.action.MEDIA_BUTTON")
-                org.caro.receiver.byd.BydBroadcastProbe.register(this, "byd.intent.action.MEDIA_MODE")
                 // 「补全手机蓝牙配对」上次没改回去的车机蓝牙名称（进程中途没了）：现在改回去，蓝牙关着就等它打开。
                 LePairingNames.restoreIfNeeded(this, "应用启动")
                 recoverAdbSwitchesIfNeeded("应用启动")
@@ -327,7 +339,10 @@ class CaroApp : Application() {
                 logStartupSnapshot(identityLoaded, reg)
                 // 车型判定日志锚点（三层重构前后对照用）：选了谁、依据是指纹还是设置，只此一行，不记任何身份信息。
                 org.caro.receiver.vehicle.VehicleRuntime.logChoice(this)
-                org.caro.receiver.byd.BydBootRepairController.checkAccess(this, false)
+                // 当前车型自己的启动后预热（广播/设备探针等）：由车型 UI 插件提供，底座不点名车型。
+                runCatching { org.caro.receiver.vehicle.VehicleUi.plugin(this)?.onAppStart(this) }
+                // 车机身份码：启动记原料层级（不记值）、长短 ID 与车型类；不依赖车型层即可算出，放 L2 不拖首连。
+                runCatching { org.caro.receiver.identity.DeviceIdentity.logStartup(this) }
                 // 无障碍假绑定自愈（WRITE_SECURE_SETTINGS 通道）：启动 5 秒后对账一次，等系统绑定窗口。
                 Handler(Looper.getMainLooper()).postDelayed({
                     org.caro.receiver.vehicle.VehicleBridge.accessibility(this)?.reconcile("启动")
@@ -339,9 +354,6 @@ class CaroApp : Application() {
                 }, 12_000L)
                 RootLogoStatus.check()
                 MediaKeys.probeLongPress()
-                org.caro.receiver.byd.BydDeviceProbe.bluetooth(this)
-                org.caro.receiver.byd.BydDeviceProbe.navigation(this)
-                org.caro.receiver.byd.BydDeviceProbe.listeners(this)
                 val l2Ms = (SystemClock.elapsedRealtime() - l2Start).coerceAtLeast(0L)
                 Log.i(TAG, "启动分级预热 L2 完成：耗时=${l2Ms}ms")
             } catch (t: Throwable) {

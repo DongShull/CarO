@@ -1,4 +1,5 @@
 package org.caro.receiver.ui
+import org.caro.receiver.vehicle.rememberVehicleUiHost
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -10,6 +11,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import org.caro.receiver.CaroApp
 import org.caro.receiver.R
+import org.caro.receiver.vehicle.VehicleUi
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.projection.HiCarProjectionBackend
 import org.caro.receiver.settings.AppSettings
@@ -96,7 +98,7 @@ internal fun ExtensionsSettingsSection() {
             }
             if (item.enabled && item.toggles.isNotEmpty()) {
                 val generalToggles = item.toggles.filter { it.group != org.caro.receiver.projection.api.ProjectionToggleOption.GROUP_VEHICLE }
-                val bydToggles = item.toggles.filter { it.group == org.caro.receiver.projection.api.ProjectionToggleOption.GROUP_VEHICLE }
+                val vehicleToggles = item.toggles.filter { it.group == org.caro.receiver.projection.api.ProjectionToggleOption.GROUP_VEHICLE }
                 if (generalToggles.isNotEmpty()) {
                     ExpandableAdvancedSection(
                         title = stringResource(R.string.extensions_general_group_title, item.protocol.displayName),
@@ -118,13 +120,17 @@ internal fun ExtensionsSettingsSection() {
                         }
                     }
                 }
-                if (bydToggles.isNotEmpty()) {
+                if (vehicleToggles.isNotEmpty()) {
+                    val host = rememberVehicleUiHost()
+                    val group = remember(host) {
+                        VehicleUi.pluginFor(host.vehicle.identity.id)?.extensionToggleGroup(host)
+                    }
                     ExpandableAdvancedSection(
-                        title = stringResource(R.string.extensions_byd_group_title),
-                        summary = stringResource(R.string.extensions_byd_group_summary),
+                        title = group?.title ?: stringResource(R.string.extensions_vehicle_group_title),
+                        summary = group?.summary ?: stringResource(R.string.extensions_vehicle_group_summary),
                         defaultExpanded = false,
                     ) {
-                        for (toggle in bydToggles) {
+                        for (toggle in vehicleToggles) {
                             SwitchRow(
                                 title = toggle.title,
                                 summary = toggle.summary,

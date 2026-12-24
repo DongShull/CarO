@@ -27,7 +27,11 @@ internal class CaroVehicleHost(context: Context) : VehicleHost {
         // 目前需要联动协议的只有「仪表歌名」：协议会话参数与 CarPlay 的同名开关都跟着它走（键名保持原值）。
         if (setting == VehicleSetting.CLUSTER_SONG) {
             (app as? org.caro.receiver.CaroApp)?.projectionRegistryIfCreated
-                ?.setExtensionFeatureToggle("carplay", "byd_cluster_song", enabled)
+                ?.setExtensionFeatureToggle(
+                    "carplay",
+                    org.caro.receiver.vehicle.VehicleUi.plugin(app)?.clusterSongToggleKey ?: "vehicle_cluster_song",
+                    enabled,
+                )
         }
     }
 }

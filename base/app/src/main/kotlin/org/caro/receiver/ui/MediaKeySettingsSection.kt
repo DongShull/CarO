@@ -1,4 +1,6 @@
 package org.caro.receiver.ui
+import org.caro.receiver.vehicle.VehicleUi
+import org.caro.receiver.vehicle.rememberVehicleUiHost
 
 import android.content.ClipData
 import android.content.Context
@@ -29,7 +31,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import org.caro.receiver.R
-import org.caro.receiver.byd.BydBootRepairController
 import org.caro.receiver.input.CaroWheelKeyService
 import org.caro.receiver.input.MediaKeys
 import org.caro.receiver.platform.media.WheelAction
@@ -97,9 +98,13 @@ internal fun MediaKeySettingsSection() {
         starGestures = starEnabled,
         customBindings = bindings,
     )
-    val matchedPreset = WheelKeyPreset.match(currentSnapshot)
-    val presetOptions = remember {
-        WheelKeyPreset.entries.map { preset ->
+    val host = rememberVehicleUiHost()
+    val wheelPresets = remember(host) {
+        WheelKeyPreset.all(VehicleUi.pluginFor(host.vehicle.identity.id)?.wheelPresets.orEmpty())
+    }
+    val matchedPreset = WheelKeyPreset.match(currentSnapshot, wheelPresets)
+    val presetOptions = remember(wheelPresets) {
+        wheelPresets.map { preset ->
             CardOption(
                 title = preset.title,
                 text = preset.summary,
@@ -153,11 +158,11 @@ internal fun MediaKeySettingsSection() {
             title = stringResource(R.string.settings_wheel_preset_title),
             summary = stringResource(R.string.settings_wheel_preset_summary),
             options = presetOptions,
-            selected = matchedPreset?.ordinal ?: -1,
+            selected = matchedPreset?.let { matched -> wheelPresets.indexOfFirst { it.id == matched.id } } ?: -1,
             note = matchedPreset?.detail
                 ?: stringResource(R.string.settings_wheel_preset_custom_note, bindings.size),
         ) { idx ->
-            val preset = WheelKeyPreset.entries.getOrNull(idx) ?: return@CardChoiceRow
+            val preset = wheelPresets.getOrNull(idx) ?: return@CardChoiceRow
             prefs.applyPreset(preset)
             musicEnabled = prefs.enabled
             voiceEnabled = prefs.voiceKeysEnabled
@@ -230,7 +235,7 @@ internal fun MediaKeySettingsSection() {
                     }
                     RowDescription(
                         text = if (bindState == CaroWheelKeyService.BindState.BOUND) {
-                            "后台切歌、比亚迪方向盘键与接挂电话无障碍监听已就绪"
+                            "后台切歌与方向盘按键无障碍监听已就绪"
                         } else {
                             stringResource(R.string.settings_wheel_service_summary)
                         },
@@ -250,10 +255,11 @@ internal fun MediaKeySettingsSection() {
                                 onClick = {
                                     adbEnabling = true
                                     adbNote = null
-                                    BydBootRepairController.enableAccessibilityService(
+                                    org.caro.receiver.platform.vehicleui.AdbAccessibilityEnabler.enableAccessibilityService(
                                         context = context,
                                         componentName = CaroWheelKeyService.componentName(context),
                                         ask = true,
+                                        logTag = org.caro.receiver.vehicle.VehicleUi.plugin(context)?.adbRepairLogTag ?: "CarO-WheelKeySvc",
                                     ) { result ->
                                         mainHandler.post {
                                             adbEnabling = false

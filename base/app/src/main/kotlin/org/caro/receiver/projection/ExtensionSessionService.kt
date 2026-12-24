@@ -83,7 +83,7 @@ class ExtensionSessionService : Service() {
         if (app != null) {
             runCatching { app.projectionRegistryIfCreated?.onTaskRemoved() }
             runCatching { app.projectionRegistryIfCreated?.stopAllExtensions() }
-            app.restoreBydYieldOnExit("扩展投屏服务/应用从最近任务划掉", forceIgnoreActive = true)
+            app.restoreVehicleYieldOnExit("扩展投屏服务/应用从最近任务划掉", forceIgnoreActive = true)
         }
         leave()
         super.onTaskRemoved(rootIntent)
@@ -98,7 +98,7 @@ class ExtensionSessionService : Service() {
         if (!leaving) {
             runCatching { app?.projectionRegistryIfCreated?.stopAllExtensions() }
         }
-        app?.restoreBydYieldOnExit("扩展投屏服务销毁", forceIgnoreActive = true)
+        app?.restoreVehicleYieldOnExit("扩展投屏服务销毁", forceIgnoreActive = true)
         super.onDestroy()
     }
 

@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
 import org.caro.receiver.platform.log.Log
-import org.caro.receiver.platform.log.BydResults
 import org.caro.receiver.vehicle.api.AdbChannelResult
 import org.caro.receiver.vehicle.api.AdbHandshake
 import org.caro.receiver.vehicle.api.VehicleAdbChannel

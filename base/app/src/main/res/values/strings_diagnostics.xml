@@ -47,4 +47,12 @@
     <string name="settings_diag_report_sending">正在上报…</string>
     <string name="settings_diag_report_success">诊断上报成功</string>
     <string name="settings_diag_report_failed">诊断上报未完成</string>
+    <string name="settings_diag_identity_title">本机车机身份码</string>
+    <string name="settings_diag_identity_long_label">长 ID：%1$s</string>
+    <string name="settings_diag_identity_meta">车型：%1$s · 分类：%2$s</string>
+    <string name="settings_diag_identity_degraded">降级身份：主标识原料不可用，当前使用随机降级 ID</string>
+    <string name="settings_diag_identity_copy_short">复制短 ID</string>
+    <string name="settings_diag_identity_copy_long">复制长 ID</string>
+    <string name="settings_diag_identity_copied_short">短 ID 已复制：%1$s</string>
+    <string name="settings_diag_identity_copied_long">长 ID 已复制</string>
 </resources>

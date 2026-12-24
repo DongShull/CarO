@@ -5,13 +5,13 @@ import android.os.Build
 import android.util.Base64
 import org.caro.receiver.BuildConfig
 import org.caro.receiver.CaroApp
+import org.caro.receiver.identity.DeviceIdentity
 import org.caro.receiver.platform.log.Log
 import java.io.IOException
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
@@ -43,29 +43,34 @@ internal object DiagnosticsReporter {
         try {
             val app = context.applicationContext
             Log.i(TAG, "一键上报触发：正文、副本和摘要强制脱敏，忽略本地显示开关")
+            val identity = DeviceIdentity.get(app)
             LogRecorder.flush()
             val segment = SessionLogArchiver.snapshotForReport() ?: return Result("当前没有可上报的日志")
             val start = Date(segment.startedAt)
             val end = Date(segment.endedAt)
-            val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(end)
             val clock = SimpleDateFormat("HH:mm", Locale.US)
             val model = Build.MODEL.replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-').take(48).ifEmpty { "Android" }
-            val stamp = SimpleDateFormat("HHmm", Locale.US).format(end)
-            val name = "${stamp}_${model}_diagnostics_${UUID.randomUUID().toString().take(8)}.log"
             val protocol = (app as? CaroApp)?.projectionRegistryIfCreated?.activeExtensionProtocol()?.displayName
                 ?: segment.channels.filter { it.contains("HiCar", true) || it.contains("CarPlay", true) }
                     .joinToString("+").ifBlank { "协议未知" }
-            val summary = "[诊断] $model | ${BuildConfig.VERSION_NAME} | $protocol | " +
+            val now = System.currentTimeMillis()
+            val target = IdentityReportCatalog.build(app, identity, protocol, now)
+            val summary = "[诊断] 短ID=${identity.shortId} | 车型=${identity.vehicleId} | $model | " +
+                "${BuildConfig.VERSION_NAME} | $protocol | " +
                 "E×${segment.errors} W×${segment.warnings} | ${clock.format(start)}-${clock.format(end)}"
-            val local = DiagnosticsExport.saveReportedLog(app, name, segment.content)
+            val reportedContent = SessionLogArchiver.redactReportContent(
+                target.header.toByteArray(Charsets.UTF_8) + segment.content,
+            )
+            val local = DiagnosticsExport.saveReportedLog(app, target.fileName, reportedContent)
             if (local is DiagnosticsExport.Result.Failed) return Result("保存上报副本失败：${local.reason}")
             localCopy = (local as? DiagnosticsExport.Result.Saved)?.location
             val payload = JSONObject()
                 .put("access_token", BuildConfig.REPORT_TOKEN)
-                .put("content", Base64.encodeToString(segment.content, Base64.NO_WRAP))
+                .put("content", Base64.encodeToString(reportedContent, Base64.NO_WRAP))
                 .put("message", DiagnosticsLogPipeline.redactSensitive(summary))
                 .toString().toByteArray(Charsets.UTF_8)
-            val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/logs/$day/$name")
+            val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/${target.relativePath}")
+            Log.i(TAG, "一键上报目标路径=${target.relativePath} 短ID=${identity.shortId} 车型=${identity.vehicleId}")
 
             while (true) {
                 try {
@@ -74,10 +79,15 @@ internal object DiagnosticsReporter {
                         val cleared = retryCounter.onSuccess()
                         Log.i(
                             TAG,
-                            "诊断日志上报成功（HTTP 201，${segment.content.size} 字节" +
+                            "诊断日志上报成功（HTTP 201，${reportedContent.size} 字节，路径=${target.relativePath}，" +
+                                "短ID=${identity.shortId}" +
                                 (if (cleared > 0) "，历史重试计数 $cleared 已清零" else "") + "）",
                         )
-                        return Result("上报成功，已保存同一份脱敏日志副本", success = true, localCopy = localCopy)
+                        return Result(
+                            "上报成功（设备短 ID：${identity.shortId}），已保存同一份脱敏日志副本",
+                            success = true,
+                            localCopy = localCopy,
+                        )
                     }
                     val retryable = isRetryableStatus(code)
                     val decision = retryCounter.onFailure("HTTP $code", retryable = retryable)

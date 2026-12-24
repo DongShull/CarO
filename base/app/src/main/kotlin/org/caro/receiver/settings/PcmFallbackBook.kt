@@ -50,7 +50,7 @@ class PcmFallbackBook(records: Collection<PcmPhoneRecord> = emptyList()) {
         for (record in records) byKey[record.key] = record
     }
 
-    val records: List<PcmPhoneRecord> get() = byKey.values.sortedByDescending { it.updatedAtMillis }
+    val records: List<PcmPhoneRecord> get() = byKey.values.sortedWith(compareBy<PcmPhoneRecord> { it.updatedAtMillis }.reversed())
 
     /** 要退回 AAC 的手机编号。 */
     fun aacPhones(): Set<String> = byKey.values.filter { it.useAac }.map { it.key }.toSet()

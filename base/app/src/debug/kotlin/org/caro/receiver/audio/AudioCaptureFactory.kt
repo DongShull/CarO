@@ -135,7 +135,7 @@ private class FileAudioCapture(private val dir: File, private val attemptId: Int
 
     /** 只留最新的一些文件，免得抓包把空间占满。 */
     private fun prune() {
-        val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: return
+        val files = dir.listFiles()?.filter { it.isFile }?.sortedWith(compareBy<java.io.File> { it.lastModified() }.reversed()) ?: return
         for (old in files.drop(KEEP_FILES)) old.delete()
     }
 

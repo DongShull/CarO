@@ -28,12 +28,6 @@
 -keep class org.caro.receiver.wifi.ScanSwitchMain {
     public static void main(java.lang.String[]);
 }
--keep class org.caro.receiver.byd.BydCallPopupTool {
-    public static void main(java.lang.String[]);
-}
--keep class org.caro.receiver.byd.BydClusterSongMain {
-    public static void main(java.lang.String[]);
-}
 
 # BouncyCastle 仅用到轻量级 RFC7748/RFC8032 纯数学类，忽略其可选 JCA/LDAP/OSGi 引用告警。
 -dontwarn org.bouncycastle.**
@@ -60,6 +54,7 @@
     public static void main(java.lang.String[]);
 }
 
--keep class org.caro.receiver.byd.BydGearProbeMain {
-    public static void main(java.lang.String[]);
+# 保留通过 ServiceLoader 动态发现的车型 UI 插件实现类及其无参构造（vehicles/<车型> 模块）。
+-keep class * implements org.caro.receiver.platform.vehicleui.VehicleUiPlugin {
+    public <init>();
 }

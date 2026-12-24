@@ -157,9 +157,9 @@ class AppUpdateLogicTest {
 
     @Test
     fun describeStatusMapsPackageInstallerFailureCodes() {
-        val blocked = ApkInstallReceiver.describeStatus(PackageInstaller.STATUS_FAILURE_BLOCKED, "BYD_POLICY")
+        val blocked = ApkInstallReceiver.describeStatus(PackageInstaller.STATUS_FAILURE_BLOCKED, "OEM_POLICY")
         assertTrue(blocked.contains("拦截"))
-        assertTrue(blocked.contains("BYD_POLICY"))
+        assertTrue(blocked.contains("OEM_POLICY"))
 
         val conflict = ApkInstallReceiver.describeStatus(PackageInstaller.STATUS_FAILURE_CONFLICT, "")
         assertTrue(conflict.contains("冲突"))

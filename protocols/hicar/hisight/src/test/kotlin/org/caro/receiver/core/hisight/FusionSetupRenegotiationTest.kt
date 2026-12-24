@@ -76,7 +76,7 @@ class FusionSetupRenegotiationTest {
     }
 
     @Test
-    fun disabledByDefaultNeverRenegotiatesOnRepeatedSetup() {
+    fun disabledDefaultNeverRenegotiatesOnRepeatedSetup() {
         val phone = Phone()
         val config = HiSightConfig(640, 480, 640, 480, 30, 160)
         assertFalse(config.allowZeroFrameSetupRenegotiation)

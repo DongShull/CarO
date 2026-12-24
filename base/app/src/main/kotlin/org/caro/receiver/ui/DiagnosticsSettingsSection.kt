@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import org.caro.receiver.CaroApp
 import org.caro.receiver.R
+import org.caro.receiver.vehicle.VehicleUi
+import org.caro.receiver.vehicle.rememberVehicleUiHost
 import org.caro.receiver.SystemIntents
 import org.caro.receiver.diagnostics.DiagnosticsReporter
 import org.caro.receiver.diagnostics.DiagnosticsLogPipeline
@@ -87,21 +89,16 @@ private const val LIVE_THROTTLE_MS = 350L
 
 @Composable
 private fun UnifiedLogCard() {
+    val host = rememberVehicleUiHost()
+    val vehiclePlugin = remember(host) {
+        org.caro.receiver.vehicle.VehicleUi.pluginFor(host.vehicle.identity.id)
+    }
+    val hasCapabilities = remember(host, vehiclePlugin) {
+        vehiclePlugin?.hasDiagnosticsCapabilities(host) == true
+    }
     var capabilities by remember { mutableStateOf(false) }
-    if (capabilities) {
-        DialogCard(
-            title = "比亚迪能力检测",
-            onDismiss = { capabilities = false },
-            buttons = {
-                ActionButton("关闭", onClick = { capabilities = false })
-            },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("本机 ADB", "蓝牙名单", "仪表投屏", "HUD",
-                    "com.example.amapservice", "com.byd.amapservice", "仪表", "音乐卡片", "高德", "来电浮窗", "开机修复",
-                ).forEach { BydLastResult(it) }
-            }
-        }
+    if (capabilities && vehiclePlugin != null) {
+        vehiclePlugin.DiagnosticsCapabilitiesContent(host) { capabilities = false }
     }
     val context = LocalContext.current
     val compact = LocalCompact.current
@@ -293,6 +290,7 @@ private fun UnifiedLogCard() {
     }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DeviceIdentityCard()
         var showInfo by remember { mutableStateOf(false) }
         Row(
             Modifier.fillMaxWidth(),
@@ -327,7 +325,7 @@ private fun UnifiedLogCard() {
                         }
                     }
                 }
-                if (org.caro.receiver.vehicle.VehicleBridge.accessibility(context) != null) {
+                if (hasCapabilities) {
                     ActionButton("能力检测", onClick = { capabilities = true })
                 }
                 filterControls()

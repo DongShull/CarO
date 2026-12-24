@@ -70,18 +70,18 @@ class WheelKeyMappingTest {
             callKeysEnabled = true
         }
         // 内置比亚迪 353 / 331 播放暂停键自动归一化为 KEYCODE_MEDIA_PLAY_PAUSE (85)
-        val bydPlay = f.onKey(VendorKeyTestData.PLAY_PAUSE, down = true, repeatCount = 0, eventTime = 100L)
-        assertTrue(bydPlay.handled)
-        assertEquals(1, bydPlay.keys.size)
-        assertEquals(HiSightInput.Key.Action.DOWN, bydPlay.keys.single().action)
-        assertEquals(MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE, bydPlay.keys.single().keyCode)
-        assertEquals(0L, bydPlay.keys.single().metaState)
-        val bydPlayUp = f.onKey(VendorKeyTestData.PLAY_PAUSE, down = false, repeatCount = 0, eventTime = 150L)
-        assertTrue(bydPlayUp.handled)
-        assertEquals(1, bydPlayUp.keys.size)
-        assertEquals(HiSightInput.Key.Action.UP, bydPlayUp.keys.single().action)
-        assertEquals(MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE, bydPlayUp.keys.single().keyCode)
-        assertEquals(0L, bydPlayUp.keys.single().metaState)
+        val vendorPlay = f.onKey(VendorKeyTestData.PLAY_PAUSE, down = true, repeatCount = 0, eventTime = 100L)
+        assertTrue(vendorPlay.handled)
+        assertEquals(1, vendorPlay.keys.size)
+        assertEquals(HiSightInput.Key.Action.DOWN, vendorPlay.keys.single().action)
+        assertEquals(MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE, vendorPlay.keys.single().keyCode)
+        assertEquals(0L, vendorPlay.keys.single().metaState)
+        val vendorPlayUp = f.onKey(VendorKeyTestData.PLAY_PAUSE, down = false, repeatCount = 0, eventTime = 150L)
+        assertTrue(vendorPlayUp.handled)
+        assertEquals(1, vendorPlayUp.keys.size)
+        assertEquals(HiSightInput.Key.Action.UP, vendorPlayUp.keys.single().action)
+        assertEquals(MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE, vendorPlayUp.keys.single().keyCode)
+        assertEquals(0L, vendorPlayUp.keys.single().metaState)
 
         // 自定义映射：将比亚迪 MODE 键 (305/300) 映射为下一首 (87)
         f.customBindings = mapOf(WheelAction.NEXT to WheelKey(305, 300, "simulate-keys"))
@@ -159,7 +159,7 @@ class WheelKeyMappingTest {
 
     @Test
     fun presetsMatchAndDropToCustomOnAnyOverride() {
-        for (preset in WheelKeyPreset.entries) {
+        for (preset in WheelKeyPreset.BASE_PRESETS) {
             assertEquals(preset, WheelKeyPreset.fromId(preset.id))
             assertEquals(preset, WheelKeyPreset.match(preset.config), "预设 ${preset.id} 必须匹配自身快照")
             for ((action, key) in preset.config.customBindings) {
@@ -173,10 +173,10 @@ class WheelKeyMappingTest {
                 )
             }
         }
-        val tweakedSwitch = WheelKeyPreset.BYD_NAV.config.copy(callKeysEnabled = false)
+        val tweakedSwitch = WheelKeyPreset.PHONE_FIRST.config.copy(callKeysEnabled = false)
         assertNull(WheelKeyPreset.match(tweakedSwitch), "修改任一开关后应自动识别为自定义")
-        val relearnedKey = WheelKeyPreset.BYD_NAV.config.copy(
-            customBindings = WheelKeyPreset.BYD_NAV.config.customBindings + (WheelAction.NAV_HOME to WheelKey(305)),
+        val relearnedKey = WheelKeyPreset.PHONE_FIRST.config.copy(
+            customBindings = WheelKeyPreset.PHONE_FIRST.config.customBindings + (WheelAction.NAV_HOME to WheelKey(305)),
         )
         assertNull(WheelKeyPreset.match(relearnedKey), "重学自定义按键后应自动识别为自定义")
     }

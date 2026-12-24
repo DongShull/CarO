@@ -44,6 +44,8 @@ import java.util.EnumMap
  *   「不出声」的手机下次连接改声明 AAC。
  * - 每一路每 [STATS_EVERY] 包记一行统计，带我们这边的延迟拆分。
  */
+private const val PROFILE_HEADSET_CLIENT = 16
+
 internal class AudioOutput(
     context: Context,
     private val attemptId: Int,
@@ -644,7 +646,7 @@ internal class AudioOutput(
                 val rawPhase = event.phase
                 val hfp = runCatching {
                     app.getSystemService(android.bluetooth.BluetoothManager::class.java)
-                        ?.adapter?.getProfileConnectionState(org.caro.receiver.byd.BydHfpGuard.PROFILE_HEADSET_CLIENT)
+                        ?.adapter?.getProfileConnectionState(PROFILE_HEADSET_CLIENT)
                 }.getOrNull()
                 Log.i(TAG, "523 504=${event.state} HFP_CLIENT=${hfp ?: "未知"} wallMs=${System.currentTimeMillis()}")
                 val plugged = HiCarCapabilityRegistry.isPlugged(504)

@@ -101,8 +101,10 @@ val enabledExtensions: List<String> = (
     ?.distinct()
     .orEmpty()
 
-// 可选车型适配模块（与 settings.gradle.kts 保持一致）：默认空，保持内置 BYD + 通用兜底行为不变。
-val enabledVehicles: List<String> = (
+// 可选车型适配模块（与 settings.gradle.kts 保持一致）：默认编入带 default-vehicle.flag 标记的车型；
+// 传 generic 时只编通用兜底。base/app 源码不直接引用任何车型实现类，车型经 ServiceLoader 契约发现；
+// 设置页由车型 UI 插件动态贡献。
+val requestedVehicleNames: List<String> = (
     providers.gradleProperty("caro.vehicle").orNull
         ?: providers.environmentVariable("CARO_VEHICLE").orNull
     )
@@ -110,8 +112,14 @@ val enabledVehicles: List<String> = (
     ?.map { it.trim() }
     ?.filter { it.isNotEmpty() }
     ?.distinct()
-    ?.filter { it != "generic" && it != "byd" }
     .orEmpty()
+val defaultVehicleNames: List<String> = rootProject.file("vehicles").listFiles()
+    ?.filter { it.isDirectory && it.resolve("default-vehicle.flag").isFile && it.name != "generic" }
+    ?.map { it.name }
+    ?.sorted()
+    .orEmpty()
+val enabledVehicles: List<String> =
+    (if (requestedVehicleNames.isEmpty()) defaultVehicleNames else requestedVehicleNames).filter { it != "generic" }
 
 val diagnosticsToken: String = (
     providers.gradleProperty("caro.reportToken").orNull
@@ -331,9 +339,9 @@ dependencies {
     // 车型插槽契约（纯 JVM）：底座只经它认车型，不直接引用任何车型模块的类。
     implementation(project(":base:contract:vehicle"))
     implementation(project(":vehicles:generic"))
-    implementation(project(":vehicles:byd"))
     // 会话编排：把四个协议层串成一次有线连接，执行器用 java.net，安卓上直接用。
     implementation(project(":protocols:hicar:session"))
+    implementation(project(":protocols:hicar:android"))
     implementation(project(":base:platform"))
     for (extName in enabledExtensions) {
         implementation(project(":protocols:$extName"))

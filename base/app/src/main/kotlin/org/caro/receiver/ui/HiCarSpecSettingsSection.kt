@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.caro.receiver.hicar.HiCarCapabilityRegistry
+import org.caro.receiver.hicar.isIntegratedHiCarEntry
 import org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability
 import org.caro.receiver.diagnostics.DiagnosticsLogPipeline
 import org.caro.receiver.platform.log.Log
@@ -106,8 +107,6 @@ private val SESSION_AUX_TYPES = listOf(508, 511, 518, 519, 521, 522, 528, 529, 5
 private val INTEGRATED_TYPE_SET = (CORE_CONTROL_TYPES + METADATA_TYPES + SESSION_AUX_TYPES).toSet()
 private val HANDSHAKE_TYPES = setOf(506, 501, 502)
 
-internal fun isIntegratedHiCarEntry(entry: HiCarCapabilityRegistry.Entry): Boolean =
-    entry.type in INTEGRATED_TYPE_SET || entry.state == Availability.AVAILABLE
 
 private fun buildSections(
     entries: List<HiCarCapabilityRegistry.Entry>,

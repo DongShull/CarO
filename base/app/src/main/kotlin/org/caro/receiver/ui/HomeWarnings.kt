@@ -29,6 +29,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import org.caro.receiver.IdentityLoader
 import org.caro.receiver.R
+import org.caro.receiver.vehicle.VehicleUi
+import org.caro.receiver.vehicle.rememberVehicleUiHost
 import org.caro.receiver.connection.Notice
 import org.caro.receiver.projection.ExtensionUiSnapshot
 import org.caro.receiver.connection.ConnectionUiState
@@ -195,15 +197,14 @@ private fun connectionHomeWarnings(
     val hold = wireless.autoHold?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING }
     val holdText = hold?.let { wirelessAutoHoldText(it) }
     val context = LocalContext.current
-    val bydAutostart = remember(context) { BootStart.autostartGuideIntent(context) }
-    val bootMissingNotice = if (
-        bootEnabled &&
-        bydAutostart != null &&
-        !BootStartPolicy.bootSeenSinceInstall(BootStart.lastRecord(context), BootStart.installedAtMillis(context))
-    ) {
-        stringResource(R.string.home_banner_byd_autostart)
-    } else {
-        null
+    val host = rememberVehicleUiHost()
+    val appDetails = remember(context) { BootStart.appDetailsIntent(context) }
+    val bootSeen = remember(context, bootEnabled) {
+        BootStartPolicy.bootSeenSinceInstall(BootStart.lastRecord(context), BootStart.installedAtMillis(context))
+    }
+    val vehicleBanner = remember(host, bootEnabled, bootSeen, appDetails) {
+        org.caro.receiver.vehicle.VehicleUi.pluginFor(host.vehicle.identity.id)
+            ?.homeBanner(host = host, bootEnabled = bootEnabled, bootSeenSinceInstall = bootSeen, appDetailsIntent = appDetails)
     }
     val notices = mutableListOf<HomeWarning>()
     wiredText?.let {
@@ -224,11 +225,10 @@ private fun connectionHomeWarnings(
         }
         notices += HomeWarning(it, destination = destination)
     }
-    if (bootMissingNotice != null && bydAutostart != null) {
+    if (vehicleBanner != null) {
         val noSettingsPage = stringResource(R.string.settings_boot_no_settings_page)
-        val action = stringResource(R.string.home_banner_byd_autostart_action)
         val openAutostart: () -> Unit = {
-            val opened = listOf(bydAutostart, BootStart.appDetailsIntent(context)).any { intent ->
+            val opened = vehicleBanner.intents.any { intent ->
                 try {
                     context.startActivity(intent)
                     true
@@ -238,7 +238,11 @@ private fun connectionHomeWarnings(
             }
             if (!opened) Toast.makeText(context, noSettingsPage, Toast.LENGTH_LONG).show()
         }
-        notices += HomeWarning(bootMissingNotice, actions = listOf(action to openAutostart), destination = WarningDestination.AUTOMATION)
+        notices += HomeWarning(
+            vehicleBanner.message,
+            actions = listOf(vehicleBanner.actionLabel to openAutostart),
+            destination = WarningDestination.AUTOMATION,
+        )
     }
     if (hold != null && holdText != null) {
         val (label, onAction) = when (hold) {

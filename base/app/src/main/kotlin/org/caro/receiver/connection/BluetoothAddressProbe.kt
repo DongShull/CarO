@@ -169,7 +169,7 @@ internal class BluetoothAddressProbe(
                     .groupBy { it.path.evidence }
                     .values
                     .map { group -> group.maxBy { it.effectiveTier.weight } }
-                    .sortedByDescending { it.effectiveTier.weight }
+                    .sortedBy { -it.effectiveTier.weight }
                 val score = uniqueHits.sumOf { it.effectiveTier.weight }
                 val topTier = uniqueHits.maxBy { it.effectiveTier.weight }.effectiveTier
                 val hasAuthoritative = uniqueHits.any { it.effectiveTier != BluetoothTrustTier.T2 }
@@ -179,9 +179,10 @@ internal class BluetoothAddressProbe(
                 ScoredCandidate(address, uniqueHits, score, topTier, hasAuthoritative, hasT0)
             }
             .sortedWith(
-                compareByDescending<ScoredCandidate> { it.hasAuthoritativeTier }
-                    .thenByDescending { it.score }
-                    .thenByDescending { it.topTier.weight },
+                compareBy<ScoredCandidate> { it.hasAuthoritativeTier }
+                    .thenBy { it.score }
+                    .thenBy { it.topTier.weight }
+                    .reversed(),
             )
 
         val t0GlobalCandidates = scored.filter { it.hasT0 }

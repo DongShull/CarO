@@ -39,7 +39,8 @@ import androidx.lifecycle.LifecycleOwner
 import org.caro.receiver.BuildConfig
 import org.caro.receiver.hicar.DrivingReporter
 import org.caro.receiver.R
-import org.caro.receiver.byd.BydBootRepairController
+import org.caro.receiver.vehicle.VehicleUi
+import org.caro.receiver.vehicle.rememberVehicleUiHost
 import org.caro.receiver.connection.UsbAutoConnect
 import org.caro.receiver.input.CaroWheelKeyService
 import org.caro.receiver.platform.net.VpnConsent
@@ -180,18 +181,21 @@ internal fun BootStartSettingsSection(
                 }
             }
         }
-        val bydAutostart = remember(context) { BootStart.autostartGuideIntent(context) }
-        val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
-        val hasBydMaintenance = remember(context) {
-            bydAutostart != null ||
-                org.caro.receiver.vehicle.VehicleBridge.accessibility(context) != null ||
-                org.caro.receiver.vehicle.VehicleBridge.outputs(context) != null
+        val host = rememberVehicleUiHost()
+        val vehiclePlugin = remember(host) {
+            org.caro.receiver.vehicle.VehicleUi.pluginFor(host.vehicle.identity.id)
+        }
+        val installerUi = remember(host, vehiclePlugin) { vehiclePlugin?.installerUi(host) }
+        val restrictedInstaller = installerUi?.restrictedInstaller == true
+        val vehicleAutostart = remember(context) { BootStart.autostartGuideIntent(context) }
+        val hasVehicleMaintenance = remember(host, vehiclePlugin) {
+            vehiclePlugin?.hasBootMaintenance(host) == true
         }
         val overlayRequired = BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT)
         val unknownSourcesNeeded = BuildConfig.INCLUDE_UPDATER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
         val needsBootPermissions = enabled || autoConnect
         val allPermissionsReady = !needsBootPermissions ||
-            ((!overlayRequired || overlay) && (!unknownSourcesNeeded || canInstallUnknownApps || isByd))
+            ((!overlayRequired || overlay) && (!unknownSourcesNeeded || canInstallUnknownApps || restrictedInstaller))
 
         // 将全部权限明细、本机 ADB、比亚迪后台放行、手动维护与历史执行结果统一收进高级折叠区，首屏保持极简。
         ExpandableAdvancedSection(
@@ -204,17 +208,12 @@ internal fun BootStartSettingsSection(
             },
         ) {
             maintenanceExtraRows()
-            if (bydAutostart != null) {
-                BydAutostartRow { openFirstAvailable(listOf(bydAutostart, BootStart.appDetailsIntent(context))) }
-            }
-            if (hasBydMaintenance) {
-                BydAdbRepairRow(
-                    onRepaired = {
-                        overlay = BootStart.canDrawOverlays(context)
-                        notifications = notificationsGranted(context)
-                        canInstallUnknownApps = AppUpdater.canInstallPackages(context)
-                    },
-                )
+            if (hasVehicleMaintenance && vehiclePlugin != null) {
+                vehiclePlugin.BootMaintenanceContent(host) {
+                    overlay = BootStart.canDrawOverlays(context)
+                    notifications = notificationsGranted(context)
+                    canInstallUnknownApps = AppUpdater.canInstallPackages(context)
+                }
             }
             if (needsBootPermissions) {
                 GroupRow {
@@ -268,7 +267,7 @@ internal fun BootStartSettingsSection(
                                     RowTitle(stringResource(R.string.update_perm_title))
                                     if (canInstallUnknownApps) {
                                         StatusBadge(stringResource(R.string.update_perm_badge_ok), BadgeTone.POSITIVE)
-                                    } else if (!isByd) {
+                                    } else if (!restrictedInstaller) {
                                         StatusBadge(stringResource(R.string.update_perm_badge_missing), BadgeTone.WARN)
                                     }
                                 }
@@ -277,9 +276,9 @@ internal fun BootStartSettingsSection(
                                         stringResource(R.string.update_perm_granted_hint),
                                         Modifier.padding(top = 4.dp),
                                     )
-                                } else if (isByd) {
+                                } else if (restrictedInstaller) {
                                     RowDescription(
-                                        stringResource(R.string.update_perm_byd_hint),
+                                        installerUi?.permissionHint ?: stringResource(R.string.update_perm_missing_hint),
                                         Modifier.padding(top = 4.dp),
                                     )
                                 } else {
@@ -289,15 +288,15 @@ internal fun BootStartSettingsSection(
                             if (!canInstallUnknownApps) {
                                 Spacer(Modifier.width(12.dp))
                                 ActionButton(
-                                    stringResource(if (isByd) R.string.settings_boot_open_app_settings else R.string.update_perm_action),
-                                    kind = if (isByd) ActionKind.NORMAL else ActionKind.PRIMARY,
+                                    stringResource(if (restrictedInstaller) R.string.settings_boot_open_app_settings else R.string.update_perm_action),
+                                    kind = if (restrictedInstaller) ActionKind.NORMAL else ActionKind.PRIMARY,
                                     onClick = { openFirstAvailable(AppUpdater.unknownSourcesIntents(context)) },
                                 )
                             }
                         }
                     }
                 }
-                if (bydAutostart == null) {
+                if (vehicleAutostart == null) {
                     GroupRow {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             RowHeader(
@@ -365,91 +364,6 @@ private fun lastBootText(record: BootRecord): String {
         },
     )
     return stringResource(R.string.settings_boot_last, time, kind, outcome)
-}
-
-/** 比亚迪车机的后台启动放行：说明 + 直接打开它的「选择禁止后台启动项」对话框。 */
-@Composable
-private fun BydAutostartRow(onOpen: () -> Unit) {
-    GroupRow {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            RowHeader(
-                stringResource(R.string.settings_boot_byd_title),
-                stringResource(R.string.settings_boot_byd_note),
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(12.dp))
-            ActionButton(stringResource(R.string.settings_boot_open_byd), kind = ActionKind.PRIMARY, onClick = onOpen)
-        }
-    }
-}
-
-/** 比亚迪 / 车机一键本地 ADB 后台保活与系统权限授权修复（无障碍服务开关统一归口在「方向盘按键」页，此处不再重复）。 */
-@Composable
-private fun BydAdbRepairRow(onRepaired: () -> Unit) {
-    val context = LocalContext.current
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    var running by remember { mutableStateOf(false) }
-    var report by remember { mutableStateOf<BydBootRepairController.RepairReport?>(null) }
-    val copiedTip = stringResource(R.string.settings_boot_adb_repair_copied)
-
-    val noteText = report?.let { r ->
-        when (r.access) {
-            AdbSwitchResult.DONE -> r.detail
-            AdbSwitchResult.ADB_OFF -> stringResource(R.string.settings_boot_adb_repair_off)
-            AdbSwitchResult.NOT_APPROVED -> stringResource(R.string.settings_boot_adb_repair_not_approved)
-            AdbSwitchResult.TLS_ONLY -> stringResource(R.string.settings_boot_adb_repair_tls_only)
-            else -> stringResource(R.string.settings_boot_adb_repair_failed)
-        }
-    }
-    val showCopy = report != null && report?.access != AdbSwitchResult.DONE
-
-    GroupRow(spacing = 6.dp) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            RowHeader(
-                title = stringResource(R.string.settings_boot_adb_repair_title),
-                help = null,
-                summary = stringResource(R.string.settings_boot_adb_repair_summary),
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (showCopy) {
-                    ActionButton(
-                        stringResource(R.string.settings_boot_adb_repair_copy),
-                        onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(
-                                ClipData.newPlainText("CarO ADB", BydBootRepairController.manualShellCommand(context.packageName)),
-                            )
-                            org.caro.receiver.platform.log.Log.i("CarO-BydRepair", "手动电脑 ADB 命令已复制，执行结果未知")
-                            Toast.makeText(context, copiedTip, Toast.LENGTH_SHORT).show()
-                        },
-                    )
-                }
-                ActionButton(
-                    text = stringResource(
-                        if (running) R.string.settings_boot_adb_repair_running else R.string.settings_boot_adb_repair_action,
-                    ),
-                    kind = ActionKind.NORMAL,
-                    enabled = !running,
-                    onClick = {
-                        running = true
-                        BydBootRepairController.runRepair(context) { res ->
-                            mainHandler.post {
-                                running = false
-                                report = res
-                                if (res.access == AdbSwitchResult.DONE) onRepaired()
-                            }
-                        }
-                    },
-                )
-            }
-        }
-        if (!noteText.isNullOrBlank()) {
-            RowNote(noteText, warn = report?.allOk != true)
-        }
-    }
-    BydLastResult("开机修复")
 }
 
 /** 能显示通知：安卓 13 以前不用申请。 */

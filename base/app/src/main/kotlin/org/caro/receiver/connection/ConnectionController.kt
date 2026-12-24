@@ -1376,7 +1376,7 @@ class ConnectionController(context: Context) {
                     val rttDesc = txToRxMs?.let { "${it}ms" } ?: "未知"
                     Log.i(TAG, "[${current.id}] 514 RX payload=${event.rawPreview} txToRx=$rttDesc")
                     Log.i(TAG, "[${current.id}] $abilitiesLine txToRx=$rttDesc")
-                    org.caro.receiver.platform.log.BydResults.record(app, "HiCar 514", "$abilitiesLine txToRx=$rttDesc")
+                    org.caro.receiver.platform.vehicleui.VehicleMetricLog.record(app, "HiCar 514", "$abilitiesLine txToRx=$rttDesc")
                     org.caro.receiver.hicar.HiCarCapabilityRegistry.applyMetaDataAbilities(event.abilities, event.rawPreview, txToRxMs)
                 }
             }
@@ -1607,7 +1607,7 @@ class ConnectionController(context: Context) {
                         "[${current.id}] RECV module=1 type=535 payload=${event.rawPreview} -> isSupport=${event.isSupport}（" +
                             "${if (supported) "已接拥塞控制，降码率/恢复时自动上报 isBlocking" else "手机不支持动态调帧，不会上报 isBlocking"}）",
                     )
-                    org.caro.receiver.platform.log.BydResults.record(app, "HiCar 535", "isSupport=${event.isSupport}")
+                    org.caro.receiver.platform.vehicleui.VehicleMetricLog.record(app, "HiCar 535", "isSupport=${event.isSupport}")
                     org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
                         535,
                         if (supported) org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE else org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED,

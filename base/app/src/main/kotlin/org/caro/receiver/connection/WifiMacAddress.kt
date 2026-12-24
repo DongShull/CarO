@@ -160,8 +160,9 @@ internal object WifiMacPolicy {
                 )
             }
             .sortedWith(
-                compareByDescending<Scored> { it.score }
-                    .thenByDescending { it.topTier.weight },
+                compareBy<Scored> { it.score }
+                    .thenBy { it.topTier.weight }
+                    .reversed(),
             )
 
         val t0Groups = scored.filter { it.hasT0 }

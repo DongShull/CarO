@@ -27,8 +27,6 @@
     <string name="extensions_shared_settings_note">显示分辨率、界面大小、帧率、全屏、车机声音、麦克风、昼夜模式与方向盘按键均与华为 HiCar 通用共享。</string>
     <string name="extensions_general_group_title">%1$s 进阶能力（画面 / 音频 / GPS / 通话）</string>
     <string name="extensions_general_group_summary">平滑帧节拍、断线重连、HEVC 编码、车机 GPS 转发、导航压低原车音量与通话通道</string>
-    <string name="extensions_byd_group_title">比亚迪车机联动（HUD / 仪表）</string>
-    <string name="extensions_byd_group_summary">投射转向图标、距离与路名到挡风玻璃 HUD 与仪表盘（歌名开关在「比亚迪专属」分组）</string>
     <string name="extensions_default_group">启动默认协议</string>
     <string name="extensions_default_protocol_title">打开应用默认进入</string>
     <string name="extensions_default_protocol_summary">决定每次启动 CarO 首页时默认选中的投屏协议（可在顶部滑块随时切换）</string>
@@ -37,4 +35,6 @@
     <string name="home_tile_fullscreen_off">保留导航栏</string>
     <string name="home_tile_fullscreen_on_sub">隐藏状态栏与导航栏</string>
     <string name="home_tile_fullscreen_off_sub">底部留出系统导航栏</string>
+    <string name="extensions_vehicle_group_title">车机联动（HUD / 仪表）</string>
+    <string name="extensions_vehicle_group_summary">投射转向图标、距离与路名到挡风玻璃 HUD 与仪表盘</string>
 </resources>

@@ -148,7 +148,7 @@ internal fun BrandProfileEditor(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            BrandProfileStore.BUILT_IN_PRESETS.forEach { preset ->
+            BrandProfileStore.builtInPresets(context).forEach { preset ->
                 val isDefaultPreset = preset.id == BrandProfileStore.DEFAULT_PRESET_ID
                 val selected = !state.hasCustomIcon && if (isDefaultPreset) {
                     state.selectedPresetId == null

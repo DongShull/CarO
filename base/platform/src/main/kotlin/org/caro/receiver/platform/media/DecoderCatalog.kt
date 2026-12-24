@@ -74,7 +74,7 @@ internal object DecoderCatalog {
                 maxOperatingRate = maxOperatingRate,
             )
         }
-        .sortedWith(compareByDescending<Candidate> { it.sizeSupported }.thenByDescending { it.hardware })
+        .sortedWith(compareBy<Candidate> { it.sizeSupported }.thenBy { it.hardware }.reversed())
 
     /** 安卓 10 起系统直接标明是否纯软件实现；更早只能按名字判断（系统自带的软件解码器有固定前缀）。 */
     private fun isHardware(info: MediaCodecInfo): Boolean {

@@ -47,8 +47,8 @@ class BrandProfileStoreTest {
             host = HostIdentity(
                 modelId = base.host.modelId,
                 subModelId = base.host.subModelId,
-                brand = "BYD",
-                deviceName = "BYD-DiLink",
+                brand = "OEM",
+                deviceName = "OEM-DiLink",
             ),
             nearbyKeys = base.nearbyKeys,
             authService = base.authService,
@@ -56,21 +56,21 @@ class BrandProfileStoreTest {
         )
         val (oemId, oemSrc) = BrandProfileStore.resolveHostIdentity(oemBase, null)
         assertEquals(BrandProfileStore.SOURCE_DEFAULT, oemSrc)
-        assertEquals("BYD", oemId.host.brand)
-        assertEquals("BYD-DiLink", oemId.host.deviceName)
+        assertEquals("OEM", oemId.host.brand)
+        assertEquals("OEM-DiLink", oemId.host.deviceName)
 
         // 第 1 层：用户设置后优先使用（source=user）
-        val (userId, userSrc) = BrandProfileStore.resolveHostIdentity(base, "  比亚迪汉\n ")
+        val (userId, userSrc) = BrandProfileStore.resolveHostIdentity(base, "  测试品牌\n ")
         assertEquals(BrandProfileStore.SOURCE_USER, userSrc)
-        assertEquals("比亚迪汉", userId.host.brand)
-        assertEquals("比亚迪汉", userId.host.deviceName)
+        assertEquals("测试品牌", userId.host.brand)
+        assertEquals("测试品牌", userId.host.deviceName)
     }
 
     @Test
     fun brandNameValidationEnforces64Utf8BytesLimit() {
-        val ok = BrandProfileStore.validateBrandName("BYD-Han")
+        val ok = BrandProfileStore.validateBrandName("OEM-Han")
         assertIs<BrandProfileStore.BrandNameValidation.Valid>(ok)
-        assertEquals("BYD-Han", ok.cleaned)
+        assertEquals("OEM-Han", ok.cleaned)
         assertEquals(7, ok.utf8Bytes)
 
         // 21 个中文字符 = 63 UTF-8 字节（通过）；22 个中文字符 = 66 字节（拒绝）
@@ -80,16 +80,10 @@ class BrandProfileStoreTest {
     }
 
     @Test
-    fun builtInPresetsContainDefaultAndFiveBydBrandsWithUniqueIds() {
+    fun builtInPresetsContainDefaultAndHaveUniqueIds() {
         val presets = BrandProfileStore.BUILT_IN_PRESETS
-        assertEquals(
-            listOf("default", "byd_dynasty", "byd_ocean", "byd_fangchengbao", "byd_denza", "byd_yangwang"),
-            presets.map { it.id },
-        )
-        assertEquals(
-            listOf("CarO 默认", "王朝", "海洋", "方程豹", "腾势", "仰望"),
-            presets.map { it.label },
-        )
+        assertEquals("default", presets.first().id)
+        assertEquals("CarO 默认", presets.first().label)
         assertEquals(presets.size, presets.map { it.id }.distinct().size)
         assertTrue(presets.all { it.rawRes != 0 }, "每个内置预设都必须绑定打包 raw 资源")
 
@@ -97,7 +91,6 @@ class BrandProfileStoreTest {
         assertEquals(null, BrandProfileStore.normalizePresetId(""))
         assertEquals(null, BrandProfileStore.normalizePresetId(BrandProfileStore.DEFAULT_PRESET_ID))
         assertEquals(null, BrandProfileStore.normalizePresetId("not_a_preset"))
-        assertEquals("byd_dynasty", BrandProfileStore.normalizePresetId("byd_dynasty"))
         assertEquals(null, BrandProfileStore.findPreset("not_a_preset"))
     }
 
@@ -107,12 +100,11 @@ class BrandProfileStoreTest {
         assertEquals(BrandProfileStore.SOURCE_DEFAULT, defaultState.iconSource)
         assertFalse(defaultState.hasAnyCustom)
 
-        val presetState = BrandProfileStore.State(selectedPresetId = "byd_ocean")
+        val presetState = BrandProfileStore.State(selectedPresetId = "test_preset")
         assertEquals(BrandProfileStore.SOURCE_PRESET, presetState.iconSource)
-        assertEquals("海洋", presetState.selectedPresetLabel)
         assertTrue(presetState.hasAnyCustom)
 
-        val customState = BrandProfileStore.State(hasCustomIcon = true, selectedPresetId = "byd_ocean")
+        val customState = BrandProfileStore.State(hasCustomIcon = true, selectedPresetId = "test_preset")
         assertEquals(BrandProfileStore.SOURCE_USER, customState.iconSource)
     }
 
@@ -158,14 +150,7 @@ class BrandProfileStoreTest {
     @Test
     fun allBundled502PresetPngsStayWithin4000BytesAndPassUsableCheck() {
         val rawDir = java.io.File("src/main/res/raw")
-        val expectedFiles = listOf(
-            "caro_brand_icon_default.png",
-            "caro_brand_icon_byd_dynasty.png",
-            "caro_brand_icon_byd_ocean.png",
-            "caro_brand_icon_byd_fangchengbao.png",
-            "caro_brand_icon_byd_denza.png",
-            "caro_brand_icon_byd_yangwang.png",
-        )
+        val expectedFiles = listOf("caro_brand_icon_default.png")
         for (name in expectedFiles) {
             val file = java.io.File(rawDir, name)
             assertTrue(file.isFile, "缺少内置 502 图标文件：$name")

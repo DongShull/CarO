@@ -42,15 +42,15 @@ class VehicleSelectorTest {
         override val network: VehicleNetwork? = null
     }
 
-    private val byd = FakeProvider("byd", keyword = "byd", entry = "vendor.app.START_MANAGER")
+    private val vendor = FakeProvider("vendor", keyword = "vendor", entry = "vendor.app.START_MANAGER")
     private val other = FakeProvider("other", keyword = "othercar")
 
     @Test
     fun fingerprintMatchPicksFirstProviderInOrder() {
-        val fingerprint = VehicleFingerprint(manufacturer = "BYD", model = "DiLink4")
-        val choice = VehicleSelector.pick(listOf(other, byd), fingerprint)
-        assertSame(byd, choice.provider)
-        assertEquals("byd", choice.id)
+        val fingerprint = VehicleFingerprint(manufacturer = "VENDOR", model = "DiLink4")
+        val choice = VehicleSelector.pick(listOf(other, vendor), fingerprint)
+        assertSame(vendor, choice.provider)
+        assertEquals("vendor", choice.id)
         assertEquals(VehicleSelector.REASON_FINGERPRINT, choice.reason)
     }
 
@@ -68,23 +68,23 @@ class VehicleSelectorTest {
     fun resolvableVendorEntryAlsoMatches() {
         val plain = VehicleFingerprint(manufacturer = "Unknown", brand = "u")
         val withEntry = plain.copy(resolvableEntryActions = setOf("vendor.app.START_MANAGER"))
-        assertFalse(byd.matches(plain))
-        assertTrue(byd.matches(withEntry))
-        assertEquals(VehicleSelector.REASON_FINGERPRINT, VehicleSelector.pick(listOf(byd), withEntry).reason)
+        assertFalse(vendor.matches(plain))
+        assertTrue(vendor.matches(withEntry))
+        assertEquals(VehicleSelector.REASON_FINGERPRINT, VehicleSelector.pick(listOf(vendor), withEntry).reason)
     }
 
     @Test
     fun settingOverrideWinsOverFingerprint() {
-        val fingerprint = VehicleFingerprint(manufacturer = "BYD")
-        val choice = VehicleSelector.pick(listOf(byd, other), fingerprint, overrideId = "other")
+        val fingerprint = VehicleFingerprint(manufacturer = "VENDOR")
+        val choice = VehicleSelector.pick(listOf(vendor, other), fingerprint, overrideId = "other")
         assertSame(other, choice.provider)
         assertEquals(VehicleSelector.REASON_OVERRIDE, choice.reason)
     }
 
     @Test
     fun overrideToGenericSelectsGenericEvenWhenFingerprintMatches() {
-        val fingerprint = VehicleFingerprint(manufacturer = "BYD")
-        val choice = VehicleSelector.pick(listOf(byd), fingerprint, overrideId = GENERIC_VEHICLE_ID)
+        val fingerprint = VehicleFingerprint(manufacturer = "VENDOR")
+        val choice = VehicleSelector.pick(listOf(vendor), fingerprint, overrideId = GENERIC_VEHICLE_ID)
         assertNull(choice.provider)
         assertEquals(GENERIC_VEHICLE_ID, choice.id)
         assertEquals(VehicleSelector.REASON_OVERRIDE, choice.reason)
@@ -92,9 +92,9 @@ class VehicleSelectorTest {
 
     @Test
     fun overrideToMissingVehicleFallsBackToFingerprintAndSaysSo() {
-        val fingerprint = VehicleFingerprint(manufacturer = "BYD")
-        val choice = VehicleSelector.pick(listOf(byd), fingerprint, overrideId = "audi")
-        assertSame(byd, choice.provider)
+        val fingerprint = VehicleFingerprint(manufacturer = "VENDOR")
+        val choice = VehicleSelector.pick(listOf(vendor), fingerprint, overrideId = "audi")
+        assertSame(vendor, choice.provider)
         assertEquals(VehicleSelector.REASON_OVERRIDE_MISSING, choice.reason)
 
         val none = VehicleSelector.pick(emptyList(), fingerprint, overrideId = "audi")
@@ -104,15 +104,15 @@ class VehicleSelectorTest {
 
     @Test
     fun blankOverrideMeansAuto() {
-        val fingerprint = VehicleFingerprint(manufacturer = "BYD")
-        val choice = VehicleSelector.pick(listOf(byd), fingerprint, overrideId = "  ")
-        assertSame(byd, choice.provider)
+        val fingerprint = VehicleFingerprint(manufacturer = "VENDOR")
+        val choice = VehicleSelector.pick(listOf(vendor), fingerprint, overrideId = "  ")
+        assertSame(vendor, choice.provider)
         assertEquals(VehicleSelector.REASON_FINGERPRINT, choice.reason)
     }
 
     @Test
     fun noMatchFallsBackToGeneric() {
-        val choice = VehicleSelector.pick(listOf(byd, other), VehicleFingerprint(manufacturer = "Nobody"))
+        val choice = VehicleSelector.pick(listOf(vendor, other), VehicleFingerprint(manufacturer = "Nobody"))
         assertNull(choice.provider)
         assertEquals(GENERIC_VEHICLE_ID, choice.id)
         assertEquals(VehicleSelector.REASON_GENERIC, choice.reason)

@@ -18,19 +18,6 @@
     <string name="settings_boot_autostart_note">有的车机默认不让应用开机自启，要在系统的「自启动管理」或「后台启动」里允许 CarO；有的系统每次更新应用后要再允许一次。</string>
     <string name="settings_boot_open_app_settings">打开系统里 CarO 的设置页</string>
     <string name="settings_boot_autostart_title">系统自启动管理</string>
-    <string name="settings_boot_byd_title">比亚迪后台启动</string>
-    <string name="settings_boot_byd_note">比亚迪车机：在「选择禁止后台启动项」里关掉 CarO 的开关，「开机自动打开」和「自动连接手机」才能用。每次更新 CarO 后都要再关一次。</string>
-    <string name="settings_boot_open_byd">选择禁止后台启动项</string>
-    <string name="settings_boot_adb_repair_title">比亚迪一键 ADB 授权修复</string>
-    <string name="settings_boot_adb_repair_summary">一键放行后台运行、省电白名单、悬浮窗与有线 VPN 免弹窗（HiCar / CarPlay 通用）</string>
-    <string name="settings_boot_adb_repair_action">一键授权修复</string>
-    <string name="settings_boot_adb_repair_running">授权修复中…</string>
-    <string name="settings_boot_adb_repair_copy">复制手动命令</string>
-    <string name="settings_boot_adb_repair_copied">已复制 ADB 修复命令</string>
-    <string name="settings_boot_adb_repair_off">未检测到车机本地网络 ADB（127.0.0.1:5555）。可在开发者选项打开「无线/网络调试」后重试，或点「复制手动命令」在电脑执行。</string>
-    <string name="settings_boot_adb_repair_not_approved">请在车机弹出的 USB/网络调试确认框中勾选「一律允许」并点确定后重试。</string>
-    <string name="settings_boot_adb_repair_tls_only">车机要求新版无线配对调试，不支持本机免配对 ADB；可点「复制手动命令」手动执行。</string>
-    <string name="settings_boot_adb_repair_failed">ADB 命令执行未完成，请确认车机网络调试已开启后重试。</string>
     <string name="settings_boot_a11y_action">无障碍开关</string>
     <string name="settings_boot_a11y_badge_bound">无障碍已绑定</string>
     <string name="settings_boot_a11y_badge_stale">假启用（未绑定）</string>
@@ -48,7 +35,6 @@
     <string name="settings_boot_outcome_not_shown">没打开（多半被系统拦了）</string>
     <string name="settings_boot_outcome_failed">打开界面出错</string>
     <string name="settings_boot_not_seen">这次安装或更新以后还没收到过开机广播。重新开过车机还是这样的话，多半是被系统的自启动管理拦了。</string>
-    <string name="settings_boot_no_settings_page">这台车机上没有对应的系统设置页，请在车机的系统设置里手动找。</string>
     <string name="settings_boot_outcome_silent_wired">没打开界面，在后台等插线</string>
     <string name="settings_boot_outcome_silent_wireless">没打开界面，无线在后台等手机</string>
     <string name="settings_boot_outcome_silent_standby">没打开界面，在后台待命：用无线连过的手机蓝牙连上车机时再打开、自动连接</string>
@@ -63,6 +49,4 @@
     <string name="settings_boot_silent_wireless_both">开机后不打开首页，在后台待命：用无线连过的手机蓝牙连上车机时，打开 CarO 自动连接；插上手机（或开机时已经插着）就改走有线。</string>
     <string name="settings_boot_silent_wireless_blocked">开机后不打开首页，在后台等插线；用无线连过的手机蓝牙连上车机时，打开 CarO 改走无线自动连接。</string>
     <string name="settings_boot_overlay_missing_silent">还差悬浮窗权限：没有它，手机连上时投屏画面出不来。点这里去开；找不到的话，在车机系统设置的「应用」里找到 CarO，打开「悬浮窗」或「显示在其他应用上层」。</string>
-    <string name="home_banner_byd_autostart">本次安装或更新后还没收到开机广播：比亚迪每次更新都会重新开启「禁止后台启动项」，请关掉 CarO 的开关，开机自启动与蓝牙自动重连才能生效。</string>
-    <string name="home_banner_byd_autostart_action">去放行</string>
 </resources>

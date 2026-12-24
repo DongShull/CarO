@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,32 +70,16 @@ import org.caro.receiver.R
 import org.caro.receiver.connection.ScreenSpec
 import org.caro.receiver.settings.AppSettings
 import org.caro.receiver.vehicle.VehicleBridge
+import org.caro.receiver.vehicle.VehicleUi
+import org.caro.receiver.vehicle.rememberVehicleUiHost
+import org.caro.receiver.platform.vehicleui.VehicleUiHost
+import org.caro.receiver.platform.vehicleui.VehicleUiPlugin
 
 /** 屏幕宽到这个值进入左右全高分栏设置视图（类似 HarmonyOS / iPadOS 设置页）。 */
 private val RAIL_MIN = 720.dp
 
 /** 右侧设置内容的最大可读宽度，避免宽屏上开关与文字拉得过远。 */
 private val DETAIL_CONTENT_MAX = 820.dp
-
-private data class VehicleSettingsCapabilities(
-    val maintenance: Boolean,
-    val clusterSong: Boolean,
-    val appYield: Boolean,
-    val callPopup: Boolean,
-) {
-    val any: Boolean get() = maintenance || clusterSong || appYield || callPopup
-}
-
-/** 按车型契约的能力插槽决定设置项显隐：没有这项能力就不显示，不内置任何车型判断。 */
-private fun vehicleSettingsCapabilities(context: android.content.Context): VehicleSettingsCapabilities {
-    val outputs = VehicleBridge.outputs(context)
-    val callPopup = outputs?.callPopupShield?.available == true
-    val clusterSong = outputs?.clusterSong != null
-    val appYield = outputs?.appYield?.let { it.isAnyTargetInstalled || it.hasPendingRestore } == true
-    val maintenance = VehicleBridge.accessibility(context) != null ||
-        VehicleBridge.lifecycle(context)?.autostartGuide != null
-    return VehicleSettingsCapabilities(maintenance, clusterSong, appYield, callPopup)
-}
 
 /**
  * 设置页：
@@ -114,7 +99,10 @@ internal fun SettingsScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val app = context.applicationContext as CaroApp
     val hasExtensions = remember(context) { app.projectionRegistry.hasExtensions }
-    val showBydCategory = remember(context) { vehicleSettingsCapabilities(context).any }
+    val host = rememberVehicleUiHost()
+    val vehiclePlugin = remember(host) { VehicleUi.pluginFor(host.vehicle.identity.id) }
+    val vehicleCategory = remember(host, vehiclePlugin) { vehiclePlugin?.settingsCategory(host) }
+    val showVehicleCategory = vehicleCategory != null
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -125,6 +113,9 @@ internal fun SettingsScreen(
         val rail = maxWidth >= RAIL_MIN
         val narrowBack = maxWidth < 460.dp
         var selected by rememberSaveable { mutableStateOf(SettingsCategory.CONNECTION) }
+        LaunchedEffect(showVehicleCategory) {
+            if (!showVehicleCategory && selected == SettingsCategory.VEHICLE) selected = SettingsCategory.CONNECTION
+        }
         var advancedTab by rememberSaveable { mutableStateOf(AdvancedTab.DIAGNOSTICS) }
         var bootEnabled by remember(context) { mutableStateOf(org.caro.receiver.startup.BootStart.isEnabled(context)) }
         var jumpToWarning by remember { mutableIntStateOf(0) }
@@ -156,6 +147,8 @@ internal fun SettingsScreen(
                 screen = screen,
                 systemBluetoothAddress = systemBluetoothAddress,
                 wireless = wireless,
+                host = host,
+                vehiclePlugin = vehiclePlugin,
             ) {
                 bootEnabled = org.caro.receiver.startup.BootStart.isEnabled(context)
             }
@@ -171,7 +164,9 @@ internal fun SettingsScreen(
                         onBack = onBack,
                         compact = compact,
                         hasExtensions = hasExtensions,
-                        showBydCategory = showBydCategory,
+                        showVehicleCategory = showVehicleCategory,
+                        host = host,
+                        vehiclePlugin = vehiclePlugin,
                     )
                     if (showBoundedDiagnostics) {
                         Column(
@@ -184,7 +179,7 @@ internal fun SettingsScreen(
                                 ),
                             verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
                         ) {
-                            DetailHeader(selected, compact)
+                            DetailHeader(selected, compact, host, vehiclePlugin)
                             AdvancedTabBar(
                                 selected = advancedTab,
                                 compact = compact,
@@ -218,7 +213,7 @@ internal fun SettingsScreen(
                                     .heightIn(min = (minDetailHeight - verticalPad).coerceAtLeast(0.dp)),
                             ) {
                                 // ThemeToggle 固定在 AnimatedContent 之外，切分类时不闪烁。
-                                DetailHeader(selected, compact)
+                                DetailHeader(selected, compact, host, vehiclePlugin)
                                 Spacer(Modifier.size(if (compact) 12.dp else 16.dp))
                                 if (selected == SettingsCategory.ADVANCED) {
                                     AdvancedTabBar(
@@ -274,9 +269,13 @@ internal fun SettingsScreen(
                             .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        for (category in SettingsCategory.visibleEntries(hasExtensions, showBydCategory)) {
+                        for (category in SettingsCategory.visibleEntries(hasExtensions, showVehicleCategory)) {
+                            val title = if (category == SettingsCategory.VEHICLE) {
+                                vehiclePlugin?.settingsCategory(host)?.title ?: stringResource(R.string.settings_group_vehicle)
+                            } else stringResource(category.label)
                             CompactCategoryPill(
                                 category = category,
+                                title = title,
                                 selected = category == selected,
                                 compact = compact,
                                 onClick = { selected = category },
@@ -303,10 +302,11 @@ internal fun SettingsScreen(
                             .padding(top = if (compact) 12.dp else 16.dp, bottom = if (compact) 14.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
                     ) {
+                        val selectedInfo = if (selected == SettingsCategory.VEHICLE) vehiclePlugin?.settingsCategory(host) else null
                         val subtitleText = if (selected == SettingsCategory.ADVANCED && advancedTab == AdvancedTab.CREDITS) {
                             stringResource(CreditsPageFeature.subtitleRes)
                         } else {
-                            stringResource(selected.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
+                            (selectedInfo?.subtitle ?: stringResource(selected.subtitle)) + " · " + stringResource(R.string.settings_apply_hint)
                         }
                         Text(
                             text = subtitleText,
@@ -340,7 +340,9 @@ private fun SettingsSidebar(
     onBack: () -> Unit,
     compact: Boolean,
     hasExtensions: Boolean,
-    showBydCategory: Boolean,
+    showVehicleCategory: Boolean,
+    host: VehicleUiHost,
+    vehiclePlugin: VehicleUiPlugin?,
 ) {
     val backInteraction = remember { MutableInteractionSource() }
     Column(
@@ -401,8 +403,11 @@ private fun SettingsSidebar(
                 .selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (category in SettingsCategory.visibleEntries(hasExtensions, showBydCategory)) {
-                NavItem(category, category == selected) { onSelect(category) }
+            for (category in SettingsCategory.visibleEntries(hasExtensions, showVehicleCategory)) {
+                val title = if (category == SettingsCategory.VEHICLE) {
+                    vehiclePlugin?.settingsCategory(host)?.title ?: stringResource(R.string.settings_group_vehicle)
+                } else stringResource(category.label)
+                NavItem(category, category == selected, title) { onSelect(category) }
             }
         }
 
@@ -415,7 +420,7 @@ private fun SettingsSidebar(
 
 /** 右侧顶部：干净纯文字大标题（平滑切换），右侧固定常驻日夜切换胶囊不闪烁。 */
 @Composable
-private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
+private fun DetailHeader(category: SettingsCategory, compact: Boolean, host: VehicleUiHost, vehiclePlugin: VehicleUiPlugin?) {
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -427,18 +432,21 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
             transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(80)) },
             label = "settings_header_title",
         ) { current ->
+            val categoryInfo = if (current == SettingsCategory.VEHICLE) vehiclePlugin?.settingsCategory(host) else null
+            val titleText = categoryInfo?.title ?: stringResource(current.label)
+            val subtitleRaw = categoryInfo?.subtitle ?: stringResource(current.subtitle)
             Column(Modifier.fillMaxWidth()) {
                 Text(
-                    stringResource(current.label),
+                    titleText,
                     style = UiType.title(compact).copy(fontSize = if (compact) 22.sp else 26.sp),
                     color = Palette.Text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val subtitleText = if (current == SettingsCategory.ADVANCED) {
-                    stringResource(current.subtitle)
+                    subtitleRaw
                 } else {
-                    stringResource(current.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
+                    subtitleRaw + " · " + stringResource(R.string.settings_apply_hint)
                 }
                 Text(
                     subtitleText,
@@ -466,16 +474,16 @@ private enum class SettingsCategory(val label: Int, val subtitle: Int) {
     DISPLAY_AUDIO(R.string.settings_group_display_audio, R.string.settings_subtitle_display_audio),
     FUSION(R.string.settings_group_fusion, R.string.settings_subtitle_fusion),
     CAR_INTEGRATION(R.string.settings_group_car_integration, R.string.settings_subtitle_car_integration),
-    BYD_FEATURES(R.string.settings_group_byd, R.string.settings_subtitle_byd),
+    VEHICLE(R.string.settings_group_vehicle, R.string.settings_subtitle_vehicle),
     KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
     EXTENSIONS(R.string.settings_group_extensions, R.string.settings_subtitle_extensions),
     ADVANCED(R.string.settings_group_advanced, R.string.settings_subtitle_advanced),
     ;
 
     companion object {
-        fun visibleEntries(hasExtensions: Boolean, showBydCategory: Boolean): List<SettingsCategory> = values().filter { category ->
+        fun visibleEntries(hasExtensions: Boolean, showVehicleCategory: Boolean): List<SettingsCategory> = values().filter { category ->
             when (category) {
-                BYD_FEATURES -> showBydCategory
+                VEHICLE -> showVehicleCategory
                 EXTENSIONS -> hasExtensions
                 else -> true
             }
@@ -561,7 +569,7 @@ private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.DISPLAY_AUDIO -> Glyphs.Monitor
     SettingsCategory.FUSION -> Glyphs.CarLink
     SettingsCategory.CAR_INTEGRATION -> Glyphs.AutoLink
-    SettingsCategory.BYD_FEATURES -> Glyphs.Gear
+    SettingsCategory.VEHICLE -> Glyphs.Gear
     SettingsCategory.KEYS -> Glyphs.Wheel
     SettingsCategory.EXTENSIONS -> Glyphs.CarLink
     SettingsCategory.ADVANCED -> Glyphs.Document
@@ -576,6 +584,8 @@ private fun CategoryContent(
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     wireless: WirelessSettingsState,
+    host: VehicleUiHost,
+    vehiclePlugin: VehicleUiPlugin?,
     refreshBoot: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -620,6 +630,7 @@ private fun CategoryContent(
                     BluetoothAddressSection(settings, systemBluetoothAddress)
                 }
                 ConnectionDocuments()
+                VehicleOverrideSetting()
             }
         }
         SettingsCategory.DISPLAY_AUDIO -> Column(
@@ -650,27 +661,8 @@ private fun CategoryContent(
                 },
             )
         }
-        SettingsCategory.BYD_FEATURES -> {
-            val capabilities = remember(context) { vehicleSettingsCapabilities(context) }
-            SettingsGroup(stringResource(R.string.settings_group_byd)) {
-                if (capabilities.maintenance) {
-                    BydAdbCheck()
-                    BydCarSettings()
-                }
-                if (capabilities.clusterSong) {
-                    BydClusterSongSetting()
-                    BydLastResult("仪表")
-                }
-                if (capabilities.appYield) {
-                    BydAmapYieldSwitches()
-                    BydAmapManualActions()
-                    BydLastResult("高德")
-                }
-                if (capabilities.callPopup) {
-                    BydCallPopupSetting()
-                    BydLastResult("来电浮窗")
-                }
-            }
+        SettingsCategory.VEHICLE -> {
+            vehiclePlugin?.SettingsCategoryContent(host)
         }
         SettingsCategory.KEYS -> MediaKeySettingsSection()
         SettingsCategory.EXTENSIONS -> ExtensionsSettingsSection()
@@ -684,7 +676,7 @@ private fun CategoryContent(
 
 /** 导航项：平滑过渡的极简高光胶囊 + 左侧精致指示竖条，带微按压反馈。 */
 @Composable
-private fun NavItem(category: SettingsCategory, selected: Boolean, onClick: () -> Unit) {
+private fun NavItem(category: SettingsCategory, selected: Boolean, title: String, onClick: () -> Unit) {
     val compact = LocalCompact.current
     val shape = RoundedCornerShape(12.dp)
     val interactionSource = remember { MutableInteractionSource() }
@@ -741,7 +733,7 @@ private fun NavItem(category: SettingsCategory, selected: Boolean, onClick: () -
             modifier = Modifier.size(19.dp),
         )
         Text(
-            stringResource(category.label),
+            title,
             style = UiType.nav(compact).copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
             color = textColor,
             maxLines = 1,
@@ -754,6 +746,7 @@ private fun NavItem(category: SettingsCategory, selected: Boolean, onClick: () -
 @Composable
 private fun CompactCategoryPill(
     category: SettingsCategory,
+    title: String,
     selected: Boolean,
     compact: Boolean,
     onClick: () -> Unit,
@@ -800,7 +793,7 @@ private fun CompactCategoryPill(
             modifier = Modifier.size(16.dp),
         )
         Text(
-            stringResource(category.label),
+            title,
             style = UiType.action(compact).copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
             color = textColor,
             maxLines = 1,
@@ -851,6 +844,7 @@ private fun DetailFooter(compact: Boolean) {
                     .padding(horizontal = 8.dp, vertical = 1.dp),
             )
         }
+        FooterIdentityCode(compact = compact)
         Text(
             text = stringResource(R.string.settings_footer_disclaimer),
             style = UiType.footer(true),
@@ -859,6 +853,41 @@ private fun DetailFooter(compact: Boolean) {
             modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
+/** 设置页页脚品牌行后的短 ID：格式 CarO · XXXX-XXXX，点按复制；长 ID 不进页脚。 */
+@Composable
+private fun FooterIdentityCode(compact: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var identity by remember { mutableStateOf(org.caro.receiver.identity.DeviceIdentity.peek()) }
+    LaunchedEffect(context) {
+        if (identity == null) {
+            identity = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { org.caro.receiver.identity.DeviceIdentity.get(context.applicationContext) }.getOrNull()
+            }
+        }
+    }
+    val snapshot = identity ?: return
+    val interaction = remember { MutableInteractionSource() }
+    Text(
+        text = org.caro.receiver.identity.identityFooterLabel(snapshot.shortId),
+        style = UiType.footer(compact).copy(fontWeight = FontWeight.Medium),
+        color = Palette.Text2,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .pressScale(interaction, pressedScale = 0.97f)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                role = Role.Button,
+            ) {
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("identity_short", snapshot.shortId))
+                android.widget.Toast.makeText(context, context.getString(org.caro.receiver.R.string.settings_diag_identity_copied_short, snapshot.shortId), android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }
 
 @Composable

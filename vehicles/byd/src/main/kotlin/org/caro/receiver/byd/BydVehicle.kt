@@ -1,6 +1,7 @@
 package org.caro.receiver.byd
 
 import android.content.Context
+import android.os.Build
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,7 +24,9 @@ import org.caro.receiver.vehicle.api.Vehicle
 import org.caro.receiver.vehicle.api.VehicleDisplay
 import org.caro.receiver.vehicle.api.VehicleFingerprint
 import org.caro.receiver.vehicle.api.VehicleHost
+import org.caro.receiver.vehicle.api.VehicleClassInfo
 import org.caro.receiver.vehicle.api.VehicleIdentity
+import org.caro.receiver.vehicle.api.VehicleIdentityProvider
 import org.caro.receiver.vehicle.api.VehicleLifecycle
 import org.caro.receiver.vehicle.api.VehicleNetwork
 import org.caro.receiver.vehicle.api.VehicleOutputs
@@ -61,6 +64,17 @@ object BydVehicleProvider : VehicleProvider {
     override fun create(host: VehicleHost): Vehicle = BydVehicle(host)
 }
 
+/** 比亚迪车型分类标签（上报目录 / 日志头用）：固定车型标识 + 通用安卓 Build 归类。 */
+internal object BydVehicleIdentityProvider : VehicleIdentityProvider {
+    override val vehicleId: String = "byd-dilink3"
+
+    override fun classInfo(): VehicleClassInfo = VehicleClassInfo.of(
+        board = runCatching { Build.BOARD }.getOrNull(),
+        hardware = runCatching { Build.HARDWARE }.getOrNull(),
+        model = runCatching { Build.MODEL }.getOrNull(),
+    )
+}
+
 /** 比亚迪 DiLink 的车型适配实例：八组能力全部转发到既有的比亚迪实现，行为不变。 */
 class BydVehicle(private val host: VehicleHost) : Vehicle {
     private val context: Context get() = host.applicationContext as Context
@@ -74,6 +88,9 @@ class BydVehicle(private val host: VehicleHost) : Vehicle {
 
         override fun defaultOf(setting: VehicleSetting): Boolean? = BydVehicleDefaults.of(setting)
     }
+
+    /** 车型层只提供分类标签（不提供身份原料，不参与身份码哈希）：比亚迪标识 + 主板/硬件/型号归类。 */
+    override val identityProvider: VehicleIdentityProvider = BydVehicleIdentityProvider
 
     override val display: VehicleDisplay = BydVehicleDisplay
 

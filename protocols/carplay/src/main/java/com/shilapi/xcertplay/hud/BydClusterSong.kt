@@ -5,7 +5,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
 import org.caro.receiver.platform.log.Log
-import org.caro.receiver.platform.log.BydResults
+import org.caro.receiver.platform.vehicleui.VehicleMetricLog
 import com.shilapi.xcertplay.adb.AdbKeys
 import com.shilapi.xcertplay.adb.LocalAdb
 import com.shilapi.xcertplay.compat.Base64Compat
@@ -164,10 +164,10 @@ internal object BydClusterSong {
     private fun run(app: Context, args: String, clearing: Boolean = false): Boolean {
         val apk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
         val output = shell.run(app, "CLASSPATH=$apk app_process /system/bin ${BydClusterSongTool::class.java.name} $args")
-            ?: return false.also { BydResults.record(app, "仪表", "CarPlay ADB ${shell.lastAccess} 无返回 clear=$clearing") }
+            ?: return false.also { VehicleMetricLog.record(app, "仪表", "CarPlay ADB ${shell.lastAccess} 无返回 clear=$clearing") }
         return ClusterSongWriteResult.accepted(output, clearing).also {
             val codes = output.lines().filter { line -> line.matches(Regex("(source|state|text)=-?[0-9]+|write=ERR [A-Za-z0-9_.]+(Exception|Error)")) }
-            BydResults.record(app, "仪表", "CarPlay clear=$clearing 返回码=$codes 符合预期=$it")
+            VehicleMetricLog.record(app, "仪表", "CarPlay clear=$clearing 返回码=$codes 符合预期=$it")
         }
     }
 }

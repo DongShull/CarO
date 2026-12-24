@@ -122,8 +122,7 @@ internal class HiCarProjectionBackend(private val app: CaroApp) : ProjectionBack
             channelId = "hicar",
             badge = "HiCar",
             tagPrefixes = setOf(
-                "CarO-506", "CarO-502", "CarO-HiCarCaps", "CarO-BydProbe",
-                "CarO-BydSong", "CarO-BydYield", "CarO-BydCallPopup", "CarO-Volume", "CarO-Session",
+                "CarO-506", "CarO-502", "CarO-HiCarCaps", "CarO-Volume", "CarO-Session",
                 "CarO-Wired",
                 "CarO-Wireless",
                 "CarO-Connection",
@@ -135,7 +134,7 @@ internal class HiCarProjectionBackend(private val app: CaroApp) : ProjectionBack
                 "CarO-CarHome",
                 "CarHotspotAuto",
                 "ScanPause",
-            ),
+            ) + org.caro.receiver.platform.vehicleui.VehicleUiPlugins.all().flatMap { it.logProfileTagPrefixes },
         )
 
         val PROTOCOL = ProjectionProtocol(

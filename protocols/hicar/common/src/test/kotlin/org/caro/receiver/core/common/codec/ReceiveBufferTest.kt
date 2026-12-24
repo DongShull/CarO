@@ -28,7 +28,7 @@ class ReceiveBufferTest {
     }
 
     @Test
-    fun growsByDoubling() {
+    fun growsTwiceInSize() {
         val buffer = ReceiveBuffer(4)
         val first = buffer.array
         val data = ByteArray(1000) { it.toByte() }

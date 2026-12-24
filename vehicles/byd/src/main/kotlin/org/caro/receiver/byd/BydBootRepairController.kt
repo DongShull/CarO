@@ -2,7 +2,6 @@ package org.caro.receiver.byd
 
 import android.content.Context
 import org.caro.receiver.platform.log.Log
-import org.caro.receiver.platform.log.BydResults
 import org.caro.receiver.vehicle.api.AdbChannelResult
 import org.caro.receiver.vehicle.api.VehicleAdbConnection
 import org.caro.receiver.wifi.AdbSwitchResult

@@ -88,15 +88,22 @@ object BrandProfileStore {
         val rawRes: Int,
     )
 
-    /** 全部内置预设（含「CarO 默认」第一项），供设置页与 HiCar 规范页 502 卡片统一渲染。 */
-    val BUILT_IN_PRESETS: List<BuiltInPreset> = listOf(
-        BuiltInPreset(DEFAULT_PRESET_ID, "CarO 默认", R.raw.caro_brand_icon_default),
-        BuiltInPreset("byd_dynasty", "王朝", R.raw.caro_brand_icon_byd_dynasty),
-        BuiltInPreset("byd_ocean", "海洋", R.raw.caro_brand_icon_byd_ocean),
-        BuiltInPreset("byd_fangchengbao", "方程豹", R.raw.caro_brand_icon_byd_fangchengbao),
-        BuiltInPreset("byd_denza", "腾势", R.raw.caro_brand_icon_byd_denza),
-        BuiltInPreset("byd_yangwang", "仰望", R.raw.caro_brand_icon_byd_yangwang),
-    )
+    private val DEFAULT_PRESET = BuiltInPreset(DEFAULT_PRESET_ID, "CarO 默认", R.raw.caro_brand_icon_default)
+
+    /**
+     * 全部已注册预设（含「CarO 默认」第一项）：车型专属图标由当前编入的车型 UI 插件提供，
+     * 底座不再内置任何车型品牌文案/资源；generic 构建没有车型插件时只剩默认项。
+     */
+    val BUILT_IN_PRESETS: List<BuiltInPreset>
+        get() = listOf(DEFAULT_PRESET) + org.caro.receiver.platform.vehicleui.VehicleUiPlugins.all()
+            .flatMap { it.brandPresets }
+            .map { BuiltInPreset(it.id, it.label, it.rawRes) }
+
+    /** 当前车型实际应显示的预设（按当前识别到的车型插件过滤，避免非该车型出现别家品牌入口）。 */
+    fun builtInPresets(context: Context): List<BuiltInPreset> {
+        val plugin = org.caro.receiver.vehicle.VehicleUi.plugin(context)
+        return listOf(DEFAULT_PRESET) + plugin?.brandPresets.orEmpty().map { BuiltInPreset(it.id, it.label, it.rawRes) }
+    }
 
     data class State(
         val customBrandName: String? = null,
@@ -576,7 +583,7 @@ object BrandProfileStore {
 
         // 2. 按频次降序取前 limit 桶均值作为调色板（含透明桶排在前以缩短 tRNS 块）
         val paletteArgb = bucketCount.entries
-            .sortedByDescending { it.value }
+            .sortedWith(compareBy<Map.Entry<Int, Int>> { it.value }.reversed())
             .take(limit)
             .map { (key, cnt) ->
                 val a = (bucketSumA.getValue(key) / cnt).toInt().coerceIn(0, 255)

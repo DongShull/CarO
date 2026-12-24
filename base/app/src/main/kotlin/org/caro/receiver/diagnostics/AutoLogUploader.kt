@@ -9,6 +9,8 @@ import android.os.Build
 import android.util.Base64
 import org.caro.receiver.BuildConfig
 import org.caro.receiver.CaroApp
+import org.caro.receiver.identity.DeviceIdentity
+import org.caro.receiver.identity.DeviceIdentitySnapshot
 import org.caro.receiver.platform.log.Log
 import java.io.File
 import java.io.RandomAccessFile
@@ -142,6 +144,7 @@ internal object AutoLogUploader {
         if (!probeEndpoint(app)) return
 
         val model = sanitize(Build.MODEL)
+        val identity = DeviceIdentity.get(app)
         var uploadedAny = false
         for (entry in uploadPlan()) {
             val (file, key) = entry
@@ -160,7 +163,7 @@ internal object AutoLogUploader {
                     .getOrElse { markFailure(); return }
                 val (end, body) = chunk
                 if (end == offset) break // 等待完整行
-                val ok = uploadChunk(app, key, offset, end, model, body)
+                val ok = uploadChunk(app, key, offset, end, model, body, identity)
                 if (!ok) {
                     markFailure()
                     persistState(app)
@@ -177,7 +180,7 @@ internal object AutoLogUploader {
             persistState(app)
             Log.i(TAG, "自动全量上报完成（来源=$reason）")
         }
-        uploadSettingsSnapshot(app, model, reason)
+        uploadSettingsSnapshot(app, model, reason, identity)
     }
 
     /** 上传顺序：上一份 → 当前 → 崩溃记录。 */
@@ -216,24 +219,35 @@ internal object AutoLogUploader {
             start + size to safeBody(data.decodeToString(0, size))
         }
 
-    private fun uploadChunk(app: Context, key: String, offset: Long, end: Long, model: String, bytes: ByteArray): Boolean {
+    private fun uploadChunk(
+        app: Context,
+        key: String,
+        offset: Long,
+        end: Long,
+        model: String,
+        bytes: ByteArray,
+        identity: DeviceIdentitySnapshot,
+    ): Boolean {
         state.seq += 1
-        val stamp = SimpleDateFormat("HHmm", Locale.US).format(Date())
-        val name = "${stamp}_${model}_auto_${key.substringBeforeLast('.')}_${state.seq}.log"
-        val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        val summary = "[诊断-自动] $model(A${Build.VERSION.RELEASE}) | CarO ${BuildConfig.VERSION_NAME} | " +
-            "${protocol(app)} | $key 增量 ${bytes.size} 字节（偏移 $offset～$end）"
+        val now = System.currentTimeMillis()
+        val protocolLabel = protocol(app)
+        val suffix = "auto_${key.substringBeforeLast('.')}_${state.seq}"
+        val target = IdentityReportCatalog.build(app, identity, protocolLabel, now, suffix)
+        val headerWithSource = target.header + "上报来源：自动全量（文件=$key 偏移=$offset～$end）\n"
+        val content = safeBody(headerWithSource + bytes.toString(Charsets.UTF_8))
+        val summary = "[诊断-自动] 短ID=${identity.shortId} | 车型=${identity.vehicleId} | $model(A${Build.VERSION.RELEASE}) | " +
+            "CarO ${BuildConfig.VERSION_NAME} | $protocolLabel | $key 增量 ${bytes.size} 字节（偏移 $offset～$end）"
         val payload = JSONObject()
             .put("access_token", BuildConfig.REPORT_TOKEN)
-            .put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            .put("content", Base64.encodeToString(content, Base64.NO_WRAP))
             .put("message", DiagnosticsLogPipeline.redactSensitive(summary))
             .toString().toByteArray(Charsets.UTF_8)
-        val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/logs/auto/$day/$name")
+        val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/${target.relativePath}")
         return runCatching {
             val code = postPayload(url, payload)
             when {
                 code == 201 -> {
-                    Log.i(TAG, "自动上报 $key 偏移 $offset～$end（${bytes.size} 字节）成功")
+                    Log.i(TAG, "自动上报 $key 偏移 $offset～$end（${bytes.size} 字节）成功，路径=${target.relativePath} 短ID=${identity.shortId}")
                     true
                 }
                 code == 413 -> {
@@ -263,24 +277,27 @@ internal object AutoLogUploader {
     }
 
     /** 设置快照与机型信息：每次进程只传一份。 */
-    private fun uploadSettingsSnapshot(app: Context, model: String, reason: String) {
+    private fun uploadSettingsSnapshot(app: Context, model: String, reason: String, identity: DeviceIdentitySnapshot) {
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         if (settingsSentDay == day) return
         settingsSentDay = day
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-        val name = "${stamp}_${model}_auto_settings.log"
-        val header = "机型=${Build.MODEL}，系统=Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}），" +
-            "CarO=${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}），协议=${protocol(app)}，触发=$reason\n"
+        val now = System.currentTimeMillis()
+        val protocolLabel = protocol(app)
+        val target = IdentityReportCatalog.build(app, identity, protocolLabel, now, suffix = "auto_settings")
+        val header = target.header +
+            "机型=${Build.MODEL}，系统=Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}），" +
+            "CarO=${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}），协议=$protocolLabel，触发=$reason\n"
         val content = safeBody(header + SettingsSnapshotDump.lines(app).joinToString("\n"))
-        val summary = "[诊断-自动] $model | CarO ${BuildConfig.VERSION_NAME} | 设置快照（${content.size} 字节）"
+        val summary = "[诊断-自动] 短ID=${identity.shortId} | 车型=${identity.vehicleId} | $model | " +
+            "CarO ${BuildConfig.VERSION_NAME} | 设置快照（${content.size} 字节）"
         val payload = JSONObject()
             .put("access_token", BuildConfig.REPORT_TOKEN)
             .put("content", Base64.encodeToString(content, Base64.NO_WRAP))
             .put("message", DiagnosticsLogPipeline.redactSensitive(summary))
             .toString().toByteArray(Charsets.UTF_8)
-        val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/logs/auto/$day/$name")
+        val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/${target.relativePath}")
         val ok = runCatching { postPayload(url, payload) == 201 }.getOrDefault(false)
-        Log.i(TAG, "设置快照${if (ok) "已" else "未"}上报（${content.size} 字节，来源=$reason）")
+        Log.i(TAG, "设置快照${if (ok) "已" else "未"}上报（${content.size} 字节，来源=$reason，路径=${target.relativePath} 短ID=${identity.shortId}）")
     }
 
     // ---------------------------------------------------------------- 前置检查

@@ -210,7 +210,7 @@ data class WheelKeyConfigSnapshot(
  * 方向盘场景预设：不写死单一按键方案，提供几套常见开箱配置；
  * 套用后仍可在下方自定义学习列表里把任意功能改绑到方向盘上的任意空闲键。
  */
-enum class WheelKeyPreset(
+data class WheelKeyPreset(
     val id: String,
     val title: String,
     val summary: String,
@@ -219,85 +219,75 @@ enum class WheelKeyPreset(
     val tagHighlight: Boolean = false,
     val config: WheelKeyConfigSnapshot,
 ) {
-    STANDARD(
-        id = "standard",
-        title = "标准默认",
-        summary = "音乐切歌 + 双击小艺，不占用其他键",
-        detail = "仅启用内置标准与比亚迪基础键识别（切歌、331/353 播放、双击唤小艺、单按留小迪），不写死额外方向盘映射。",
-        config = WheelKeyConfigSnapshot(
-            mediaKeysEnabled = true,
-            voiceKeysEnabled = true,
-            doublePressVoice = true,
-            voiceLongPressOnly = false,
-            blockCarVoiceDuringProjection = false,
-            callKeysEnabled = false,
-            starGestures = false,
-            customBindings = emptyMap(),
-        ),
-    ),
-    BYD_NAV(
-        id = "byd_nav",
-        title = "比亚迪投屏导航",
-        summary = "音乐/双击小艺/通话 + 模式键回主页/融合桌面",
-        detail = "投屏前台时模式键(289)回融合桌面/主页，单按语音留小迪、双击唤小艺，不抢占车机底栏返回键；可在下方改学任意方向盘键。",
-        tag = "推荐",
-        tagHighlight = true,
-        config = WheelKeyConfigSnapshot(
-            mediaKeysEnabled = true,
-            voiceKeysEnabled = true,
-            doublePressVoice = true,
-            voiceLongPressOnly = false,
-            blockCarVoiceDuringProjection = false,
-            callKeysEnabled = true,
-            starGestures = false,
-            customBindings = mapOf(
-                WheelAction.NAV_HOME to WheelKey(289),
-            ),
-        ),
-    ),
-    PHONE_FIRST(
-        id = "phone_first",
-        title = "手机优先全控",
-        summary = "屏蔽小迪直唤小艺 + 模式/确认控投屏",
-        detail = "投屏期间语音单按直唤小艺/Siri 并屏蔽原车小迪，接听挂断转手机，模式(289)/确认(23)控制投屏，不抢占车机返回键，离屏自动还给车机。",
-        config = WheelKeyConfigSnapshot(
-            mediaKeysEnabled = true,
-            voiceKeysEnabled = true,
-            doublePressVoice = false,
-            voiceLongPressOnly = false,
-            blockCarVoiceDuringProjection = true,
-            callKeysEnabled = true,
-            starGestures = false,
-            customBindings = mapOf(
-                WheelAction.NAV_HOME to WheelKey(289),
-                WheelAction.NAV_SELECT to WheelKey(MediaKeyForwarder.KEYCODE_DPAD_CENTER),
-            ),
-        ),
-    ),
-    MEDIA_ONLY(
-        id = "media_only",
-        title = "仅控音乐",
-        summary = "只转发切歌播放，语音通话全留原车",
-        detail = "极简防冲突模式：仅接管上下首与播放暂停，原车语音、蓝牙通话及其他方向盘按键完全不拦截。",
-        config = WheelKeyConfigSnapshot(
-            mediaKeysEnabled = true,
-            voiceKeysEnabled = false,
-            doublePressVoice = true,
-            voiceLongPressOnly = false,
-            blockCarVoiceDuringProjection = false,
-            callKeysEnabled = false,
-            starGestures = false,
-            customBindings = emptyMap(),
-        ),
-    ),
-    ;
-
     companion object {
-        fun fromId(id: String?): WheelKeyPreset? = entries.firstOrNull { it.id == id }
+        /** 通用内置预设（与车型无关；车型专属预设由车型 UI 插件按当前车型贡献）。 */
+        val STANDARD = WheelKeyPreset(
+            id = "standard",
+            title = "标准默认",
+            summary = "音乐切歌 + 双击小艺，不占用其他键",
+            detail = "仅启用内置标准键识别（切歌、331/353 播放、双击唤小艺、单按留小迪），不写死额外方向盘映射。",
+            config = WheelKeyConfigSnapshot(
+                mediaKeysEnabled = true,
+                voiceKeysEnabled = true,
+                doublePressVoice = true,
+                voiceLongPressOnly = false,
+                blockCarVoiceDuringProjection = false,
+                callKeysEnabled = false,
+                starGestures = false,
+                customBindings = emptyMap(),
+            ),
+        )
+
+        val PHONE_FIRST = WheelKeyPreset(
+            id = "phone_first",
+            title = "手机优先全控",
+            summary = "屏蔽小迪直唤小艺 + 模式/确认控投屏",
+            detail = "投屏期间语音单按直唤小艺/Siri 并屏蔽原车小迪，接听挂断转手机，模式(289)/确认(23)控制投屏，不抢占车机返回键，离屏自动还给车机。",
+            config = WheelKeyConfigSnapshot(
+                mediaKeysEnabled = true,
+                voiceKeysEnabled = true,
+                doublePressVoice = false,
+                voiceLongPressOnly = false,
+                blockCarVoiceDuringProjection = true,
+                callKeysEnabled = true,
+                starGestures = false,
+                customBindings = mapOf(
+                    WheelAction.NAV_HOME to WheelKey(289),
+                    WheelAction.NAV_SELECT to WheelKey(MediaKeyForwarder.KEYCODE_DPAD_CENTER),
+                ),
+            ),
+        )
+
+        val MEDIA_ONLY = WheelKeyPreset(
+            id = "media_only",
+            title = "仅控音乐",
+            summary = "只转发切歌播放，语音通话全留原车",
+            detail = "极简防冲突模式：仅接管上下首与播放暂停，原车语音、蓝牙通话及其他方向盘按键完全不拦截。",
+            config = WheelKeyConfigSnapshot(
+                mediaKeysEnabled = true,
+                voiceKeysEnabled = false,
+                doublePressVoice = true,
+                voiceLongPressOnly = false,
+                blockCarVoiceDuringProjection = false,
+                callKeysEnabled = false,
+                starGestures = false,
+                customBindings = emptyMap(),
+            ),
+        )
+
+        val BASE_PRESETS: List<WheelKeyPreset> = listOf(STANDARD, PHONE_FIRST, MEDIA_ONLY)
+
+        /** 合并通用预设与当前车型插件贡献的预设（车型预设置于标准默认之后，保持旧版展示顺序）。 */
+        fun all(vehiclePresets: List<WheelKeyPreset> = emptyList()): List<WheelKeyPreset> =
+            if (vehiclePresets.isEmpty()) BASE_PRESETS
+            else listOf(STANDARD) + vehiclePresets + listOf(PHONE_FIRST, MEDIA_ONLY)
+
+        fun fromId(id: String?, vehiclePresets: List<WheelKeyPreset> = emptyList()): WheelKeyPreset? =
+            all(vehiclePresets).firstOrNull { it.id == id }
 
         /** 返回与当前完整配置完全一致的预设；只要用户改过任一开关或学过自定义键位即返回 null（自定义）。 */
-        fun match(snapshot: WheelKeyConfigSnapshot): WheelKeyPreset? =
-            entries.firstOrNull { it.config == snapshot }
+        fun match(snapshot: WheelKeyConfigSnapshot, vehiclePresets: List<WheelKeyPreset> = emptyList()): WheelKeyPreset? =
+            all(vehiclePresets).firstOrNull { it.config == snapshot }
     }
 }
 

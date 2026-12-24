@@ -11,6 +11,7 @@ class GenericVehicleTest {
         // 原生安卓兜底如实标缺：不读车辆信号、不写仪表、不屏蔽来电、不动别的应用、不内置厂商键码。
         val vehicle: Vehicle = GenericVehicle
         assertEquals(GENERIC_VEHICLE_ID, vehicle.identity.id)
+        assertEquals(GENERIC_VEHICLE_ID, vehicle.identityProvider?.vehicleId)
         assertNull(vehicle.display)
         assertNull(vehicle.wheelKeys)
         assertNull(vehicle.accessibility)

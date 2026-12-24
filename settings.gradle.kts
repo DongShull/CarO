@@ -32,11 +32,10 @@ include(":base:contract:projection-api")
 include(":base:contract:vehicle")
 // 原生安卓兜底车型（无车型适配命中时使用）；真实车型适配放在 vehicles/<车型>。
 include(":vehicles:generic")
-// 比亚迪 DiLink3 真车型适配模块（默认编入；-Pcaro.vehicle 可追加其它车型模块）。
-include(":vehicles:byd")
 // 可选车型适配插槽：通过 -Pcaro.vehicle=foo,bar 或环境变量 CARO_VEHICLE 按需编入。
-// 默认不额外编入模块（默认行为仍是内置比亚迪适配 + 通用安卓兜底）；清空参数或删除 vehicles/<名称> 目录即可切割。
-val enabledVehicleNames: List<String> = (
+// 不传参数时编入 vehicles/<名称>/default-vehicle.flag 标记的默认车型（保持既有默认行为）；
+// 传 generic 时只编入通用兜底，不编入任何真车型；新车型按 vehicles/<名称> 目录提供，底座源码不点名任何车型。
+val requestedVehicleNames: List<String> = (
     providers.gradleProperty("caro.vehicle").orNull
         ?: providers.environmentVariable("CARO_VEHICLE").orNull
     )
@@ -45,12 +44,17 @@ val enabledVehicleNames: List<String> = (
     ?.filter { it.isNotEmpty() }
     ?.distinct()
     .orEmpty()
-
+val defaultVehicleNames: List<String> = rootDir.resolve("vehicles").listFiles()
+    ?.filter { it.isDirectory && File(it, "default-vehicle.flag").isFile && it.name != "generic" }
+    ?.map { it.name }
+    ?.sorted()
+    .orEmpty()
+val enabledVehicleNames: List<String> = if (requestedVehicleNames.isEmpty()) defaultVehicleNames else requestedVehicleNames
 for (vehicleName in enabledVehicleNames) {
     require(Regex("^[a-z][a-z0-9_-]*$").matches(vehicleName)) {
         "车型适配模块名称非法：$vehicleName（仅允许小写字母、数字、下划线与短横线）"
     }
-    if (vehicleName == "generic" || vehicleName == "byd") continue
+    if (vehicleName == "generic") continue
     val vehicleDir = rootDir.resolve("vehicles/$vehicleName")
     require(vehicleDir.resolve("build.gradle.kts").isFile || vehicleDir.resolve("build.gradle").isFile) {
         "找不到启用的车型适配模块：vehicles/$vehicleName（未发现 build.gradle.kts）"
@@ -63,6 +67,8 @@ include(":protocols:hicar:dmsdp")
 include(":protocols:hicar:hisight")
 // 会话编排：把上面几层串成一次完整连接，并提供基于 java.net 的阻塞 I/O 执行器（纯 JVM）。
 include(":protocols:hicar:session")
+// HiCar 安卓适配层（融合桌面/镜像/能力注册表等），org.caro.receiver.hicar 包落点。
+include(":protocols:hicar:android")
 
 // 安卓适配层（USB、网络、解码、蓝牙、WiFi）。
 include(":base:platform")

@@ -272,6 +272,12 @@ interface Vehicle {
     val network: VehicleNetwork?
 
     /**
+     * 车型身份分类标签（车型标识 + 主板/硬件/型号归类）：只用于上报目录、日志头与分类展示，
+     * 不参与身份码哈希；`null` 表示当前车型未提供，底座按 generic 标签兜底，不影响身份码功能。
+     */
+    val identityProvider: VehicleIdentityProvider? get() = null
+
+    /**
      * 某项车型联动开关当前生效值（用户设置 > 车型默认 > 通用默认）。偏好文件与键名由车型适配自己保管，
      * 通用底座不碰车型的键名；返回 `null` 表示当前车型不提供这项设置（按不支持处理）。
      */

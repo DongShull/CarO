@@ -4,18 +4,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import org.caro.receiver.byd.BydVehicleProvider
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.settings.AppSettings
 import org.caro.receiver.vehicle.api.GenericVehicle
 import org.caro.receiver.vehicle.api.Vehicle
 import org.caro.receiver.vehicle.api.VehicleChoice
+import org.caro.receiver.vehicle.api.GENERIC_VEHICLE_ID
 import org.caro.receiver.vehicle.api.VehicleFingerprint
 import org.caro.receiver.vehicle.api.VehicleSelector
 import org.caro.receiver.vehicle.api.VehicleProvider
 import org.caro.receiver.vehicle.api.VehicleSetting
 import org.caro.receiver.vehicle.api.VehicleSettingDefaults
 import java.util.ServiceLoader
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * 车型运行时：按指纹（加设置手动覆盖）挑出当前车型的适配实例，进程内选一次。
@@ -27,12 +30,12 @@ internal object VehicleRuntime {
     private const val TAG = "CarO-App"
 
     /**
-     * 编入包的车型适配，按顺序匹配，先匹配到的生效：默认内建比亚迪适配；通过 `-Pcaro.vehicle=...`
-     * 编入的 `vehicles/<车型>` 模块通过 `META-INF/services/org.caro.receiver.vehicle.api.VehicleProvider` 被发现。
+     * 编入包的车型适配全部经 ServiceLoader 发现（`META-INF/services/...VehicleProvider`），
+     * 底座源码不点名任何车型；默认构建编入的模块由 `-Pcaro.vehicle` / settings.gradle.kts 决定。
      */
     private val providers: List<VehicleProvider> = run {
-        val list = mutableListOf<VehicleProvider>(BydVehicleProvider)
-        val seen = mutableSetOf(BydVehicleProvider.id)
+        val list = mutableListOf<VehicleProvider>()
+        val seen = mutableSetOf<String>()
         runCatching {
             ServiceLoader.load(VehicleProvider::class.java, VehicleRuntime::class.java.classLoader)
         }.getOrNull()?.forEach { provider ->
@@ -40,6 +43,17 @@ internal object VehicleRuntime {
         }
         list
     }
+
+    /** 车型清单/覆盖变化时递增，界面按它重组（手动改车型后设置页立即跟着换）。 */
+    private val _version = MutableStateFlow(0)
+    val version: StateFlow<Int> = _version.asStateFlow()
+
+    data class VehicleOption(val id: String, val displayName: String)
+
+    /** 可手动选择的车型清单：自动识别、各编入车型、通用安卓兜底。 */
+    fun options(): List<VehicleOption> = listOf(VehicleOption("", "自动识别")) +
+        providers.map { VehicleOption(it.id, it.displayName) } +
+        VehicleOption(GENERIC_VEHICLE_ID, "通用安卓")
 
     @Volatile
     private var resolved: VehicleChoice? = null
@@ -62,6 +76,17 @@ internal object VehicleRuntime {
 
     /** 当前车型，还没选过时返回 `null`（只想看一眼状态时不为此去创建适配实例）。 */
     fun currentIfResolved(): Vehicle? = if (resolved == null) null else vehicle
+
+    /** 手动改车型：写回既有 `vehicle_override` 设置（键名不变），清空选择缓存并通知设置页立即重组。 */
+    fun setOverride(context: Context, vehicleId: String) {
+        AppSettings(context).vehicleOverride = vehicleId.trim()
+        synchronized(this) {
+            resolved = null
+            vehicle = GenericVehicle
+        }
+        _version.value += 1
+        logChoice(context)
+    }
 
     /** 选择结果（车型 id 与依据）；还没选过时先选。 */
     fun choice(context: Context): VehicleChoice {

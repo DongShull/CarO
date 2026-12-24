@@ -259,7 +259,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (isFinishing) {
-            (application as? CaroApp)?.restoreBydYieldOnExit("主界面关闭")
+            (application as? CaroApp)?.restoreVehicleYieldOnExit("主界面关闭")
         }
         super.onDestroy()
     }

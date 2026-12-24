@@ -1,5 +1,7 @@
 package org.caro.receiver.vehicle.api
 
+import android.os.Build
+
 /** 通用安卓的身份：不认车型，对所有车型设置都没有默认值。 */
 object GenericVehicleIdentity : VehicleIdentity {
     override val id: String = GENERIC_VEHICLE_ID
@@ -34,5 +36,19 @@ object GenericVehicle : Vehicle {
 
     override val network: VehicleNetwork? = null
 
+    /** 原生安卓兜底分类标签：车型标识 generic + 通用安卓 Build 归类；同样不参与身份码哈希。 */
+    override val identityProvider: VehicleIdentityProvider = GenericVehicleIdentityProvider
+
     override fun toString(): String = "GenericVehicle"
+}
+
+/** 通用安卓兜底的分类标签实现（只提供标签，不提供身份原料）。 */
+internal object GenericVehicleIdentityProvider : VehicleIdentityProvider {
+    override val vehicleId: String = GENERIC_VEHICLE_ID
+
+    override fun classInfo(): VehicleClassInfo = VehicleClassInfo.of(
+        board = runCatching { Build.BOARD }.getOrNull(),
+        hardware = runCatching { Build.HARDWARE }.getOrNull(),
+        model = runCatching { Build.MODEL }.getOrNull(),
+    )
 }

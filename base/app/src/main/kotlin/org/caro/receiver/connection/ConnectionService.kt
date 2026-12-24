@@ -67,7 +67,7 @@ class ConnectionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        (application as? CaroApp)?.restoreBydYieldOnExit("有线服务/应用从最近任务划掉")
+        (application as? CaroApp)?.restoreVehicleYieldOnExit("有线服务/应用从最近任务划掉")
         super.onTaskRemoved(rootIntent)
     }
 
@@ -76,7 +76,7 @@ class ConnectionService : Service() {
         controller.removeHostListener(listener)
         if (inForeground) controller.serviceInForeground = false
         if (!leaving) controller.onServiceDestroyed()
-        (application as? CaroApp)?.restoreBydYieldOnExit("有线投屏服务销毁")
+        (application as? CaroApp)?.restoreVehicleYieldOnExit("有线投屏服务销毁")
         // 有线投屏会话断开：自动全量日志上报补一次增量（独立模块，不碰一键上报；无网继续本地积攒）。
         org.caro.receiver.diagnostics.AutoLogUploader.requestDrain(applicationContext, "有线会话断开")
         super.onDestroy()

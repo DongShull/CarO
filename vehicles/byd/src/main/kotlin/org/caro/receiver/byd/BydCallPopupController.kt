@@ -11,7 +11,6 @@ import android.os.HandlerThread
 import android.os.Process
 import android.os.SystemClock
 import org.caro.receiver.platform.log.Log
-import org.caro.receiver.platform.log.BydResults
 import org.caro.receiver.wifi.AdbSwitchResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

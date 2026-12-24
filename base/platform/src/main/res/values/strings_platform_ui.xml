@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="row_help">说明</string>
+    <string name="row_help_shown">已展开</string>
+    <string name="row_help_hidden">已收起</string>
+    <string name="settings_advanced_expand">展开高级选项</string>
+    <string name="settings_advanced_collapse">收起高级选项</string>
+    <string name="settings_boot_no_settings_page">这台车机上没有对应的系统设置页，请在车机的系统设置里手动找。</string>
+    <string name="settings_adb_checking">正在连车机的网络 ADB……车机弹出「允许调试吗」时，请勾选「一律允许」再点「允许」。</string>
+    <string name="settings_adb_adb_off">连不上车机的网络 ADB：请先在车机的开发者选项里打开网络 ADB（端口 5555），再关掉、打开这个开关重新检查。</string>
+    <string name="settings_adb_not_approved">车机没有授权：关掉、再打开这个开关，在车机弹出的框里勾选「一律允许」再点「允许」。</string>
+    <string name="settings_adb_tls_only">这台车机只支持加密的「无线调试」，这个功能用不了。</string>
+    <string name="settings_scan_pause_denied">车机系统不让改，这个功能用不了。</string>
+    <string name="settings_adb_failed">没有成功（超时或出错）。请导出诊断日志反馈。</string>
+    <string name="settings_adb_cancel">取消</string>
+    <string name="settings_adb_confirm">打开</string>
+</resources>

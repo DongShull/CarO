@@ -4,9 +4,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.widget.Toast
-import org.caro.receiver.byd.BydBootRepairController
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.wifi.AdbSwitchResult
+import org.caro.receiver.wifi.LocalAdbChannel
+import org.caro.receiver.vehicle.api.AdbChannelResult
 import java.util.concurrent.Executors
 
 /** Only a package enabled before the test may be restored by this process. */
@@ -34,14 +35,19 @@ internal object TestIsolation {
 
     private fun change(app: CaroApp, entering: Boolean) {
         val result = runCatching {
-            BydBootRepairController.runWithAdb(app, ask = entering) { adb ->
-                if (entering && !wanted) return@runWithAdb BydBootRepairController.RepairReport(AdbSwitchResult.DONE)
+            val outcome = LocalAdbChannel.shared(app).run(ask = entering) { adb ->
+                if (entering && !wanted) return@run AdbSwitchResult.DONE
                 val output = adb.shell(if (entering) acquire() else restore()).trim()
                 Log.i("CarO-Test", "进入=$entering $output")
-                BydBootRepairController.RepairReport(
-                    if (output.endsWith("OK")) AdbSwitchResult.DONE else AdbSwitchResult.FAILED,
-                )
-            }.access
+                if (output.endsWith("OK")) AdbSwitchResult.DONE else AdbSwitchResult.FAILED
+            }
+            when (outcome) {
+                is AdbChannelResult.Ok -> outcome.value
+                AdbChannelResult.AdbOff -> AdbSwitchResult.ADB_OFF
+                AdbChannelResult.NotApproved -> AdbSwitchResult.NOT_APPROVED
+                AdbChannelResult.TlsOnly -> AdbSwitchResult.TLS_ONLY
+                is AdbChannelResult.Failed -> AdbSwitchResult.FAILED
+            }
         }.getOrNull()
         if (result != AdbSwitchResult.DONE) {
             if (entering) wanted = false

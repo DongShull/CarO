@@ -130,6 +130,16 @@ class BydVehicleProviderTest {
     }
 
     @Test
+    fun bydIdentityProviderProvidesClassificationLabelsOnly() {
+        val provider = BydVehicleIdentityProvider
+        assertEquals("byd-dilink3", provider.vehicleId)
+        val cls = provider.classInfo()
+        assertEquals(cls, provider.classInfo())
+        assertEquals(cls.summary, cls.board + "/" + cls.hardware + "/" + cls.model)
+        assertEquals("byd-dilink3", org.caro.receiver.vehicle.api.VehicleIdentityProvider.sanitizeVehicleId(provider.vehicleId))
+    }
+
+    @Test
     fun bydDisplayKeepsTheOriginalMirrorFrameDefaults() {
         val spec = BydVehicleDisplay.mirrorFrame
         assertEquals(38f, spec.horizontalBorderDp)

@@ -13,11 +13,8 @@ import org.caro.receiver.platform.log.Log
 internal object SystemIntents {
     private const val TAG = "CarO-SystemIntents"
 
-    /** 常见比亚迪 DiLink 与安卓车机自带文件管理器包名（按车机优先顺序尝试）。 */
-    private val FILE_MANAGER_PACKAGES = listOf(
-        "com.byd.filemanager",
-        "com.byd.filebrowser",
-        "com.byd.file",
+    /** 通用安卓车机自带文件管理器包名（车型专属候选由车型插件提供，按当前车型动态合并）。 */
+    private val GENERIC_FILE_MANAGER_PACKAGES = listOf(
         "com.android.fileexplorer",
         "com.android.documentsui",
         "com.google.android.documentsui",
@@ -26,7 +23,9 @@ internal object SystemIntents {
     /** 一键打开车机自带「文件管理」或系统「下载」界面，供查看已导出的安装包或诊断日志。 */
     fun openFileManager(context: Context): Boolean {
         val pm = context.packageManager
-        for (pkg in FILE_MANAGER_PACKAGES) {
+        val plugin = org.caro.receiver.vehicle.VehicleUi.plugin(context)
+        val vehiclePackages = plugin?.fileManagerPackages(org.caro.receiver.vehicle.VehicleUi.host(context)).orEmpty()
+        for (pkg in (vehiclePackages + GENERIC_FILE_MANAGER_PACKAGES).distinct()) {
             val launch = try {
                 pm.getLaunchIntentForPackage(pkg)
             } catch (_: Exception) {

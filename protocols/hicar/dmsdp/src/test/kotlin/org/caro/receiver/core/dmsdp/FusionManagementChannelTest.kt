@@ -15,9 +15,9 @@ class FusionManagementChannelTest {
         plugged: (Int) -> Boolean = { true },
         traces: MutableList<String> = mutableListOf(),
         hardwareProfile: DmsdpConfig.HardwareProfile = DmsdpConfig.HardwareProfile(
-            carModel = "BYD DiLink3.0",
-            manufacturer = "BYD AUTO",
-            centralControlModel = "DiLink3.0 For BYD AUTO",
+            carModel = "Vendor DiLink3.0",
+            manufacturer = "VENDOR AUTO",
+            centralControlModel = "DiLink3.0 For VENDOR AUTO",
             osVersion = "10",
             cpu = "qcom",
             ram = "8.0GB",
@@ -73,7 +73,7 @@ class FusionManagementChannelTest {
         assertEquals("1", (hw["cmdId"] as JsonPrimitive).content)
         assertEquals("4.0", (hw["hardwareVersion"] as JsonPrimitive).content)
         assertEquals("1.0", (hw["fingerprintVersion"] as JsonPrimitive).content)
-        assertEquals("BYD AUTO", (hw["manufacturer"] as JsonPrimitive).content)
+        assertEquals("VENDOR AUTO", (hw["manufacturer"] as JsonPrimitive).content)
         assertEquals("", (hw["btChip"] as JsonPrimitive).content)
         val hash = (hw["hash"] as JsonPrimitive).content
         assertEquals(64, hash.length, "hash 必须为 64 字符")
