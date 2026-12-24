@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import org.caro.receiver.byd.MirrorOemFrame
 import org.caro.receiver.byd.MirrorOverlayPhysics
-import org.caro.receiver.byd.MirrorPresentation
+import org.caro.receiver.hicar.MirrorPresentation
 import org.caro.receiver.core.session.MirrorSize
 import org.caro.receiver.platform.log.Log
 import kotlinx.coroutines.delay

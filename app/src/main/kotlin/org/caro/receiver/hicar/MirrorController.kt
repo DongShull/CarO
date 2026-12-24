@@ -1,4 +1,4 @@
-package org.caro.receiver.byd
+package org.caro.receiver.hicar
 
 import android.os.SystemClock
 import org.caro.receiver.core.session.DesktopSession
@@ -10,6 +10,11 @@ import org.caro.receiver.core.session.SessionAction
 import org.caro.receiver.core.session.SessionOutput
 import org.caro.receiver.platform.media.VideoStats
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.caro.receiver.byd.MirrorBoundsComputation
+import org.caro.receiver.byd.MirrorFrameInsets
+import org.caro.receiver.byd.MirrorOemFrame
+import org.caro.receiver.byd.MirrorSurfaceBridge
+import org.caro.receiver.byd.MirrorSurfaceSizing
 
 internal data class MirrorPresentation(
     val attempt: Int,

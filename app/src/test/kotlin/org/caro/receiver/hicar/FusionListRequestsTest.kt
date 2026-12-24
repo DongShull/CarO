@@ -1,4 +1,4 @@
-package org.caro.receiver.byd
+package org.caro.receiver.hicar
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

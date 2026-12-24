@@ -1,4 +1,4 @@
-package org.caro.receiver.byd
+package org.caro.receiver.hicar
 
 import org.caro.receiver.core.common.Base64
 import org.caro.receiver.core.dmsdp.FusionAppSocketProbe
@@ -11,6 +11,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.caro.receiver.byd.ParkingReading
 
 class FusionDesktopControllerTest {
 

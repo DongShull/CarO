@@ -1,4 +1,4 @@
-package org.caro.receiver.byd
+package org.caro.receiver.hicar
 
 import org.caro.receiver.core.common.Base64
 import org.caro.receiver.core.dmsdp.FusionAppSocketProbe
@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import org.caro.receiver.byd.ParkingReading
 
 /** 融合桌面真实下发的单个应用条目（仅来自实车解密 528 报文，绝不伪造静态条目）。 */
 internal data class FusionAppItem(

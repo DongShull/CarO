@@ -12,6 +12,7 @@ import org.caro.receiver.platform.log.Log
 import org.caro.receiver.wifi.AdbSwitchResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.concurrent.thread
+import org.caro.receiver.hicar.HiCarCapabilityRegistry
 
 /**
  * HiCar 506 行驶状态上报（drivingMode: -1=不支持, 0=行车, 1=停车）。

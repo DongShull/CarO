@@ -1,4 +1,4 @@
-package org.caro.receiver.byd
+package org.caro.receiver.hicar
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import org.caro.receiver.byd.MirrorOemFrame
+import org.caro.receiver.byd.MirrorOverlayPhysics
 
 /**
  * 镜像模式系统悬浮窗承载器（照原厂 PhoneCarWindow 与边框数值）：

@@ -8,7 +8,7 @@ import org.caro.receiver.core.common.identity.AuthServiceIdentity
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
-import org.caro.receiver.byd.dataGrantKey
+import org.caro.receiver.hicar.dataGrantKey
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals

@@ -5,7 +5,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import org.caro.receiver.byd.HiCarCapabilityRegistry
+import org.caro.receiver.hicar.HiCarCapabilityRegistry
 import org.caro.receiver.core.dmsdp.audio.AudioBus
 import org.caro.receiver.core.dmsdp.audio.AudioCodec
 import org.caro.receiver.core.dmsdp.audio.AudioEndReason

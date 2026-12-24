@@ -1,4 +1,4 @@
-package org.caro.receiver.byd
+package org.caro.receiver.hicar
 
 import org.caro.receiver.core.session.DesktopMode
 import org.caro.receiver.core.session.DesktopSession

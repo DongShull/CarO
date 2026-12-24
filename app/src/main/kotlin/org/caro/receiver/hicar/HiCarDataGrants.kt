@@ -1,4 +1,4 @@
-package org.caro.receiver.byd
+package org.caro.receiver.hicar
 
 import android.content.Context
 import org.caro.receiver.core.auth.TrustedPeer

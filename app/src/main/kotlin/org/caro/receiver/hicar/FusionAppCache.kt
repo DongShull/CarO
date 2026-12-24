@@ -1,4 +1,4 @@
-package org.caro.receiver.byd
+package org.caro.receiver.hicar
 
 import android.util.AtomicFile
 import org.caro.receiver.platform.log.Log

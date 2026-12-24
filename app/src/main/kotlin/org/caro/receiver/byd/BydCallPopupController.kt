@@ -27,6 +27,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.Executors
+import org.caro.receiver.hicar.HiCarCapabilityRegistry
 
 /**
  * 比亚迪车机原生来电浮窗屏蔽控制器（HiCar + CarPlay 通用；比亚迪车机默认开启）：

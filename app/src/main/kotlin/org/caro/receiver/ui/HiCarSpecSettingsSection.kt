@@ -83,8 +83,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import org.caro.receiver.byd.HiCarCapabilityRegistry
-import org.caro.receiver.byd.HiCarCapabilityRegistry.Availability
+import org.caro.receiver.hicar.HiCarCapabilityRegistry
+import org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability
 import org.caro.receiver.diagnostics.DiagnosticsLogPipeline
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.settings.AppSettings
