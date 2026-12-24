@@ -316,6 +316,8 @@ if (!includeUpdater) {
 dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:projection-api"))
+    // 车型插槽契约（纯 JVM）：底座只经它认车型，不直接引用任何车型模块的类。
+    implementation(project(":base:contract:vehicle"))
     // 会话编排：把四个协议层串成一次有线连接，执行器用 java.net，安卓上直接用。
     implementation(project(":core:session"))
     implementation(project(":platform"))

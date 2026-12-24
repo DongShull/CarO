@@ -95,8 +95,8 @@ internal fun ExtensionsSettingsSection() {
                 }
             }
             if (item.enabled && item.toggles.isNotEmpty()) {
-                val generalToggles = item.toggles.filter { it.group != org.caro.receiver.projection.api.ProjectionToggleOption.GROUP_BYD }
-                val bydToggles = item.toggles.filter { it.group == org.caro.receiver.projection.api.ProjectionToggleOption.GROUP_BYD }
+                val generalToggles = item.toggles.filter { it.group != org.caro.receiver.projection.api.ProjectionToggleOption.GROUP_VEHICLE }
+                val bydToggles = item.toggles.filter { it.group == org.caro.receiver.projection.api.ProjectionToggleOption.GROUP_VEHICLE }
                 if (generalToggles.isNotEmpty()) {
                     ExpandableAdvancedSection(
                         title = stringResource(R.string.extensions_general_group_title, item.protocol.displayName),

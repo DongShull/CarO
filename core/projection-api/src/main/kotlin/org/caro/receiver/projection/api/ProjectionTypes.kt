@@ -145,7 +145,13 @@ data class ProjectionToggleOption(
 
     companion object {
         const val GROUP_GENERAL = "general"
-        const val GROUP_BYD = "byd"
+
+        /** 车型联动类开关的分组（由车型适配决定显不显示，协议自己不认车型）。 */
+        const val GROUP_VEHICLE = "vehicle"
+
+        /** 旧名别名（过渡用），与 [GROUP_VEHICLE] 是同一个值。 */
+        @Deprecated("车型相关的分组改用 GROUP_VEHICLE", ReplaceWith("ProjectionToggleOption.GROUP_VEHICLE"))
+        const val GROUP_BYD: String = GROUP_VEHICLE
     }
 }
 
@@ -162,7 +168,8 @@ data class ProjectionSessionOptions(
     val micEnabled: Boolean = true,
     val mediaKeysEnabled: Boolean = true,
     val nightMode: Boolean = false,
-    val bydClusterSong: Boolean = false,
+    /** 是否把当前曲目写到车机仪表（车型联动开关；拿不到这项输出的车型恒为 false）。 */
+    val vehicleClusterSong: Boolean = false,
     val preferredBluetoothAddress: String? = null,
     val wifiScanPauseEnabled: Boolean = false,
     val audioMediaStream: Int = -1,
@@ -181,7 +188,7 @@ data class ProjectionSessionOptions(
         result = 31 * result + if (micEnabled) 1231 else 1237
         result = 31 * result + if (mediaKeysEnabled) 1231 else 1237
         result = 31 * result + if (nightMode) 1231 else 1237
-        result = 31 * result + if (bydClusterSong) 1231 else 1237
+        result = 31 * result + if (vehicleClusterSong) 1231 else 1237
         result = 31 * result + (preferredBluetoothAddress?.hashCode() ?: 0)
         result = 31 * result + if (wifiScanPauseEnabled) 1231 else 1237
         result = 31 * result + audioMediaStream
@@ -191,6 +198,10 @@ data class ProjectionSessionOptions(
         result = 31 * result + if (disableInternalAutoReconnect) 1231 else 1237
         return result
     }
+
+    /** 旧名别名（过渡用），与 [vehicleClusterSong] 是同一个值。 */
+    @Deprecated("车型联动开关改用 vehicleClusterSong", ReplaceWith("vehicleClusterSong"))
+    val bydClusterSong: Boolean get() = vehicleClusterSong
 }
 
 /**

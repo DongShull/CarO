@@ -267,6 +267,14 @@ class AppSettings(context: Context) {
         get() = prefs.getString(KEY_DEFAULT_PROTOCOL, DEFAULT_PROTOCOL_HICAR)?.takeIf { it.isNotBlank() } ?: DEFAULT_PROTOCOL_HICAR
         set(value) = prefs.edit { putString(KEY_DEFAULT_PROTOCOL, value.ifBlank { DEFAULT_PROTOCOL_HICAR }) }
 
+    /**
+     * 车型手动指定：空串 = 不指定，启动时按车机指纹自动选（默认）；也可以填某个车型的 id（例如 `byd`）或 `generic`。
+     * 只有对应车型模块编进包里才生效，没编入时退回指纹并在启动日志里写明。改了要重启应用才生效。
+     */
+    var vehicleOverride: String
+        get() = prefs.getString(KEY_VEHICLE_OVERRIDE, "")?.trim() ?: ""
+        set(value) = prefs.edit { putString(KEY_VEHICLE_OVERRIDE, value.trim()) }
+
     /** 诊断日志关键信息脱敏开关（默认开：遮蔽 MAC、IP、SSID、密钥、序列号等；关闭时查看/导出原始日志）。 */
     var redactLogs: Boolean
         get() = prefs.getBoolean(KEY_REDACT_LOGS, true).also { _redactLogsState.value = it }
@@ -392,6 +400,7 @@ class AppSettings(context: Context) {
         private const val KEY_LAST_LON_BITS = "solar_last_lon_bits"
         private const val KEY_DEFAULT_PROTOCOL = "default_protocol_id"
         private const val KEY_REDACT_LOGS = "diagnostics_redact_logs"
+        private const val KEY_VEHICLE_OVERRIDE = "vehicle_override"
         private const val KEY_HIDE_BYD_CALL_POPUP = "hide_byd_call_popup"
         private const val KEY_BYD_CLUSTER_SONG = "byd_cluster_song"
         private const val KEY_BYD_YIELD_AMAP = "byd_yield_amap_during_projection"

@@ -368,7 +368,7 @@ class MainActivity : ComponentActivity() {
                 micEnabled = audioPrefs.micEnabled,
                 mediaKeysEnabled = keyPrefs.anyEnabled,
                 nightMode = Palette.dark,
-                bydClusterSong = settings.bydClusterSong,
+                vehicleClusterSong = settings.bydClusterSong,
                 wifiScanPauseEnabled = scanPausePrefs.enabled,
                 audioMediaStream = audioPrefs.mediaStream,
                 audioNavigationStream = audioPrefs.navigationStream,
