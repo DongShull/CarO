@@ -52,6 +52,9 @@ class ScanPauseTest {
     fun missingAuthorizationShowsGuidanceWithoutClaimingPaused() {
         results.addLast(AdbSwitchResult.NOT_APPROVED)
         pause.sessionStarted(1)
+        pause.sessionEnded(1)
+        results.addLast(AdbSwitchResult.ADB_OFF)
+        pause.sessionStarted(2)
         assertEquals(1, guides)
         assertEquals(ScanPause.Phase.IDLE, pause.status.value.phase)
         assertFalse(journal.pending)
@@ -94,6 +97,7 @@ class ScanPauseTest {
     fun anUnclearPauseIsRestoredAnyway() {
         results.addLast(AdbSwitchResult.FAILED)
         pause.sessionStarted(1)
+        assertEquals(ScanPause.Phase.PAUSED, pause.status.value.phase)
         assertTrue(journal.pending)
         pause.sessionEnded(1)
         assertEquals(listOf("pause", "restore"), calls)

@@ -21,7 +21,7 @@ object ScanSwitchCommand {
 }
 
 /**
- * 「投屏时暂停车机搜 WiFi」（可选，默认关）。用在「5 GHz 直连」投屏期间，以及「车机自带热点」投屏时车机自己的 WiFi 还开着、
+ * 「投屏时暂停车机搜 WiFi」（可选，默认开）。用在「5 GHz 直连」投屏期间，以及「车机自带热点」投屏时车机自己的 WiFi 还开着、
  * 又没连网络的车机上：WiFi 开着却没连网络，系统会定时扫描找网络，单射频每扫一次都要离开直连或热点的信道，画面和声音跟着
  * 顿一下。经车机本机的网络 ADB 关掉系统的自动连网，结束时开回来。
  *
@@ -47,6 +47,7 @@ class ScanPause(
     /** 设置页显示用：正在做什么、上一次的结果。 */
     data class Status(val phase: Phase = Phase.IDLE, val last: AdbSwitchResult? = null)
 
+    private var guideShown = false
     private val mutableStatus = MutableStateFlow(Status())
     val status: StateFlow<Status> = mutableStatus.asStateFlow()
 
@@ -83,12 +84,15 @@ class ScanPause(
             else -> {
                 // 什么都没改；之前留下的待恢复记号保留。
                 if (!hadPending) journal.pending = false
-                if (result == AdbSwitchResult.NOT_APPROVED || result == AdbSwitchResult.ADB_OFF) guide()
+                if (!guideShown && (result == AdbSwitchResult.NOT_APPROVED || result == AdbSwitchResult.ADB_OFF)) {
+                    guideShown = true
+                    guide()
+                }
                 log("没能暂停车机 WiFi 扫描：$result")
             }
         }
         // 跑的这几秒里连接要是结束了，[sessionEnded] 排在后面，会接着恢复。
-        update(if (result == AdbSwitchResult.DONE) Phase.PAUSED else Phase.IDLE, result)
+        update(if (result == AdbSwitchResult.DONE || result == AdbSwitchResult.FAILED) Phase.PAUSED else Phase.IDLE, result)
     }
 
     /** 这次投屏结束（不管是不是直连、有没有暂停过都可以调）：暂停过就恢复。 */
