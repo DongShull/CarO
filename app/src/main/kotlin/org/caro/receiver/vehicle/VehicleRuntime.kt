@@ -15,6 +15,7 @@ import org.caro.receiver.vehicle.api.VehicleSelector
 import org.caro.receiver.vehicle.api.VehicleProvider
 import org.caro.receiver.vehicle.api.VehicleSetting
 import org.caro.receiver.vehicle.api.VehicleSettingDefaults
+import java.util.ServiceLoader
 
 /**
  * 车型运行时：按指纹（加设置手动覆盖）挑出当前车型的适配实例，进程内选一次。
@@ -25,8 +26,20 @@ import org.caro.receiver.vehicle.api.VehicleSettingDefaults
 internal object VehicleRuntime {
     private const val TAG = "CarO-App"
 
-    /** 本包编入的车型适配，按顺序匹配，先匹配到的生效。 */
-    private val providers: List<VehicleProvider> = listOf(BydVehicleProvider)
+    /**
+     * 编入包的车型适配，按顺序匹配，先匹配到的生效：默认内建比亚迪适配；通过 `-Pcaro.vehicle=...`
+     * 编入的 `vehicles/<车型>` 模块通过 `META-INF/services/org.caro.receiver.vehicle.api.VehicleProvider` 被发现。
+     */
+    private val providers: List<VehicleProvider> = run {
+        val list = mutableListOf<VehicleProvider>(BydVehicleProvider)
+        val seen = mutableSetOf(BydVehicleProvider.id)
+        runCatching {
+            ServiceLoader.load(VehicleProvider::class.java, VehicleRuntime::class.java.classLoader)
+        }.getOrNull()?.forEach { provider ->
+            if (provider.id.isNotBlank() && seen.add(provider.id)) list += provider
+        }
+        list
+    }
 
     @Volatile
     private var resolved: VehicleChoice? = null

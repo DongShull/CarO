@@ -7,6 +7,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class VehicleSettingDefaultsTest {
+    private val noDefault = object : VehicleIdentity {
+        override val id: String = "test"
+        override val displayName: String = "test"
+        override val detected: Boolean = true
+        override fun defaultOf(setting: VehicleSetting): Boolean? = null
+    }
+
 
     @Test
     fun userSettingBeatsVehicleDefaultAndGenericDefault() {
@@ -34,10 +41,10 @@ class VehicleSettingDefaultsTest {
     @Test
     fun genericVehicleHasNoVehicleDefaults() {
         for (setting in VehicleSetting.entries) {
-            assertNull(GenericVehicleIdentity.defaultOf(setting))
+            assertNull(noDefault.defaultOf(setting))
             assertEquals(
                 VehicleSettingDefaults.genericDefault(setting),
-                VehicleSettingDefaults.resolve(setting, userValue = null, vehicleDefault = GenericVehicleIdentity.defaultOf(setting)),
+                VehicleSettingDefaults.resolve(setting, userValue = null, vehicleDefault = noDefault.defaultOf(setting)),
             )
         }
     }

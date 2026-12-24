@@ -22,8 +22,24 @@ class VehicleSelectorTest {
                 (entry != null && entry in fingerprint.resolvableEntryActions)
         override fun create(host: VehicleHost): Vehicle {
             created++
-            return GenericVehicle
+            return DummyVehicle(id)
         }
+    }
+
+    private class DummyVehicle(private val vehicleId: String) : Vehicle {
+        override val identity: VehicleIdentity = object : VehicleIdentity {
+            override val id: String = vehicleId
+            override val displayName: String = "dummy"
+            override val detected: Boolean = true
+            override fun defaultOf(setting: VehicleSetting): Boolean? = null
+        }
+        override val display: VehicleDisplay? = null
+        override val wheelKeys: VehicleWheelKeys? = null
+        override val accessibility: AccessibilityKeepAlive? = null
+        override val signals: VehicleSignals? = null
+        override val outputs: VehicleOutputs? = null
+        override val lifecycle: VehicleLifecycle? = null
+        override val network: VehicleNetwork? = null
     }
 
     private val byd = FakeProvider("byd", keyword = "byd", entry = "vendor.app.START_MANAGER")

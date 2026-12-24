@@ -101,6 +101,18 @@ val enabledExtensions: List<String> = (
     ?.distinct()
     .orEmpty()
 
+// 可选车型适配模块（与 settings.gradle.kts 保持一致）：默认空，保持内置 BYD + 通用兜底行为不变。
+val enabledVehicles: List<String> = (
+    providers.gradleProperty("caro.vehicle").orNull
+        ?: providers.environmentVariable("CARO_VEHICLE").orNull
+    )
+    ?.split(',')
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.distinct()
+    ?.filter { it != "generic" }
+    .orEmpty()
+
 val diagnosticsToken: String = (
     providers.gradleProperty("caro.reportToken").orNull
         ?: providers.environmentVariable("CARO_REPORT_TOKEN").orNull
@@ -318,11 +330,15 @@ dependencies {
     implementation(project(":core:projection-api"))
     // 车型插槽契约（纯 JVM）：底座只经它认车型，不直接引用任何车型模块的类。
     implementation(project(":base:contract:vehicle"))
+    implementation(project(":vehicles:generic"))
     // 会话编排：把四个协议层串成一次有线连接，执行器用 java.net，安卓上直接用。
     implementation(project(":core:session"))
     implementation(project(":platform"))
     for (extName in enabledExtensions) {
         implementation(project(":extensions:$extName"))
+    }
+    for (vehicleName in enabledVehicles) {
+        implementation(project(":vehicles:$vehicleName"))
     }
     // 连接状态用 StateFlow 交给界面。
     implementation(libs.kotlinx.coroutines.core)
