@@ -29,12 +29,34 @@ object MediaKeys {
     private const val TAG = "CarO-Keys"
 
     /**
+     * 协议手指提供的方控特有能力：语音专用通道是否通、断开时的放行记录、509/550 键码翻译。
+     * 通用底座不认协议，协议相关翻译与状态全由当前协议目标提供；没有专用能力的协议传 null，走通用按键包。
+     */
+    interface ProtocolKeys {
+        /** 语音专用通道（例如 HiCar Type 2）当前是否可用。 */
+        fun voiceWakePlugged(): Boolean
+
+        /** 语音专用通道断开时把原车语音键放行的日志与能力面板记录（底座不吞键）。 */
+        fun onVoiceKeyBlocked(rawKeyCode: Int, sourceLabel: String, eventTime: Long, down: Boolean, repeatCount: Int) {}
+
+        /** 发送协议专用语音唤醒（双击或单按）；[doubleTap] 区分日志口径。 */
+        fun sendDedicatedVoiceWake(keyCode: Int, rawKeyCode: Int, eventTime: Long, sourceLabel: String, doubleTap: Boolean)
+
+        /** 方向盘键是否映射为协议导航虚拟键（动作码）；null 表示不是。 */
+        fun navigationAction(keyCode: Int): Int? = null
+
+        /** 方向盘键是否映射为协议直达快捷键（协议 KEYCODE 字符串）；null 表示不是。 */
+        fun shortcutKeyCode(keyCode: Int): String? = null
+    }
+
+    /**
      * 一次投屏连接：[label] 用于日志，[send] 把通用按键投给当前活跃协议（主线程上调用，不阻塞）；
-     * [wakeVoice] 非空时（HiCar 通道）语音助手唤醒改走协议专用语音指令，为空时（CarPlay 通道）保留 231 按键包。
+     * [protocolKeys] 非空时语音助手唤醒与 509/550 翻译走协议专用通道，为空时（如 CarPlay）保留 231 按键包。
      */
     class Target(
         val label: String,
-        val wakeVoice: (() -> Unit)? = null,
+        /** 协议专用方控能力；null = 没有专用语音/509/550 能力的通用协议。 */
+        val protocolKeys: ProtocolKeys? = null,
         /** 导航键（返回 / 主页 / 多任务 / 快捷设置）专用通道（HiCar 走 550 虚拟键及融合桌面本地返回，CarPlay 为空则沿用通用按键包）。 */
         val sendNavigationKey: ((keyCode: Int) -> Boolean)? = null,
         /** 车主自定义学习的 HiCar 509 直达快捷键（NAVIGATION / MEDIA / TEL）专用发送通道。 */
@@ -98,6 +120,20 @@ object MediaKeys {
     private var starEnabled = false
     private var starDown = false
     private var pendingStar: Runnable? = null
+
+    /** 应用启动时调用一次：把当前车型契约里的私有键码表与键名装进转发器（平台不内置任何车型键码）。 */
+    fun installVehicleKeys(context: Context) {
+        applyVehicleKeys(context.applicationContext ?: context)
+    }
+
+    private fun applyVehicleKeys(app: Context) {
+        val keys = org.caro.receiver.vehicle.VehicleBridge.wheelKeys(app)?.keys
+        forwarder.vendorKeys = keys?.let { toPlatformVendorKeyTable(it) } ?: org.caro.receiver.platform.media.VendorKeyTable()
+        MediaKeyForwarder.configureVendorLabels(keys?.labels.orEmpty())
+    }
+
+    /** 把原始键码按当前车型键码表归一化成标准安卓键码（MainActivity 日志用）。 */
+    fun normalizeKeyCode(rawKeyCode: Int): Int = forwarder.normalizeKeyCode(rawKeyCode)
 
     private fun resetStar() {
         pendingStar?.let { main.removeCallbacks(it) }
@@ -178,6 +214,7 @@ object MediaKeys {
                 cancelPendingVoice()
                 forwarder.ready = false
             }
+            applyVehicleKeys(app)
             val prefs = MediaKeyPreferences(app)
             resetStar()
             starEnabled = prefs.starGestures
@@ -206,6 +243,7 @@ object MediaKeys {
     fun syncPreferences(context: Context) {
         val app = context.applicationContext ?: context
         main.post {
+            applyVehicleKeys(app)
             val prefs = MediaKeyPreferences(app)
             resetStar()
             starEnabled = prefs.starGestures
@@ -341,45 +379,6 @@ object MediaKeys {
         }
     }
 
-    /** 协议线程上向 HiCar 发送专用语音唤醒指令（DMSDP module=1 / type=2），并记录写出字节数。 */
-    fun sendVoiceWakeupNow(label: String, send: () -> List<SessionOutput>): List<SessionOutput> {
-        return try {
-            val outputs = send()
-            val bytes = outputs.sumOf { (it as? SessionAction.Write)?.bytes?.size ?: 0 }
-            if (bytes > 0) {
-                Log.i(TAG, "（$label）HiCar 专用语音指令写出成功（DMSDP module=1/type=2 唤醒小艺），$bytes 字节")
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
-                    2,
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                    "SEND module=1 type=2 唤醒小艺($bytes 字节)",
-                    missingSignal = "无缺失（语音唤醒已打通）",
-                )
-            } else if (!org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(2)) {
-                Log.i(TAG, "（$label）HiCar 专用语音指令已阻断：规范页 Type 2 插头已拔出")
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
-                    2,
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                    "BLOCKED(插头已拔出) module=1 type=2 未发出（$label）",
-                    stepSend = "已阻断（插头已拔出，未发给手机）",
-                    stepAck = "未发送（插头断开）",
-                )
-            } else {
-                Log.w(TAG, "（$label）HiCar 专用语音指令未发出：DMSDP 控制通道未加密或会话已结束")
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
-                    2,
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                    "SEND 失败：控制通道未加密或会话已结束（$label）",
-                    stepSend = "发送失败（控制通道未加密或会话已结束）",
-                    stepAck = "未送达",
-                )
-            }
-            outputs
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "（$label）HiCar 专用语音指令发送失败：${e.message}")
-            emptyList()
-        }
-    }
-
     /** 主界面收到的按键（主线程，在交给界面之前）。学习模式或命中转发时吃掉事件。 */
     fun onWindowKey(event: KeyEvent): Boolean {
         if (tryCaptureForLearning(event)) return true
@@ -429,23 +428,10 @@ object MediaKeys {
         val device = deviceName(event)
         if (starGesture(event, device)) return true
         val resolved = forwarder.resolveTargetKeyCode(event.keyCode, event.scanCode, device)
-        val isVoiceKey = resolved in MediaKeyForwarder.VOICE_KEY_CODES || event.keyCode in MediaKeyForwarder.BYD_VOICE_KEY_CODES
-        if (isVoiceKey && target?.wakeVoice != null && !org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(2)) {
-            if (down && event.repeatCount == 0) {
-                Log.i(
-                    TAG,
-                    "BLOCKED(插头已拔出) Type 2 已断开，方向盘语音键不拦截直接放行原车小迪(raw=${event.keyCode} src=${source.label} t=${event.eventTime})",
-                )
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
-                    2,
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                    "插头已拔出：语音键已放行原车小迪",
-                    stepRaw = "方向盘语音键(raw=${event.keyCode} src=${source.label})",
-                    stepTranslated = "Type 2 熔断断开，不吞键",
-                    stepSend = "已阻断（插头已拔出，未发给手机）",
-                    stepAck = "未发送（已放行原车语音）",
-                )
-            }
+        val isVoiceKey = resolved in MediaKeyForwarder.VOICE_KEY_CODES || forwarder.isVendorVoiceKey(event.keyCode)
+        val protocolKeys = target?.protocolKeys
+        if (isVoiceKey && protocolKeys != null && !protocolKeys.voiceWakePlugged()) {
+            protocolKeys.onVoiceKeyBlocked(event.keyCode, source.label, event.eventTime, down, event.repeatCount)
             return false
         }
         val result = forwarder.onKey(
@@ -457,7 +443,7 @@ object MediaKeys {
             eventTime = event.eventTime,
         )
         if (event.repeatCount == 0 && (isVoiceKey || result.handled || result.deferredVoiceTrigger || isMappedOrKnown(event.keyCode, event.scanCode, device) || event.keyCode >= 200)) {
-            val plug2 = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(2)
+            val plug2 = protocolKeys?.voiceWakePlugged() ?: false
             Log.i(
                 TAG,
                 "方向盘按键 raw=${MediaKeyForwarder.label(event.keyCode)}(code=${event.keyCode},scan=${event.scanCode},dev=$device) " +
@@ -492,34 +478,15 @@ object MediaKeys {
             )
             return
         }
-        val dedicatedWake = current.wakeVoice
-        if (dedicatedWake != null) {
-            val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(2)
-            if (!plugged) {
-                Log.i(TAG, "BLOCKED(插头已拔出) module=1 type=2 方向盘双击语音键已拦截，未唤醒小艺（${current.label} raw=$rawKeyCode src=${source.label} t=$eventTime）")
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
-                    2,
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                    "插头已拔出：方向盘双击未发给手机 (${current.label})",
-                    stepRaw = "方向盘语音键双击(raw=$rawKeyCode src=${source.label} t=$eventTime)",
-                    stepTranslated = "wakeType=buttonPress, intent=startVoiceRecognize",
-                    stepSend = "已阻断（插头已拔出，未发给手机）",
-                    stepAck = "未发送（插头断开）",
-                )
-                return
-            }
-            Log.i(TAG, "双击语音键命中，发送 HiCar Type 2 唤醒小艺（${current.label} raw=$rawKeyCode src=${source.label} t=$eventTime plug2=true）")
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
-                2,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                "SEND module=1 type=2 wakeType=buttonPress intent=startVoiceRecognize (${current.label})",
-                missingSignal = "无缺失（方向盘双击已触发小艺唤醒）",
-                stepRaw = "方向盘语音键双击(raw=$rawKeyCode src=${source.label} t=$eventTime)",
-                stepTranslated = "wakeType=buttonPress, intent=startVoiceRecognize",
-                stepSend = "已提交发送 module=1 type=2 唤醒小艺",
-                stepAck = "等待手机 505 voiceState=1",
+        val protocolKeys = current.protocolKeys
+        if (protocolKeys != null) {
+            protocolKeys.sendDedicatedVoiceWake(
+                MediaKeyForwarder.KEYCODE_VOICE_ASSIST,
+                rawKeyCode,
+                eventTime,
+                source.label,
+                doubleTap = true,
             )
-            dedicatedWake.invoke()
         } else {
             Log.i(TAG, "双击语音键命中，发送 CarPlay 按键包唤醒 Siri（${current.label}，231 DOWN/UP）")
             current.send(HiSightInput.Key(HiSightInput.Key.Action.DOWN, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
@@ -527,43 +494,26 @@ object MediaKeys {
         }
     }
 
+    /** 没有协议专用 509 能力的协议也要认出通用直达动作键并如实忽略（保持既有日志与不误发普通按键包）。 */
+    private fun fallbackShortcutName(keyCode: Int): String? = when (keyCode) {
+        MediaKeyForwarder.KEYCODE_SHORTCUT_NAV -> "NAVIGATION"
+        MediaKeyForwarder.KEYCODE_SHORTCUT_MEDIA -> "MEDIA"
+        MediaKeyForwarder.KEYCODE_SHORTCUT_TEL -> "TEL"
+        else -> null
+    }
+
     private fun deliver(result: MediaKeyForwarder.Result, rawKeyCode: Int = 0) {
         if (result.keys.isEmpty()) return
         val current = target ?: return
-        val dedicatedWake = current.wakeVoice
+        val protocolKeys = current.protocolKeys
         for (key in result.keys) {
-            if (key.keyCode in MediaKeyForwarder.VOICE_KEY_CODES && dedicatedWake != null) {
+            if (key.keyCode in MediaKeyForwarder.VOICE_KEY_CODES && protocolKeys != null) {
                 if (key.action == HiSightInput.Key.Action.DOWN) {
-                    val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(2)
-                    if (!plugged) {
-                        Log.i(TAG, "BLOCKED(插头已拔出) module=1 type=2 方向盘双击语音键已拦截，未唤醒小艺")
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
-                            2,
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                            "插头已拔出：方向盘双击未发给手机 (${current.label})",
-                            stepRaw = "方向盘语音键双击(keyCode=${key.keyCode})",
-                            stepTranslated = "wakeType=buttonPress, intent=startVoiceRecognize",
-                            stepSend = "已阻断（插头已拔出，未发给手机）",
-                            stepAck = "未发送（插头断开）",
-                        )
-                        continue
-                    }
-                    Log.i(TAG, "发给手机（${current.label}）：HiCar 专用语音指令（唤醒小艺，替代通用 231 按键包）")
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
-                        2,
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                        "SEND module=1 type=2 wakeType=buttonPress intent=startVoiceRecognize (${current.label})",
-                        missingSignal = "无缺失（方向盘双击已触发小艺唤醒）",
-                        stepRaw = "方向盘语音键双击(keyCode=${key.keyCode})",
-                        stepTranslated = "wakeType=buttonPress, intent=startVoiceRecognize",
-                        stepSend = "已发送 module=1 type=2 唤醒小艺",
-                        stepAck = "等待手机 505 voiceState=1",
-                    )
-                    dedicatedWake.invoke()
+                    protocolKeys.sendDedicatedVoiceWake(key.keyCode, rawKeyCode, 0L, "", doubleTap = false)
                 }
                 continue
             }
-            val explicit509 = org.caro.receiver.hicar.HiCarMediaChannelHelper.mapExplicitShortcutTo509(key.keyCode)
+            val explicit509 = protocolKeys?.shortcutKeyCode(key.keyCode) ?: fallbackShortcutName(key.keyCode)
             if (explicit509 != null) {
                 if (key.action == HiSightInput.Key.Action.DOWN) {
                     val shortcutSend = current.sendShortcutKey
@@ -579,7 +529,7 @@ object MediaKeys {
                 }
                 continue
             }
-            val action550 = org.caro.receiver.hicar.HiCarMediaChannelHelper.mapKeyCodeTo550Action(key.keyCode)
+            val action550 = protocolKeys?.navigationAction(key.keyCode)
             val navSend = current.sendNavigationKey
             if (action550 != null && navSend != null) {
                 if (key.action == HiSightInput.Key.Action.DOWN) {
@@ -600,7 +550,7 @@ object MediaKeys {
                 }
                 continue
             }
-            val channelTag = if (dedicatedWake == null) "CarPlay 按键包" else "通用按键包"
+            val channelTag = if (protocolKeys == null) "CarPlay 按键包" else "通用按键包"
             Log.i(
                 TAG,
                 "发给手机（${current.label}）：$channelTag（${if (key.action == HiSightInput.Key.Action.DOWN) "按下" else "抬起"} " +

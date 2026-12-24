@@ -281,7 +281,7 @@ class MainActivity : ComponentActivity() {
                 if (projectionHome?.invoke() == true) return true
             }
             if (down && event.repeatCount == 0 && !event.isPrintingKey && event.keyCode >= 80 &&
-                MediaKeyForwarder.normalizeKeyCode(event.keyCode) !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES &&
+                org.caro.receiver.input.MediaKeys.normalizeKeyCode(event.keyCode) !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES &&
                 isAnyProjectionActive()
             ) {
                 Log.i(

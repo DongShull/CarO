@@ -3,10 +3,13 @@ package org.caro.receiver.vehicle
 import android.content.Context
 import org.caro.receiver.core.dmsdp.ModemProbe
 import org.caro.receiver.hicar.HiCarCapabilityRegistry
+import org.caro.receiver.vehicle.api.AccessibilityKeepAlive
 import org.caro.receiver.vehicle.api.MediaCard
+import org.caro.receiver.vehicle.api.SystemEntry
 import org.caro.receiver.vehicle.api.Vehicle
 import org.caro.receiver.vehicle.api.VehicleOutputs
 import org.caro.receiver.vehicle.api.VehicleSignals
+import org.caro.receiver.vehicle.api.VehicleWheelKeys
 
 /**
  * 底座中转：协议侧出来的中性事件 → 当前车型的车辆输出；车型给的车辆信号 → 协议侧。
@@ -23,6 +26,15 @@ internal object VehicleBridge {
 
     /** 当前的车辆信号源（当前车型没有时为 null）。 */
     fun signals(context: Context): VehicleSignals? = VehicleRuntime.current(context).signals
+
+    /** 当前车型的方控差异（键码表 / 广播）；当前车型没有时为 null。 */
+    fun wheelKeys(context: Context): VehicleWheelKeys? = VehicleRuntime.current(context).wheelKeys
+
+    /** 当前车型的无障碍保活能力（真绑定状态 / 自愈 / 设置入口）；当前车型没有时为 null。 */
+    fun accessibility(context: Context): AccessibilityKeepAlive? = VehicleRuntime.current(context).accessibility
+
+    /** 当前车型给的无障碍开关页入口候选（按优先级）；没有车型适配时为空。 */
+    fun accessibilityEntries(context: Context): List<SystemEntry> = accessibility(context)?.settingsEntries.orEmpty()
 
     /** 应用启动时调用一次：把协议侧的状态变化接到当前车型的输出上。 */
     fun attach(context: Context) {

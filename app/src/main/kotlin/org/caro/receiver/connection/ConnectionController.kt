@@ -759,13 +759,39 @@ class ConnectionController(context: Context) {
         )
 
         /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到当前活跃执行器上发给手机；语音唤醒走 HiCar 专用指令。 */
+        val keyLabel = "有线 #$id"
+        val wakeVoice: () -> Unit = {
+            if (!tearingDown) post { org.caro.receiver.hicar.HiCarKeyChannel.sendVoiceWakeupNow(keyLabel) { session.sendVoiceWakeup(true) } }
+        }
         val keys = MediaKeys.Target(
-            label = "有线 #$id",
-            send = { key ->
-                if (!tearingDown) post { MediaKeys.sendNow("有线 #$id", key, session::sendInput) }
+            label = keyLabel,
+            protocolKeys = object : MediaKeys.ProtocolKeys {
+                override fun voiceWakePlugged(): Boolean = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(2)
+
+                override fun onVoiceKeyBlocked(rawKeyCode: Int, sourceLabel: String, eventTime: Long, down: Boolean, repeatCount: Int) {
+                    org.caro.receiver.hicar.HiCarKeyChannel.onVoiceKeyBlocked(rawKeyCode, sourceLabel, eventTime, down, repeatCount)
+                }
+
+                override fun sendDedicatedVoiceWake(keyCode: Int, rawKeyCode: Int, eventTime: Long, sourceLabel: String, doubleTap: Boolean) {
+                    org.caro.receiver.hicar.HiCarKeyChannel.sendDedicatedVoiceWake(
+                        label = keyLabel,
+                        keyCode = keyCode,
+                        rawKeyCode = rawKeyCode,
+                        eventTime = eventTime,
+                        sourceLabel = sourceLabel,
+                        doubleTap = doubleTap,
+                        wake = wakeVoice,
+                    )
+                }
+
+                override fun navigationAction(keyCode: Int): Int? =
+                    org.caro.receiver.hicar.HiCarMediaChannelHelper.mapKeyCodeTo550Action(keyCode)
+
+                override fun shortcutKeyCode(keyCode: Int): String? =
+                    org.caro.receiver.hicar.HiCarMediaChannelHelper.mapExplicitShortcutTo509(keyCode)
             },
-            wakeVoice = {
-                if (!tearingDown) post { MediaKeys.sendVoiceWakeupNow("有线 #$id") { session.sendVoiceWakeup(true) } }
+            send = { key ->
+                if (!tearingDown) post { MediaKeys.sendNow(keyLabel, key, session::sendInput) }
             },
             sendNavigationKey = { keyCode ->
                 if (tearingDown) false else sendNavigationKey(keyCode)

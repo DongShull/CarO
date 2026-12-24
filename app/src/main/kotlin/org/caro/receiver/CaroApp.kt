@@ -22,7 +22,6 @@ import org.caro.receiver.diagnostics.DiagnosticDecisionLog
 import org.caro.receiver.diagnostics.LogRecorder
 import org.caro.receiver.input.MediaKeys
 import org.caro.receiver.platform.log.Log
-import org.caro.receiver.platform.media.MediaKeyForwarder
 import org.caro.receiver.projection.ProjectionRegistry
 import org.caro.receiver.settings.AppSettings
 import org.caro.receiver.settings.AudioPreferences
@@ -228,6 +227,7 @@ class CaroApp : Application() {
         LogRecorder.start(this)
         // 底座中转：协议侧的 523 插拔/通话探针状态接到当前车型的通话浮窗屏蔽（车型侧不认识协议）。
         org.caro.receiver.vehicle.VehicleBridge.attach(this)
+        MediaKeys.installVehicleKeys(this)
         Log.i(
             TAG,
             "应用冷启动：CarO ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +
@@ -235,16 +235,41 @@ class CaroApp : Application() {
                 "机型 ${Build.MANUFACTURER} ${Build.MODEL}，构建：${BuildConfig.BUILD_FEATURES}",
         )
         registerActivityLifecycleCallbacks(uiVisibility)
-        // 进程级注册比亚迪方向盘挂断/复用键系统广播：即使 CarO 退到后台，HiCar 与 CarPlay 通话也能正常一键挂断。
-        runCatching {
-            ContextCompat.registerReceiver(
-                this,
-                bydHangupReceiver,
-                IntentFilter(BYD_HANGUP_ACTION),
-                ContextCompat.RECEIVER_EXPORTED,
-            )
-        }.onSuccess { Log.i(TAG, "挂断广播已注册 $BYD_HANGUP_ACTION") }
-            .onFailure { Log.w(TAG, "挂断广播注册失败 ${it.javaClass.name}") }
+        // 进程级注册当前车型声明的方控系统广播（例如比亚迪方向盘挂断/复用键）：按键数据与动作全由车型契约提供。
+        val wheelBroadcasts = org.caro.receiver.vehicle.VehicleBridge.wheelKeys(this)?.broadcasts.orEmpty()
+        for (broadcast in wheelBroadcasts) {
+            val action = broadcast.action
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (intent.action != action) return
+                    org.caro.receiver.vehicle.VehicleBridge.wheelKeys(context)?.onRawBroadcast(intent)
+                    val rawKey = broadcast.keycodeExtra?.let { extra ->
+                        runCatching { intent.getIntExtra(extra, -1) }.getOrNull() ?: -1
+                    } ?: -1
+                    if (rawKey <= 0) {
+                        val fixed = broadcast.fixedKey
+                        if (fixed != null) {
+                            MediaKeys.onBroadcastKey(fixed.androidKeyCode, broadcast.label)
+                            return
+                        }
+                        val allowed = broadcast.allowedRawKeys.sorted().joinToString("、")
+                        Log.i(TAG, "挂断广播键码缺失或非 $allowed，仅记录")
+                        return
+                    }
+                    if (rawKey !in broadcast.allowedRawKeys) {
+                        val allowed = broadcast.allowedRawKeys.sorted().joinToString("、")
+                        Log.i(TAG, "挂断广播键码缺失或非 $allowed，仅记录")
+                        return
+                    }
+                    MediaKeys.onBroadcastKey(rawKey, broadcast.label)
+                }
+            }
+            vehicleBroadcastReceivers += receiver
+            runCatching {
+                ContextCompat.registerReceiver(this, receiver, IntentFilter(action), ContextCompat.RECEIVER_EXPORTED)
+            }.onSuccess { Log.i(TAG, "挂断广播已注册 $action") }
+                .onFailure { Log.w(TAG, "挂断广播注册失败 ${it.javaClass.name}") }
+        }
         // 监听蓝牙与 WiFi/热点状态变化：触发异步后台复核/刷新预探测缓存（T2 差异绝不推翻既有 T0 蓝牙缓存）。
         runCatching {
             val radioFilter = IntentFilter().apply {
@@ -305,7 +330,7 @@ class CaroApp : Application() {
                 org.caro.receiver.byd.BydBootRepairController.checkAccess(this, false)
                 // 无障碍假绑定自愈（WRITE_SECURE_SETTINGS 通道）：启动 5 秒后对账一次，等系统绑定窗口。
                 Handler(Looper.getMainLooper()).postDelayed({
-                    org.caro.receiver.byd.AccessibilitySelfHeal.reconcile(this, "启动")
+                    org.caro.receiver.vehicle.VehicleBridge.accessibility(this)?.reconcile("启动")
                 }, 5_000L)
                 // 自动全量日志上报：启动 12 秒后把上次会话的日志增量（含无网络期间积攒的）补报上去，
                 // 之后断开会话、网络恢复时也会自动续报。独立于「一键上报」，互不影响。
@@ -487,19 +512,8 @@ class CaroApp : Application() {
         marker.edit().putBoolean("migrated_openhc_prefs_v1", true).commit()
     }
 
-    /** 比亚迪 DiLink 方向盘挂断/复用键（314/309）在系统层吞掉 KeyEvent，松手后通过本系统广播通知（全进程共享）。 */
-    private val bydHangupReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action != BYD_HANGUP_ACTION) return
-            org.caro.receiver.byd.BydBroadcastProbe.trace(intent)
-            val rawKey = runCatching { intent.getIntExtra("keycode", -1) }.getOrNull() ?: return
-            if (rawKey !in BYD_BROADCAST_ALLOWED_KEYS) {
-                Log.i(TAG, "挂断广播键码缺失或非 309、314，仅记录")
-                return
-            }
-            MediaKeys.onBroadcastKey(rawKey, "BYD 挂断广播")
-        }
-    }
+    /** 车型声明的方控系统广播接收器强引用（系统注册后也留一份，避免被回收）。 */
+    private val vehicleBroadcastReceivers = mutableListOf<BroadcastReceiver>()
 
     /** 监听蓝牙与 WiFi/热点开关变化：异步复核蓝牙 MAC / 刷新热点缓存。 */
     private val radioStateReceiver = object : BroadcastReceiver() {
@@ -540,13 +554,7 @@ class CaroApp : Application() {
 
     private companion object {
         const val TAG = "CarO-App"
-        const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
         const val WIFI_AP_STATE_CHANGED_ACTION = "android.net.wifi.WIFI_AP_STATE_CHANGED"
-        /** 仅放行挂断/复用通话键码，避免导出广播被外部应用伪造注入任意媒体/语音键。 */
-        val BYD_BROADCAST_ALLOWED_KEYS = setOf(
-            MediaKeyForwarder.KEYCODE_BYD_HANG_UP,
-            MediaKeyForwarder.KEYCODE_BYD_MULTIPLEXING,
-        )
         /** 有线还没接上手机的阶段：准备中、等插线。 */
         val WIRED_WAITING_PHASES = setOf(Phase.PREPARING, Phase.WAITING_FOR_PHONE)
     }

@@ -10,9 +10,9 @@ import org.caro.receiver.platform.media.MediaKeyForwarder
  * 【509 键码一对一翻译表（方向盘键 → HiCar 509 KEYCODE）】
  * 来源：docs/huawei-hicar/02-types-2-509.md（华为官方 physical-shortcut-key-0000001153290432）
  * 1. KEYCODE_BACK (4) -> "BACK"（返回）
- * 2. KEYCODE_CALL (5) / KEYCODE_BYD_DIAL_ANSWER (313) / KEYCODE_HEADSETHOOK (79) -> "TEL"（打开联系人/电话）
- * 3. KEYCODE_MEDIA_PLAY_PAUSE (85) / KEYCODE_BYD_PLAY_PAUSE (353) / KEYCODE_BYD_PLAY_PAUSE_DILINK3 (331)
- *    / KEYCODE_MEDIA_PLAY (126) / KEYCODE_MEDIA_PAUSE (127) -> "MEDIA"（打开上次使用的音乐应用）
+ * 2. KEYCODE_CALL (5) / KEYCODE_HEADSETHOOK (79) -> "TEL"（打开联系人/电话；厂商接听键已归一化为 CALL）
+ * 3. KEYCODE_MEDIA_PLAY_PAUSE (85) / KEYCODE_MEDIA_PLAY (126) / KEYCODE_MEDIA_PAUSE (127)
+ *    -> "MEDIA"（打开上次使用的音乐应用；厂商播放键已归一化为 PLAY_PAUSE）
  * 4. 导航快捷键（标准 KEYCODE_NAVIGATE_NEXT / 厂商导航键，比亚迪方向盘暂无独立物理导航键码）-> "NAVIGATION"（打开上次使用的地图应用）
  *
  * 【555 媒体控制一对一翻译表（方向盘媒体键 → HiCar 555 command）】
@@ -60,7 +60,11 @@ internal object HiCarMediaChannelHelper {
         else -> "未知($actionCode)"
     }
 
-    /** 方向盘键码（原始或归一化后）→ 509 官方 KEYCODE 字符串；无对应返回 null。 */
+    /**
+     * 方向盘键码（归一化后的中性键码）→ 509 官方 KEYCODE 字符串；无对应返回 null。
+     * 厂商私有键码已由车型契约与底座转发器归一化成标准安卓键码，这里不再内置任何车型键码。
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun mapWheelKeyTo509(rawKeyCode: Int, resolvedKeyCode: Int): String? {
         return when (resolvedKeyCode) {
             MediaKeyForwarder.KEYCODE_BACK -> "BACK"
@@ -71,13 +75,7 @@ internal object HiCarMediaChannelHelper {
             MediaKeyForwarder.KEYCODE_MEDIA_PLAY,
             MediaKeyForwarder.KEYCODE_MEDIA_PAUSE,
             -> "MEDIA"
-            else -> when (rawKeyCode) {
-                MediaKeyForwarder.KEYCODE_BYD_DIAL_ANSWER -> "TEL"
-                MediaKeyForwarder.KEYCODE_BYD_PLAY_PAUSE,
-                MediaKeyForwarder.KEYCODE_BYD_PLAY_PAUSE_DILINK3,
-                -> "MEDIA"
-                else -> null
-            }
+            else -> null
         }
     }
 

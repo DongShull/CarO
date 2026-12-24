@@ -162,6 +162,8 @@ internal object BydWheelKeys {
             KEYCODE_AUTO_MODE to "模式键",
             KEYCODE_AUTO_VIDEO to "全景360键",
         ),
+        pairedVoiceDedupeNote = "比亚迪配对语音键去重，不重复转发",
+        passThroughNote = "判定=全景放行、未消费、未发媒体键",
     )
 }
 
@@ -176,8 +178,20 @@ internal object BydVehicleWheelKeys : VehicleWheelKeys {
         VendorKeyBroadcast(
             action = ACTION_HANGUP_BROADCAST,
             allowedRawKeys = setOf(BydWheelKeys.BYD_HANG_UP, BydWheelKeys.BYD_MULTIPLEXING),
+            label = "BYD 挂断广播",
         ),
     )
+
+    override fun onRawBroadcast(rawIntent: Any) {
+        (rawIntent as? android.content.Intent)?.let { BydBroadcastProbe.trace(it) }
+    }
+}
+
+/** 比亚迪自带的系统设置与无障碍开关页入口数据（从通用服务常量搬进车型适配）。 */
+internal object BydAccessibilitySettings {
+    const val ACTION = "android.intent.action.BYD_ACCESSIBILITY"
+    const val SETTINGS_PACKAGE = "com.byd.systemsettings"
+    const val ACCESSIBILITY_ACTIVITY = "com.byd.systemsettings.accessibility.AccessibilityMainActivity"
 }
 
 /** 第 4 组：无障碍保活转发到 [AccessibilitySelfHeal] 与 [CaroWheelKeyService]。 */
@@ -187,10 +201,10 @@ private class BydAccessibilityKeepAlive(private val context: Context) : Accessib
     private var bridge: Job? = null
 
     override val settingsEntries: List<SystemEntry> = listOf(
-        SystemEntry(action = CaroWheelKeyService.ACTION_BYD_ACCESSIBILITY),
+        SystemEntry(action = BydAccessibilitySettings.ACTION),
         SystemEntry(
-            componentPackage = "com.byd.systemsettings",
-            componentClass = "com.byd.systemsettings.accessibility.AccessibilityMainActivity",
+            componentPackage = BydAccessibilitySettings.SETTINGS_PACKAGE,
+            componentClass = BydAccessibilitySettings.ACCESSIBILITY_ACTIVITY,
         ),
     )
 

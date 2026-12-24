@@ -63,9 +63,6 @@ class CaroWheelKeyService : AccessibilityService() {
 
     companion object {
         private const val TAG = "CarO-WheelKeySvc"
-        const val ACTION_BYD_ACCESSIBILITY = "android.intent.action.BYD_ACCESSIBILITY"
-        private const val BYD_SETTINGS_PACKAGE = "com.byd.systemsettings"
-        private const val BYD_ACCESSIBILITY_ACTIVITY = "com.byd.systemsettings.accessibility.AccessibilityMainActivity"
 
         private val _connected = MutableStateFlow(false)
 
@@ -128,19 +125,26 @@ class CaroWheelKeyService : AccessibilityService() {
 
         /**
          * 无障碍开关页面跳转候选列表（按实车验证优先级排序）：
-         * 1. 比亚迪专用 Action：`android.intent.action.BYD_ACCESSIBILITY`；
-         * 2. 比亚迪专用组件：`com.byd.systemsettings/.accessibility.AccessibilityMainActivity`；
-         * 3. 标准 Android：`android.settings.ACCESSIBILITY_SETTINGS`。
+         * 1. 当前车型契约给的专用入口（例如比亚迪专用 Action / 组件）；
+         * 2. 标准 Android：`android.settings.ACCESSIBILITY_SETTINGS`。
+         * 车型相关的入口数据全由车型适配提供，通用底座不内置任何车型常量。
          */
-        fun accessibilitySettingsIntents(): List<Intent> = listOf(
-            Intent(ACTION_BYD_ACCESSIBILITY),
-            Intent().setComponent(ComponentName(BYD_SETTINGS_PACKAGE, BYD_ACCESSIBILITY_ACTIVITY)),
-            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
-        )
+        fun accessibilitySettingsIntents(context: Context): List<Intent> {
+            val vehicleEntries = org.caro.receiver.vehicle.VehicleBridge.accessibilityEntries(context).map { entry ->
+                Intent().apply {
+                    entry.action?.let { setAction(it) }
+                    val pkg = entry.componentPackage
+                    val cls = entry.componentClass
+                    if (pkg != null && cls != null) setComponent(ComponentName(pkg, cls))
+                    entry.dataUri?.let { setData(android.net.Uri.parse(it)) }
+                }
+            }
+            return vehicleEntries + Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        }
 
         /** 按优先级尝试拉起无障碍开关页面，成功返回 true，全部不可解析返回 false。 */
         fun openAccessibilitySettings(context: Context): Boolean {
-            for (intent in accessibilitySettingsIntents()) {
+            for (intent in accessibilitySettingsIntents(context)) {
                 try {
                     val launch = Intent(intent).apply {
                         if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

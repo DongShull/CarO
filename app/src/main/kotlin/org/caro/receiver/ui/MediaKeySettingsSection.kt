@@ -29,7 +29,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import org.caro.receiver.R
-import org.caro.receiver.byd.AccessibilitySelfHeal
 import org.caro.receiver.byd.BydBootRepairController
 import org.caro.receiver.input.CaroWheelKeyService
 import org.caro.receiver.input.MediaKeys
@@ -38,6 +37,7 @@ import org.caro.receiver.platform.media.WheelKeyConfigSnapshot
 import org.caro.receiver.platform.media.WheelKeyPolicy
 import org.caro.receiver.platform.media.WheelKeyPreset
 import org.caro.receiver.settings.MediaKeyPreferences
+import org.caro.receiver.vehicle.VehicleBridge
 import org.caro.receiver.wifi.AdbSwitchResult
 
 /**
@@ -68,9 +68,14 @@ internal fun MediaKeySettingsSection() {
     val serviceConnected by CaroWheelKeyService.connected.collectAsState()
     var bindState by remember(context, serviceConnected) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
     // WRITE_SECURE_SETTINGS 无障碍自愈通道：权限状态、最近结果与手动触发（ADB 一次授权后假绑定自动修复）。
-    var healPermGranted by remember { mutableStateOf(AccessibilitySelfHeal.writePermissionGranted(context)) }
+    val accessibility = remember(context) { VehicleBridge.accessibility(context) }
+    var healPermGranted by remember { mutableStateOf(accessibility?.writePermissionGranted() ?: false) }
     var healRunning by remember { mutableStateOf(false) }
-    val lastHealReport by AccessibilitySelfHeal.lastReport.collectAsState()
+    var lastHealReport by remember { mutableStateOf(accessibility?.lastReport()) }
+    DisposableEffect(accessibility) {
+        val unsubscribe = accessibility?.addReportListener { lastHealReport = it }
+        onDispose { unsubscribe?.invoke() }
+    }
     val grantCommand = remember(context) {
         "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
     }
@@ -127,7 +132,7 @@ internal fun MediaKeySettingsSection() {
                 for (delay in pollDelays) {
                     val task = Runnable {
                         bindState = CaroWheelKeyService.queryBindState(context)
-                        healPermGranted = AccessibilitySelfHeal.writePermissionGranted(context)
+                        healPermGranted = accessibility?.writePermissionGranted() ?: false
                     }
                     scheduled += task
                     mainHandler.postDelayed(task, delay)
@@ -324,11 +329,11 @@ internal fun MediaKeySettingsSection() {
                     enabled = !healRunning,
                     onClick = {
                         healRunning = true
-                        AccessibilitySelfHeal.reconcileManually(context)
+                        accessibility?.reconcile("手动", manual = true)
                         // 自愈最长等 30 秒重绑 + 写名单耗时；到点刷新权限与结果显示。
                         mainHandler.postDelayed({
                             healRunning = false
-                            healPermGranted = AccessibilitySelfHeal.writePermissionGranted(context)
+                            healPermGranted = accessibility?.writePermissionGranted() ?: false
                         }, 36_000L)
                     },
                 )

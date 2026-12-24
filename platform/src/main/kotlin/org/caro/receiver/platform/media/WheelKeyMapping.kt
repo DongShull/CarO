@@ -251,7 +251,7 @@ enum class WheelKeyPreset(
             callKeysEnabled = true,
             starGestures = false,
             customBindings = mapOf(
-                WheelAction.NAV_HOME to WheelKey(MediaKeyForwarder.KEYCODE_AUTO_MODE),
+                WheelAction.NAV_HOME to WheelKey(289),
             ),
         ),
     ),
@@ -269,7 +269,7 @@ enum class WheelKeyPreset(
             callKeysEnabled = true,
             starGestures = false,
             customBindings = mapOf(
-                WheelAction.NAV_HOME to WheelKey(MediaKeyForwarder.KEYCODE_AUTO_MODE),
+                WheelAction.NAV_HOME to WheelKey(289),
                 WheelAction.NAV_SELECT to WheelKey(MediaKeyForwarder.KEYCODE_DPAD_CENTER),
             ),
         ),

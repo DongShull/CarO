@@ -1553,7 +1553,7 @@ class WirelessController(
                 .build()
             nm.createNotificationChannel(channel)
             val pm = app.packageManager
-            val targetIntent = CaroWheelKeyService.accessibilitySettingsIntents().firstOrNull { candidate ->
+            val targetIntent = CaroWheelKeyService.accessibilitySettingsIntents(app).firstOrNull { candidate ->
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         pm.resolveActivity(candidate, PackageManager.ResolveInfoFlags.of(0)) != null
@@ -1792,13 +1792,39 @@ class WirelessController(
         )
 
         /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到协议线程上经桥接发给手机；语音唤醒走 HiCar 专用指令。 */
+        val keyLabel = "无线 #$id"
+        val wakeVoice: () -> Unit = {
+            if (!tearingDown) runner.submit { org.caro.receiver.hicar.HiCarKeyChannel.sendVoiceWakeupNow(keyLabel) { bridge.sendVoiceWakeup(true) } }
+        }
         val keys = MediaKeys.Target(
-            label = "无线 #$id",
-            send = { key ->
-                if (!tearingDown) runner.submit { MediaKeys.sendNow("无线 #$id", key, bridge::sendInput) }
+            label = keyLabel,
+            protocolKeys = object : MediaKeys.ProtocolKeys {
+                override fun voiceWakePlugged(): Boolean = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(2)
+
+                override fun onVoiceKeyBlocked(rawKeyCode: Int, sourceLabel: String, eventTime: Long, down: Boolean, repeatCount: Int) {
+                    org.caro.receiver.hicar.HiCarKeyChannel.onVoiceKeyBlocked(rawKeyCode, sourceLabel, eventTime, down, repeatCount)
+                }
+
+                override fun sendDedicatedVoiceWake(keyCode: Int, rawKeyCode: Int, eventTime: Long, sourceLabel: String, doubleTap: Boolean) {
+                    org.caro.receiver.hicar.HiCarKeyChannel.sendDedicatedVoiceWake(
+                        label = keyLabel,
+                        keyCode = keyCode,
+                        rawKeyCode = rawKeyCode,
+                        eventTime = eventTime,
+                        sourceLabel = sourceLabel,
+                        doubleTap = doubleTap,
+                        wake = wakeVoice,
+                    )
+                }
+
+                override fun navigationAction(keyCode: Int): Int? =
+                    org.caro.receiver.hicar.HiCarMediaChannelHelper.mapKeyCodeTo550Action(keyCode)
+
+                override fun shortcutKeyCode(keyCode: Int): String? =
+                    org.caro.receiver.hicar.HiCarMediaChannelHelper.mapExplicitShortcutTo509(keyCode)
             },
-            wakeVoice = {
-                if (!tearingDown) runner.submit { MediaKeys.sendVoiceWakeupNow("无线 #$id") { bridge.sendVoiceWakeup(true) } }
+            send = { key ->
+                if (!tearingDown) runner.submit { MediaKeys.sendNow(keyLabel, key, bridge::sendInput) }
             },
             sendNavigationKey = { keyCode ->
                 if (tearingDown) false else sendNavigationKey(keyCode)

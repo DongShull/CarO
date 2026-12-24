@@ -131,6 +131,10 @@ data class VendorWheelKeys(
     val passThroughKeys: Set<Int> = emptySet(),
     /** 日志用的键名（键码 → 名称），例如 `304 → "比亚迪语音键"`。 */
     val labels: Map<Int, String> = emptyMap(),
+    /** 配对语音键去重命中时日志里的说明（沿用既有日志文案）。 */
+    val pairedVoiceDedupeNote: String = "配对语音键去重，不重复转发",
+    /** 命中直通键（例如全景影像键）时日志里的说明（沿用既有日志文案）。 */
+    val passThroughNote: String = "判定=放行、未消费、未发媒体键",
 ) {
     /** 厂商私有键码 → 中性键；不是本车型的私有键返回 `null`。 */
     fun neutralOf(rawKeyCode: Int): NeutralKey? = normalized[rawKeyCode]
@@ -152,6 +156,8 @@ data class VendorKeyBroadcast(
     val keycodeExtra: String? = "keycode",
     /** 广播不带键码时固定的中性键。 */
     val fixedKey: NeutralKey? = null,
+    /** 日志里这条广播的来源名（例如「BYD 挂断广播」）。 */
+    val label: String = "车型广播",
 )
 
 /** 车型方控差异：底座只拿这里的数据做翻译，自己不内置任何厂商键码。 */
@@ -161,6 +167,12 @@ interface VehicleWheelKeys {
 
     /** 要监听的厂商系统广播。 */
     val broadcasts: List<VendorKeyBroadcast> get() = emptyList()
+
+    /**
+     * 收到车型声明的系统广播时原样交给车型侧记观测日志（只记日志，不参与转发决策；通用底座不认识安卓 Intent 类型）。
+     * [rawIntent] 是宿主收到的广播 Intent，由车型适配自行解析。默认不记。
+     */
+    fun onRawBroadcast(rawIntent: Any) {}
 
     /**
      * 厂商系统广播 → 中性键。不认识这个动作、或者键码不在放行名单里时返回 `null`（底座只记日志）。

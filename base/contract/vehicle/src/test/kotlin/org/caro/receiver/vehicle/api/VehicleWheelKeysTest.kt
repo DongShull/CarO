@@ -44,6 +44,19 @@ class VehicleWheelKeysTest {
         assertNull(keys.labelOf(85))
     }
 
+    @Test
+    fun vendorLogNotesAndBroadcastLabelCarryVehicleWording() {
+        val table = keys.copy(
+            pairedVoiceDedupeNote = "厂商配对语音键去重",
+            passThroughNote = "厂商直通",
+        )
+        assertEquals("厂商配对语音键去重", table.pairedVoiceDedupeNote)
+        assertEquals("厂商直通", table.passThroughNote)
+        val broadcast = VendorKeyBroadcast(action = "vendor.call.CLOSE", allowedRawKeys = setOf(520), label = "厂商挂断广播")
+        assertEquals("厂商挂断广播", broadcast.label)
+        assertEquals("车型广播", VendorKeyBroadcast(action = "vendor.x", allowedRawKeys = emptySet()).label)
+    }
+
     private val wheelKeys = object : VehicleWheelKeys {
         override val keys: VendorWheelKeys = this@VehicleWheelKeysTest.keys
         override val broadcasts = listOf(

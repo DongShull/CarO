@@ -60,7 +60,7 @@ class MediaKeyForwarder {
                 pressed.clear()
                 lastDownAt.clear()
                 recent.clear()
-                lastBydVoiceDownAt = Long.MIN_VALUE
+                lastPairedVoiceDownAt = Long.MIN_VALUE
                 doubleVoice.reset()
             }
         }
@@ -126,16 +126,26 @@ class MediaKeyForwarder {
     /** 最近处理过的按键事件，用来认出从两个入口各来一次的同一个事件。 */
     private val recent = ArrayDeque<Triple<Int, Boolean, Long>>()
 
-    /** 比亚迪方向盘按一次语音键可能先后下发配对私有键码（如 327+304 / 328+312），1.5 秒内去重避免双击。 */
-    private var lastBydVoiceDownAt: Long = Long.MIN_VALUE
+    /** 方向盘一次按键可能先后下发配对厂商语音键码：去重窗口内只转第一次，避免一次按键被当成两次。 */
+    private var lastPairedVoiceDownAt: Long = Long.MIN_VALUE
 
-    /** 当前配置下是否应该转发 [rawKeyCode]（自动归一化比亚迪等车机私有键码）。 */
+    /** 长按不产生 KEY_REPEAT 的厂商键映射（运行时探测；与车型键码表分开）。 */
     @Volatile var vendorLongPress: Map<Int, Int> = emptyMap()
+
+    /** 当前车型提供的私有键码表（由底座按车型契约配置；默认空表，平台不内置任何车型键码）。 */
+    @Volatile var vendorKeys: VendorKeyTable = VendorKeyTable()
+
+    /** 把厂商私有键码翻译成标准安卓键码（中性值）；不在车型表里的键码原样返回。 */
+    fun normalizeKeyCode(rawKeyCode: Int): Int = vendorKeys.normalized[rawKeyCode] ?: rawKeyCode
+
+    /** 这个原始键码是不是当前车型的配对语音键。 */
+    fun isVendorVoiceKey(rawKeyCode: Int): Boolean = rawKeyCode in vendorKeys.pairedVoiceKeys
+
     private fun mapped(code: Int) = vendorLongPress[code] ?: normalizeKeyCode(code)
 
     fun accepts(rawKeyCode: Int): Boolean = when (mapped(rawKeyCode)) {
         in KEY_CODES -> mediaKeysEnabled
-        in VOICE_KEY_CODES -> voiceKeysEnabled && (!voiceLongPressOnly || rawKeyCode !in BYD_SHORT_VOICE_KEY_CODES)
+        in VOICE_KEY_CODES -> voiceKeysEnabled && (!voiceLongPressOnly || rawKeyCode !in vendorKeys.shortPressVoiceKeys)
         in CALL_KEY_CODES -> callKeysEnabled
         else -> false
     }
@@ -179,8 +189,8 @@ class MediaKeyForwarder {
         rawKeyCode: Int, scanCode: Int, deviceName: String, down: Boolean, repeatCount: Int, eventTime: Long,
     ): Result {
         val customAction = isCustomMapped(rawKeyCode, scanCode, deviceName)
-        if (customAction == null && rawKeyCode == KEYCODE_AUTO_VIDEO) {
-            return Result(false, emptyList(), "判定=全景放行、未消费、未发媒体键")
+        if (customAction == null && rawKeyCode in vendorKeys.passThroughKeys) {
+            return Result(false, emptyList(), vendorKeys.passThroughNote)
         }
         val keyCode = customAction?.targetKeyCode ?: mapped(rawKeyCode)
         val supported = customAction != null || keyCode in ALL_SUPPORTED_KEY_CODES
@@ -274,12 +284,12 @@ class MediaKeyForwarder {
                     }
                 }
             }
-            if (customAction == null && rawKeyCode in BYD_VOICE_KEY_CODES) {
-                val delta = eventTime - lastBydVoiceDownAt
-                if (lastBydVoiceDownAt != Long.MIN_VALUE && delta in 0L until BYD_VOICE_DEDUP_MS) {
-                    return Result(true, emptyList(), "比亚迪配对语音键去重，不重复转发")
+            if (customAction == null && rawKeyCode in vendorKeys.pairedVoiceKeys && vendorKeys.pairedVoiceDedupeMillis > 0L) {
+                val delta = eventTime - lastPairedVoiceDownAt
+                if (lastPairedVoiceDownAt != Long.MIN_VALUE && delta in 0L until vendorKeys.pairedVoiceDedupeMillis) {
+                    return Result(true, emptyList(), vendorKeys.pairedVoiceDedupeNote)
                 }
-                lastBydVoiceDownAt = eventTime
+                lastPairedVoiceDownAt = eventTime
             }
             val keys = ArrayList<HiSightInput.Key>(2)
             if (keyCode in pressed) keys += key(HiSightInput.Key.Action.UP, keyCode)
@@ -344,47 +354,6 @@ class MediaKeyForwarder {
         const val KEYCODE_SHORTCUT_MEDIA = 0x1002
         const val KEYCODE_SHORTCUT_TEL = 0x1003
 
-        // 比亚迪 DiLink 3/4/5 方向盘私有键码（归一化后以标准安卓键码发给手机 UIBC / CarPlay HID）。
-        // 比亚迪 DiLink5 固件键码表 + 2026-12-15 DiLink3 实车核对：
-        // 294 = KEYCODE_AUTO_VIDEO（全景 360 键，非模式键），不映射播放/暂停、不消费，直接放行给原车全景；
-        // 289 = KEYCODE_AUTO_MODE（模式键），默认内置不拦截，仅在预设或车主自定义学习绑定后按需接管。
-        const val KEYCODE_AUTO_MODE = 289
-        const val KEYCODE_AUTO_VIDEO = 294
-        const val KEYCODE_BYD_VOICE = 304
-        const val KEYCODE_BYD_MULTIPLEXING = 309
-        const val KEYCODE_BYD_VOICE_LONG = 312
-        const val KEYCODE_BYD_DIAL_ANSWER = 313
-        const val KEYCODE_BYD_HANG_UP = 314
-        const val KEYCODE_BYD_CARPLAY_VOICE = 327
-        const val KEYCODE_BYD_CARPLAY_VOICE_LONG = 328
-        const val KEYCODE_BYD_PLAY_PAUSE_DILINK3 = 331
-        const val KEYCODE_BYD_PLAY_PAUSE = 353
-
-        val BYD_VOICE_KEY_CODES: Set<Int> = setOf(
-            KEYCODE_BYD_VOICE, KEYCODE_BYD_VOICE_LONG, KEYCODE_BYD_CARPLAY_VOICE, KEYCODE_BYD_CARPLAY_VOICE_LONG,
-        )
-
-        val BYD_SHORT_VOICE_KEY_CODES: Set<Int> = setOf(
-            KEYCODE_BYD_VOICE, KEYCODE_BYD_CARPLAY_VOICE,
-        )
-
-        /** 将比亚迪等车机私有方向盘键码归一化为标准安卓键码；其余键码原样返回。 */
-        fun normalizeKeyCode(rawKeyCode: Int): Int = when (rawKeyCode) {
-            KEYCODE_BYD_VOICE,
-            KEYCODE_BYD_VOICE_LONG,
-            KEYCODE_BYD_CARPLAY_VOICE,
-            KEYCODE_BYD_CARPLAY_VOICE_LONG,
-            -> KEYCODE_VOICE_ASSIST
-            KEYCODE_BYD_DIAL_ANSWER -> KEYCODE_CALL
-            KEYCODE_BYD_HANG_UP,
-            KEYCODE_BYD_MULTIPLEXING,
-            -> KEYCODE_ENDCALL
-            KEYCODE_BYD_PLAY_PAUSE,
-            KEYCODE_BYD_PLAY_PAUSE_DILINK3,
-            -> KEYCODE_MEDIA_PLAY_PAUSE
-            else -> rawKeyCode
-        }
-
         /** 转给手机的音乐媒体键（安卓键码）。 */
         val KEY_CODES: Set<Int> = setOf(
             KEYCODE_MEDIA_PLAY_PAUSE, KEYCODE_STOP_ALIAS, KEYCODE_MEDIA_NEXT, KEYCODE_MEDIA_PREVIOUS,
@@ -406,16 +375,20 @@ class MediaKeyForwarder {
 
         private const val KEYCODE_STOP_ALIAS = KEYCODE_MEDIA_STOP
         private const val RECENT_EVENTS = 8
-        private const val BYD_VOICE_DEDUP_MS = 1_500L
-
-        /** 无 KEY_REPEAT 车机长按重复按下抑制默认阈值（毫秒），与 [BYD_VOICE_DEDUP_MS] 并列。 */
+        /** 无 KEY_REPEAT 车机长按重复按下抑制默认阈值（毫秒）。 */
         const val DEFAULT_REPEAT_SUPPRESS_MS = 180L
 
-        /** 日志里的键名，例如「下一首(87)」「语音助手(231)」。 */
+        @Volatile
+        private var installedVendorLabels: Map<Int, String> = emptyMap()
+
+        /** 安装当前车型的键名表（由底座按车型契约设置；空表恢复通用键名）。日志里键名拼法不变：名称(键码)。 */
+        fun configureVendorLabels(labels: Map<Int, String>) {
+            installedVendorLabels = labels.toMap()
+        }
+
+        /** 日志里的键名，例如「下一首(87)」「语音助手(231)」；车型私有键码用车型提供的键名。 */
         fun label(keyCode: Int): String {
-            val name = when (keyCode) {
-                KEYCODE_AUTO_MODE -> "模式键"
-                KEYCODE_AUTO_VIDEO -> "全景360键"
+            val name = installedVendorLabels[keyCode] ?: when (keyCode) {
                 KEYCODE_HOME -> "主页"
                 KEYCODE_BACK -> "返回"
                 KEYCODE_CALL -> "接听电话"
@@ -439,10 +412,6 @@ class MediaKeyForwarder {
                 KEYCODE_SHORTCUT_NAV -> "打开地图(509)"
                 KEYCODE_SHORTCUT_MEDIA -> "打开音乐(509)"
                 KEYCODE_SHORTCUT_TEL -> "打开电话(509)"
-                KEYCODE_BYD_VOICE, KEYCODE_BYD_VOICE_LONG, KEYCODE_BYD_CARPLAY_VOICE, KEYCODE_BYD_CARPLAY_VOICE_LONG -> "比亚迪语音键"
-                KEYCODE_BYD_DIAL_ANSWER -> "比亚迪接听键"
-                KEYCODE_BYD_HANG_UP, KEYCODE_BYD_MULTIPLEXING -> "比亚迪挂断键"
-                KEYCODE_BYD_PLAY_PAUSE, KEYCODE_BYD_PLAY_PAUSE_DILINK3 -> "比亚迪播放键"
                 else -> "键"
             }
             return "$name($keyCode)"

@@ -52,7 +52,7 @@ class ConnectionService : Service() {
             Log.w(TAG, "创建有线 WakeLock 失败：${e.message}")
         }
         // 无障碍假绑定自愈：有线投屏前台服务起来时后台对账一次（不碰本服务逻辑）。
-        org.caro.receiver.byd.AccessibilitySelfHeal.reconcile(this, "前台服务")
+        org.caro.receiver.vehicle.VehicleBridge.accessibility(this)?.reconcile("前台服务")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

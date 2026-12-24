@@ -9,7 +9,9 @@ import kotlin.test.assertTrue
 
 class WheelKeyMappingTest {
     @Test fun autoVideoRebind() {
+        MediaKeyForwarder.configureVendorLabels(VendorKeyTestData.labels)
         val f = MediaKeyForwarder().apply {
+            vendorKeys = VendorKeyTestData.keys
             ready = true
             customBindings = mapOf(WheelAction.NEXT to WheelKey(294))
         }
@@ -59,21 +61,22 @@ class WheelKeyMappingTest {
     }
 
     @Test
-    fun forwarderSupportsBydPlayPauseCustomBindingsAndDoubleVoice() {
+    fun forwarderSupportsVendorPlayPauseCustomBindingsAndDoubleVoice() {
         val f = MediaKeyForwarder().apply {
+            vendorKeys = VendorKeyTestData.keys
             ready = true
             mediaKeysEnabled = true
             voiceKeysEnabled = true
             callKeysEnabled = true
         }
         // 内置比亚迪 353 / 331 播放暂停键自动归一化为 KEYCODE_MEDIA_PLAY_PAUSE (85)
-        val bydPlay = f.onKey(MediaKeyForwarder.KEYCODE_BYD_PLAY_PAUSE, down = true, repeatCount = 0, eventTime = 100L)
+        val bydPlay = f.onKey(VendorKeyTestData.PLAY_PAUSE, down = true, repeatCount = 0, eventTime = 100L)
         assertTrue(bydPlay.handled)
         assertEquals(1, bydPlay.keys.size)
         assertEquals(HiSightInput.Key.Action.DOWN, bydPlay.keys.single().action)
         assertEquals(MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE, bydPlay.keys.single().keyCode)
         assertEquals(0L, bydPlay.keys.single().metaState)
-        val bydPlayUp = f.onKey(MediaKeyForwarder.KEYCODE_BYD_PLAY_PAUSE, down = false, repeatCount = 0, eventTime = 150L)
+        val bydPlayUp = f.onKey(VendorKeyTestData.PLAY_PAUSE, down = false, repeatCount = 0, eventTime = 150L)
         assertTrue(bydPlayUp.handled)
         assertEquals(1, bydPlayUp.keys.size)
         assertEquals(HiSightInput.Key.Action.UP, bydPlayUp.keys.single().action)
@@ -89,28 +92,28 @@ class WheelKeyMappingTest {
 
         // 仅长按语音模式：忽略比亚迪短按语音 304，转发长按语音 312
         f.voiceLongPressOnly = true
-        assertFalse(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 500L).handled)
-        val longVoice = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE_LONG, down = true, repeatCount = 0, eventTime = 600L)
+        assertFalse(f.onKey(VendorKeyTestData.VOICE, down = true, repeatCount = 0, eventTime = 500L).handled)
+        val longVoice = f.onKey(VendorKeyTestData.VOICE_LONG, down = true, repeatCount = 0, eventTime = 600L)
         assertTrue(longVoice.handled)
         assertEquals(MediaKeyForwarder.KEYCODE_VOICE_ASSIST, longVoice.keys.single().keyCode)
-        f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE_LONG, down = false, repeatCount = 0, eventTime = 650L)
+        f.onKey(VendorKeyTestData.VOICE_LONG, down = false, repeatCount = 0, eventTime = 650L)
 
         // 双击语音模式（单击不拦截小迪 / 双击发 Type 2 唤小艺）：
         // 第 1 下不拦截（handled=false，哪怕无障碍与窗口同时间戳重复送入也不吞键），550ms 内第 2 下拦截并命中 deferredVoiceTrigger。
         f.voiceLongPressOnly = false
         f.doublePressVoice = true
-        val tap1 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_000L)
+        val tap1 = f.onKey(VendorKeyTestData.VOICE, down = true, repeatCount = 0, eventTime = 3_000L)
         assertFalse(tap1.handled, "单击第 1 下必须放行原车小迪")
         assertFalse(tap1.deferredVoiceTrigger)
         assertEquals(0, tap1.singleVoicePendingRawKey)
-        val tap1DupWindow = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_000L)
+        val tap1DupWindow = f.onKey(VendorKeyTestData.VOICE, down = true, repeatCount = 0, eventTime = 3_000L)
         assertFalse(tap1DupWindow.handled, "双入口同时间戳首击也不得拦截原车小迪")
-        assertFalse(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 3_050L).handled)
-        val tap2 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_420L)
+        assertFalse(f.onKey(VendorKeyTestData.VOICE, down = false, repeatCount = 0, eventTime = 3_050L).handled)
+        val tap2 = f.onKey(VendorKeyTestData.VOICE, down = true, repeatCount = 0, eventTime = 3_420L)
         assertTrue(tap2.handled, "550ms 内第 2 下命中双击并拦截")
         assertTrue(tap2.deferredVoiceTrigger)
         assertEquals(0, tap2.singleVoicePendingRawKey)
-        assertTrue(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 3_470L).handled)
+        assertTrue(f.onKey(VendorKeyTestData.VOICE, down = false, repeatCount = 0, eventTime = 3_470L).handled)
     }
 
     @Test
@@ -180,7 +183,9 @@ class WheelKeyMappingTest {
 
     @Test
     fun extendedNavAnd509ShortcutActionsRespectActiveStateAndUnmappedAutoModePassesThrough() {
+        MediaKeyForwarder.configureVendorLabels(VendorKeyTestData.labels)
         val f = MediaKeyForwarder().apply {
+            vendorKeys = VendorKeyTestData.keys
             ready = true
             mediaKeysEnabled = true
             voiceKeysEnabled = true
@@ -189,8 +194,8 @@ class WheelKeyMappingTest {
             shortcutKeysActive = false
         }
         // 未自定义绑定时，模式键 289 默认放行不写死拦截
-        assertFalse(f.onKey(MediaKeyForwarder.KEYCODE_AUTO_MODE, down = true, repeatCount = 0, eventTime = 10L).handled)
-        assertTrue(WheelKey(MediaKeyForwarder.KEYCODE_AUTO_MODE).displayLabel().contains("模式键"))
+        assertFalse(f.onKey(VendorKeyTestData.AUTO_MODE, down = true, repeatCount = 0, eventTime = 10L).handled)
+        assertTrue(WheelKey(VendorKeyTestData.AUTO_MODE).displayLabel().contains("模式键"))
 
         // APP_SWITCH(187) 仅允许绑定给多任务 NAV_RECENT
         assertFalse(WheelKeyPolicy.isProtectedKey(MediaKeyForwarder.KEYCODE_APP_SWITCH, WheelAction.NAV_RECENT))

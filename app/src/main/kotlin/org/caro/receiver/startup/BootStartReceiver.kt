@@ -42,7 +42,7 @@ class BootStartReceiver : BroadcastReceiver() {
         (app as? CaroApp)?.recoverAdbSwitchesIfNeeded("开机或点火")
         // 无障碍假绑定自愈：开机/点火先在后台对账（来源=开机；实车判断熄火杀法的证据就是这条日志），
         // 不阻塞下面的原有启动路径。
-        org.caro.receiver.byd.AccessibilitySelfHeal.reconcile(app, "开机")
+        org.caro.receiver.vehicle.VehicleBridge.accessibility(app)?.reconcile("开机")
         if (app is CaroApp && BootStart.isSilent(app)) {
             SilentBootWatch(app, goAsync()).start()
         } else {
