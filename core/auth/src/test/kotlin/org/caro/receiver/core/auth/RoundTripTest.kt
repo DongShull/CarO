@@ -168,7 +168,7 @@ class RoundTripTest {
 
         val car3 = KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN), store, random)
         val noCode = car3.onMessage("{\"message\":32896}")
-        assertEquals(HcError.INPUT_ERROR.code, assertIs<AuthFailure.Peer>(assertIs<AccessoryAction.Failed>(noCode.single()).failure).errorCode)
+        assertEquals(null, assertIs<AuthFailure.Peer>(assertIs<AccessoryAction.Failed>(noCode.single()).failure).errorCode)
     }
 
     @Test

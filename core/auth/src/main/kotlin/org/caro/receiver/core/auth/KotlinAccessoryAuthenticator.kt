@@ -103,7 +103,7 @@ class KotlinAccessoryAuthenticator(
         if (code == HiChainCode.INFORM_MESSAGE) {
             // 对端的错误通知：认证结束，不回包（否则双方会互发通知）。
             // 识别错误通知时字段名区分大小写。
-            val errorCode = (root["payload"] as? JsonObject)?.get("errorCode").numberAsInt() ?: HcError.INPUT_ERROR.code
+            val errorCode = (root["payload"] as? JsonObject)?.get("errorCode").numberAsInt()
             finish()
             return listOf(AccessoryAction.Failed(AuthFailure.Peer(errorCode)))
         }

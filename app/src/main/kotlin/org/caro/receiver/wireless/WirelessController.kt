@@ -3667,6 +3667,18 @@ class WirelessController(
             current.stopReason == null && !current.projected && !wirelessPrefs.wiredOnly &&
             !wiredActive() && !otherProtocolActive()
         ) {
+            if (reason.stalePeer) {
+                current.sessionTrust.sessionPeer?.let { peer ->
+                    try {
+                        FileTrustStore.open(trustDir).removePairedPeers(peer)
+                        dataGrants.revoke(peer)
+                        wirelessPrefs.forgetPhones(peer)
+                    } catch (e: IOException) {
+                        Log.w(TAG, "旧配对清理失败：${e.javaClass.simpleName}")
+                    }
+                }
+                android.widget.Toast.makeText(app, "请在手机删除旧车机记录，再输入连接码配对", android.widget.Toast.LENGTH_LONG).show()
+            }
             pinRecoveryStarted = SystemClock.elapsedRealtime()
             Log.i(TAG, "${reason.detail}，结束旧链路 → 重新广播二维码/连接码，等待 has_pin=true")
             retryGuard.onManualStart()

@@ -113,8 +113,8 @@ sealed class AuthFailure {
     }
 
     /** 手机发来 0x8080 错误通知，[errorCode] 原样保留。按协议不回包。 */
-    class Peer(val errorCode: Int) : AuthFailure() {
-        override fun toString(): String = "Peer($errorCode)"
+    class Peer(val errorCode: Int?) : AuthFailure() {
+        override fun toString(): String = "Peer(${errorCode ?: "缺失或无效"})"
     }
 
     /** 手机要求免码回连，但本机没有它的长期信任记录。 */

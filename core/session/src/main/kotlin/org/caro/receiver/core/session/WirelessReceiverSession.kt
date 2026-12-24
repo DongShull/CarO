@@ -112,6 +112,7 @@ class WirelessReceiverSession internal constructor(
     /** 本次会话的连接码：二维码里、屏幕上显示的就是它，手机首次配对时认证用它。 */
     val pinCode: String = config.pin ?: PinCodes.random(config.random)
 
+    private var authMode: AuthMode? = null
     private var authSucceeded = false
 
     /** 认证时手机报的 HiCar 版本，交给 WiFi 阶段的编排器。 */
@@ -929,6 +930,7 @@ class WirelessReceiverSession internal constructor(
                         finish(WirelessEndReason.ReconnectFailed("手机要求输码配对", needsPairing = true), nowMillis, out)
                         return
                     }
+                    authMode = a.mode
                     out.common(SessionEvent.AuthStarted(a.mode))
                 }
                 is HiCarAuthAction.Succeeded -> {
@@ -945,7 +947,7 @@ class WirelessReceiverSession internal constructor(
                 HiCarAuthAction.PairingRequired -> finish(
                     WirelessEndReason.ReconnectFailed("免码回连缺少配对记录", needsPairing = true), nowMillis, out,
                 )
-                is HiCarAuthAction.Failed -> finish(WirelessEndReason.AuthFailed(a.failure), nowMillis, out)
+                is HiCarAuthAction.Failed -> finish(authEndReason(authMode, a.failure), nowMillis, out)
                 is HiCarAuthAction.Note -> diag(SessionLayer.AUTH, a.text, out)
             }
         }
@@ -1236,3 +1238,9 @@ class WirelessReceiverSession internal constructor(
         fun describe(e: Throwable): String = e.javaClass.simpleName + (e.message?.let { "：$it" } ?: "")
     }
 }
+
+internal fun authEndReason(mode: AuthMode?, failure: org.caro.receiver.core.auth.AuthFailure): WirelessEndReason =
+    if (mode == AuthMode.TRUSTED_RECONNECT && failure is org.caro.receiver.core.auth.AuthFailure.Peer &&
+        failure.errorCode in listOf(1, 17)
+    ) WirelessEndReason.ReconnectFailed("手机拒绝旧配对 $failure", needsPairing = true, stalePeer = true)
+    else WirelessEndReason.AuthFailed(failure)

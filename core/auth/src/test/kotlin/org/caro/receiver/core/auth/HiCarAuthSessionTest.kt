@@ -219,7 +219,7 @@ class HiCarAuthSessionTest {
         assertFalse(handshakeNote.contains(Synthetic.PIN), handshakeNote)
         val second = s.feed(bytes(phoneEnvelope(3, Vectors.phoneMessages("pair").first())))
         val hiChainNote = assertIs<HiCarAuthAction.Note>(second.first()).text
-        assertTrue(Regex("认证库消息：收到 0x[0-9A-F]{4}，回 0x[0-9A-F]{4}").matches(hiChainNote), hiChainNote)
+        assertTrue(Regex("认证库消息：收到 0x[0-9A-F]{4}，回 0x[0-9A-F]{4}，步序=1").matches(hiChainNote), hiChainNote)
     }
 
     /** 手机改走输码时把设备握手连发两遍（中间没有认证数据）：按新的一次重新应答，之后照常配对成功。 */

@@ -48,6 +48,7 @@ class HiCarAuthSession(
     private var mode: AuthMode? = null
 
     /** 本轮已经处理过认证库消息（`oper_type=3`）：之后再来设备握手就是协议错误。 */
+    private var messageStep = 0
     private var hiChainSeen = false
 
     /** 这条连接上收到的设备握手次数（含重发）。 */
@@ -209,7 +210,12 @@ class HiCarAuthSession(
             }
         }
         val answer = if (replies.isEmpty()) "不回" else "回 ${replies.joinToString("、")}"
-        actions.add(0, HiCarAuthAction.Note("认证库消息：收到 $received，$answer"))
+        val peer = (actions.lastOrNull() as? HiCarAuthAction.Failed)?.failure as? AuthFailure.Peer
+        val detail = if (peer == null) "" else {
+            val payload = parseJsonObject(data, "错误通知")["payload"] as? JsonObject
+            " payload={errorCode=${peer.errorCode ?: "缺失或无效"}, 其余脱敏字段数=${payload?.keys?.count { it != "errorCode" } ?: 0}}"
+        }
+        actions.add(0, HiCarAuthAction.Note("认证库消息：收到 $received，$answer，步序=${++messageStep}$detail"))
         return actions
     }
 

@@ -15,6 +15,16 @@ import kotlin.test.assertTrue
 
 /** 用假的层和假的平台结果驱动无线编排器：交接顺序、各步的拒绝与超时、结束时的关闭顺序。 */
 class WirelessReceiverSessionTest {
+    @Test
+    fun stalePeerOnlyTriggersPinOnKnownReconnect() {
+        for (code in listOf(1, 17, null, 12)) {
+            val failure = org.caro.receiver.core.auth.AuthFailure.Peer(code)
+            val reason = authEndReason(org.caro.receiver.core.auth.AuthMode.TRUSTED_RECONNECT, failure)
+            assertEquals(code == 1 || code == 17, (reason as? WirelessEndReason.ReconnectFailed)?.stalePeer == true)
+            assertIs<WirelessEndReason.AuthFailed>(authEndReason(org.caro.receiver.core.auth.AuthMode.PIN_PAIRING, failure))
+        }
+    }
+
 
     private class Driver(timeouts: WirelessTimeouts = WirelessTimeouts()) {
         val layers = FakeWirelessLayers()

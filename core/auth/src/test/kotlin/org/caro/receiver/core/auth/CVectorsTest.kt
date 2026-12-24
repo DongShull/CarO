@@ -126,7 +126,9 @@ class CVectorsTest {
             val peerError = errors.firstOrNull { Vectors.string(it, "source") == "peer_inform" }
             if (peerError != null) {
                 val failure = assertIs<AuthFailure.Peer>(assertIs<AccessoryAction.Failed>(actions.last()).failure, name)
-                assertEquals(Vectors.string(peerError, "code").toInt(), failure.errorCode, name)
+                // 原库对大小写错误的字段补 1，诊断需区别真实的 1。
+                val expected = if (name == "field-case-inform") null else Vectors.string(peerError, "code").toInt()
+                assertEquals(expected, failure.errorCode, name)
             }
             checked++
         }
