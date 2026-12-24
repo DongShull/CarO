@@ -43,7 +43,7 @@ vehicles/      车型适配（魔改安卓车机，只依赖 base/contract + bas
 3. 在 `src/main/resources/META-INF/services/org.caro.receiver.vehicle.api.VehicleProvider` 写入实现类全限定名；
 4. 构建时启用：
    ```bash
-   ./gradlew -Pcaro.vehicle=<车型id> :app:assembleDebug
+   ./gradlew -Pcaro.vehicle=<车型id> :base:app:assembleDebug
    # 或环境变量 CARO_VEHICLE=<车型id>；多个车型用逗号分隔
    ```
    不传 `-Pcaro.vehicle` 时默认行为不变（内置比亚迪适配 + 通用安卓兜底）；

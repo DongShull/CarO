@@ -21,7 +21,7 @@ android {
 
 dependencies {
     api(project(":base:contract:vehicle"))
-    api(project(":platform"))
+    api(project(":base:platform"))
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit)
 }

@@ -115,12 +115,14 @@
 ./gradlew check assembleDebug
 ```
 
-构建产物位于 `app/build/outputs/apk/debug/`，模块划分与设计说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+构建产物位于 `base/app/build/outputs/apk/debug/`。仓库按三层组织：`base/`（通用底座，原生安卓）、
+`protocols/`（协议手指：hicar / carplay / carlink / carlife）、`vehicles/`（车型适配：byd / generic / 模板），
+详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/VEHICLES.md](docs/VEHICLES.md)。
 
 如需按需编入 CarPlay 扩展（默认不编入，构建参数可组合多个扩展）：
 
 ```sh
-./gradlew -Pcaro.extensions=carplay :app:assembleDebug
+./gradlew -Pcaro.extensions=carplay :base:app:assembleDebug
 ```
 
 也可通过环境变量 `CARO_EXTENSIONS=carplay` 指定；扩展机制、运行时熔断与凭据注入方式见 [docs/EXTENSIONS.md](docs/EXTENSIONS.md)。

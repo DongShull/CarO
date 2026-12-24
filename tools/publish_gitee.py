@@ -190,11 +190,11 @@ esac
                     key=lambda p: tuple(map(int, p.name.split("."))))
         apk = args.apk
         if args.build:
-            subprocess.run(["./gradlew", ":app:assembleRelease", f"-Pcaro.versionName={version}",
+            subprocess.run(["./gradlew", ":base:app:assembleRelease", f"-Pcaro.versionName={version}",
                             f"-Pcaro.versionCode={code}", "-Pcaro.giteeOwner=Car_O", "-Pcaro.giteeRepo=CarO",
                             f"-Pcaro.channel={channel}", "-Pcaro.includeUpdater=true", "--max-workers=3"], cwd=ROOT, check=True,
                            env=dict(os.environ, ANDROID_HOME=str(sdk)))
-            apk = ROOT / "app/build/outputs/apk/release/app-release.apk"
+            apk = ROOT / "base/app/build/outputs/apk/release/app-release.apk"
         name = f"CarO-{version}.apk"
         target = folder / name
         if target.exists() or target.is_symlink() or readme.is_symlink():

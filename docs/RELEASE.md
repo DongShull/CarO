@@ -51,7 +51,7 @@ git status --short
 git diff --check
 python3 tools/check_public_tree.py
 python3 tools/test_publish_gitee.py
-./gradlew :app:testReleaseUnitTest "-Pcaro.channel=$channel" --max-workers=3
+./gradlew :base:app:testReleaseUnitTest "-Pcaro.channel=$channel" --max-workers=3
 version=$(python3 tools/publish_gitee.py --next-version)
 printf '目标渠道 %s，预计版本 %s\n' "$channel" "$version"
 work=$(mktemp -d)
@@ -89,10 +89,10 @@ python3 tools/publish_gitee.py --build --channel "$channel" --notes "$notes" --p
 python3 tools/publish_gitee.py --build --channel "$channel" --notes "$notes"
 ```
 
-以上两种构建的本地产物都是 `app/build/outputs/apk/release/app-release.apk`。下次构建可能覆盖它。只打包时将已校验的 APK 和对应日志一起留存到独立目录，向用户提供实际路径。可用以下命令核实渠道并留存，目录名包含渠道和随机后缀。
+以上两种构建的本地产物都是 `base/app/build/outputs/apk/release/app-release.apk`。下次构建可能覆盖它。只打包时将已校验的 APK 和对应日志一起留存到独立目录，向用户提供实际路径。可用以下命令核实渠道并留存，目录名包含渠道和随机后缀。
 
 ```bash
-apk=app/build/outputs/apk/release/app-release.apk
+apk=base/app/build/outputs/apk/release/app-release.apk
 test "$(unzip -p "$apk" assets/caro-channel.txt)" = "$channel"
 mkdir -p "$HOME/CarO-releases"
 out=$(mktemp -d "$HOME/CarO-releases/$channel.XXXXXXXX")

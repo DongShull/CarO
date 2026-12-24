@@ -179,8 +179,8 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CARPLAY" = "true" ]; then
             INCLUDE_CARPLAY="true"
           fi
-          # 如果源码树里已删除 extensions/carplay 目录，则自动退回纯净 HiCar，保障切割零报错。
-          if [ "$INCLUDE_CARPLAY" = "true" ] && [ -f "extensions/carplay/build.gradle.kts" ]; then
+          # 如果源码树里已删除 protocols/carplay 目录，则自动退回纯净 HiCar，保障切割零报错。
+          if [ "$INCLUDE_CARPLAY" = "true" ] && [ -f "protocols/carplay/build.gradle.kts" ]; then
             ENABLED_EXTENSIONS="carplay"
           else
             ENABLED_EXTENSIONS=""
@@ -299,24 +299,24 @@ jobs:
           TASKS=()
           if [ "$SKIP_CHECKS" != "true" ]; then
             TASKS+=(
-              :core:common:test
-              :core:projection-api:test
-              :core:nearby:test
-              :core:auth:test
-              :core:dmsdp:test
-              :core:hisight:test
-              :core:session:test
-              :platform:testDebugUnitTest
-              :app:testDebugUnitTest
-              :app:lintDebug
+              :protocols:hicar:common:test
+              :base:contract:projection-api:test
+              :protocols:hicar:nearby:test
+              :protocols:hicar:auth:test
+              :protocols:hicar:dmsdp:test
+              :protocols:hicar:hisight:test
+              :protocols:hicar:session:test
+              :base:platform:testDebugUnitTest
+              :base:app:testDebugUnitTest
+              :base:app:lintDebug
             )
             if [[ ",$ENABLED_EXTENSIONS," == *",carplay,"* ]]; then
-              TASKS+=(:extensions:carplay:testDebugUnitTest)
+              TASKS+=(:protocols:carplay:testDebugUnitTest)
             fi
           fi
-          TASKS+=(:app:assembleRelease)
+          TASKS+=(:base:app:assembleRelease)
           if [ "$BUILD_DEBUG_APK" = "true" ]; then
-            TASKS+=(:app:assembleDebug)
+            TASKS+=(:base:app:assembleDebug)
           fi
 
           ./gradlew --console=plain \

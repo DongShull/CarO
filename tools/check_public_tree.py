@@ -44,7 +44,7 @@ OWNER_WORD = re.compile(rb"(?<![a-zA-Z0-9])[a-zA-Z]{9}(?![a-zA-Z0-9])")
 
 
 def report_token():
-    config = (ROOT / "app/build.gradle.kts").read_bytes()
+    config = (ROOT / "base/app/build.gradle.kts").read_bytes()
     match = re.search(rb'val diagnosticsToken: String = [^;]{0,400}?\?: "([a-f0-9]{32})"', config)
     return match[1] if match else None
 
@@ -139,7 +139,7 @@ def problems(path):
 
 
 def source_content(path, data):
-    if path == "app/build.gradle.kts" and REPORT_TOKEN:
+    if path == "base/app/build.gradle.kts" and REPORT_TOKEN:
         data = data.replace(b'?: "' + REPORT_TOKEN + b'"', b'?: ""', 1)
     yield from content_problems(data)
     # 连接参数文件是 JSON：只查 JSON，代码和测试里提到字段名不算。

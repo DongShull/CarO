@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 比亚迪 DiLink 车辆信号 / 仪表 / 后台启动权限（随 vehicles/byd 模块合并进安装包）。 -->
+    <uses-permission android:name="android.permission.BYDAUTO_BODYWORK_COMMON" />
+    <uses-permission android:name="android.permission.BYDAUTO_GEARBOX_COMMON" />
+    <uses-permission android:name="android.permission.BYDAUTO_INSTRUMENT_COMMON" />
+
+    <!-- 比亚迪车机「选择禁止后台启动项」、系统包安装器与自带文件管理查询声明（安卓 11 起需显式声明）。 -->
+    <queries>
+        <package android:name="com.byd.amapservice" />
+        <package android:name="com.byd.systemsettings" />
+        <provider android:authorities="com.byd.bluetoothprovider" />
+        <intent>
+            <action android:name="android.intent.action.BYD_APPSTARTMANAGEMENT" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.BYD_ACCESSIBILITY" />
+        </intent>
+        <package android:name="com.byd.filemanager" />
+        <package android:name="com.byd.filebrowser" />
+        <package android:name="com.byd.file" />
+        <package android:name="com.byd.bluetoothcall" />
+        <package android:name="com.byd.carsettings" />
+        <package android:name="com.byd.mediacenter" />
+    </queries>
+
+    <application>
+        <!-- 媒体键广播：解析 EXTRA_KEY_EVENT 转发 MediaKeys（无障碍假绑定时的独立冗余通道）。
+             优先级从 -100 抬到 0：不抢原厂高优先级接收者（正数都不用），只保证不被其他低优先级截断。 -->
+        <receiver android:name="org.caro.receiver.byd.BydStaticMediaProbe" android:exported="true">
+            <intent-filter android:priority="0">
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+                <action android:name="byd.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

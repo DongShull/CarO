@@ -42,23 +42,43 @@ WiFi 数据通道协商都在蓝牙上做；车机在手机认证通过后开热
 早先的被动等待（车机发 BLE 广播、等手机连上来，载荷见 [`core/nearby/README.md`「BLE 广播与回连」](../core/nearby/README.md#ble-广播与回连)，
 以及配合它的「补全手机蓝牙配对」）代码还在，已不再自动进入，之后删掉。
 
-## 模块与依赖
+## 模块与依赖（三层结构）
+
+仓库按「通用底座 / 协议手指 / 车型适配」三层组织，同一 bug 只改一层一处：
 
 ```
-app ─▶ platform ─▶ core:common
- └──▶ core:session ─▶ core:hisight / core:dmsdp / core:auth / core:nearby ─▶ core:common
+base/                            通用底座（原生安卓，不认车型、不认协议细节）
+├─ app/            :base:app       宿主：首页/设置/多协议协调器/车型与协议间数据中转
+├─ platform/       :base:platform  解码/音频/麦克风/蓝牙/WiFi/USB/显示几何等通用能力
+├─ contract/
+│  ├─ projection-api/ :base:contract:projection-api  协议插槽契约（纯 JVM）
+│  └─ vehicle/        :base:contract:vehicle         车型插槽契约八组（纯 JVM）
+└─ tools/          :base:tools:{desktop,btprobe}     联调探针，不进安装包
 
-tools:desktop ─▶ core:session        （开发工具，不进安装包）
+protocols/                       协议手指（只依赖 base/contract + base/platform）
+├─ hicar/          :protocols:hicar:{common,nearby,auth,dmsdp,hisight,session}
+│                  + 现 app 内 org.caro.receiver.hicar 的融合/镜像/HiCar 注册表
+├─ carplay/        :protocols:carplay（现 extensions/carplay，默认不编入、MFi 不随包，原样保留）
+├─ carlink/        占位说明（闭源 dex 未到，禁止编造实现）
+└─ carlife/        占位说明（本批不实现）
+
+vehicles/                        车型适配（魔改安卓车机，只依赖 base/contract + base/platform）
+├─ byd/            :vehicles:byd      比亚迪 DiLink3 真车型代码
+├─ generic/        :vehicles:generic  原生安卓兜底（八组能力如实标缺）
+└─ _template/      新车型文件夹模板与接入说明（见 docs/VEHICLES.md）
 ```
 
-- **core:\***：纯 Kotlin/JVM，不引用安卓类，在电脑上就能跑单元测试。只处理字节；收发、计时由调用方注入，方便测试。
-- **core:session**：唯一同时依赖四个协议层的 core 模块，负责层间交接；另带一个基于 java.net 的阻塞 I/O 执行器。
-- **tools:desktop**：在电脑的 JVM 上直接连真手机跑完整会话的调试程序，见 [`tools/desktop/README.md`](../tools/desktop/README.md)。
-- **platform**：安卓系统接口的适配，见 [`platform/README.md`](../platform/README.md)。除 core:common 外还依赖
-  core:hisight（media 包的接口直接用协议层的类型）和 core:nearby（只在内部用：GATT 服务端按 nearby 的布局挂服务）。
-- **app**：界面、设置、把各层串成一次完整连接。
-
-各 `core` 层的职责见对应目录下的 `README.md`。
+- **依赖铁律**：`protocols/*` 不依赖 `vehicles/*`；`vehicles/*` 不依赖 `protocols/*`；
+  `vehicles/*` 只依赖 `base/contract` + `base/platform`；只有 `base/app` 同时握两套契约做中转
+  （档位 → HiCar 506、歌名 → 仪表、方控 → 当前协议）。
+- **base/contract**：两套插槽契约都是纯 Kotlin/JVM，不引用安卓类；底座、协议、车型之间只通过它们对接。
+- **base/platform**：安卓系统接口适配（USB、网络、解码、音频、蓝牙、WiFi、显示几何），不认车型与协议细节。
+- **base/app**：界面、设置、多协议协调与车型/协议数据中转；默认构建行为与 BYD5 一致。
+- **protocols/hicar**：华为 HiCar 协议栈（原 `core/*` 六个纯 JVM 模块）与融合/镜像/HiCar 注册表；
+  扩展协议仍通过 `-Pcaro.extensions=...` 编入（目录在 `protocols/` 下）。
+- **vehicles/**：车型适配按 `base/contract/vehicle` 八组能力实现，通过 `-Pcaro.vehicle=...` 按需编入，
+  默认包含比亚迪适配与通用安卓兜底；新车型接入见 [`VEHICLES.md`](VEHICLES.md)。
+- **tools**（仓库根目录）：发布/隐私检查等运维脚本；Gradle 联调探针已迁到 `base/tools/`。
 
 ## 会话编排
 
