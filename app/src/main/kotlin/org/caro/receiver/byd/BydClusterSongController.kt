@@ -82,7 +82,8 @@ internal class BydClusterSongController(
 
     fun onSettingChanged(enabled: Boolean) {
         // 协议侧的同名开关由底座同步（车型侧不认识任何协议）。投屏参数与 CarPlay 扩展开关都跟着它走。
-        val notifyHost = { host.onVehicleSettingChanged(VehicleSetting.CLUSTER_SONG) }
+        val effective = settings.clusterSong
+        val notifyHost = { host.onVehicleSettingChanged(VehicleSetting.CLUSTER_SONG, effective) }
         if (android.os.Looper.myLooper() == app.mainLooper) {
             notifyHost()
         } else {

@@ -64,8 +64,9 @@ interface VehicleHost {
     /**
      * 车型联动开关变了（车型自己的设置页改的）。底座负责把变化同步给各协议：
      * 例如「仪表歌名」变了要更新协议会话参数与扩展协议的同名开关。车型侧不直接碰任何协议。
+     * [enabled] 是变动后的生效值（用户设置 > 车型默认 > 通用默认）。
      */
-    fun onVehicleSettingChanged(setting: VehicleSetting)
+    fun onVehicleSettingChanged(setting: VehicleSetting, enabled: Boolean)
 }
 
 /** 底座日志通道（`tag` 不许带任何密钥或个人信息，内容由底座统一脱敏）。 */
@@ -269,6 +270,12 @@ interface Vehicle {
 
     /** 第 8 组：网络（热点复用凭据、扫描暂停的车型差异）。 */
     val network: VehicleNetwork?
+
+    /**
+     * 某项车型联动开关当前生效值（用户设置 > 车型默认 > 通用默认）。偏好文件与键名由车型适配自己保管，
+     * 通用底座不碰车型的键名；返回 `null` 表示当前车型不提供这项设置（按不支持处理）。
+     */
+    fun currentSetting(setting: VehicleSetting): Boolean? = null
 }
 
 /** 通用安卓兜底的车型 id。 */

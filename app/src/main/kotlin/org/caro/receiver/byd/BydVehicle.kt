@@ -95,6 +95,10 @@ internal class BydVehicle(private val host: VehicleHost) : Vehicle {
     /** 车辆输出（输出对象还没建过时为 null）：给仍留在底座里的比亚迪设置页直接用。 */
     internal val outputsIfCreated: BydVehicleOutputs?
         get() = outputsLazy.takeIf { it.isInitialized() }?.value
+
+    private val settings by lazy { BydSettings(context) }
+
+    override fun currentSetting(setting: VehicleSetting): Boolean = settings.current(setting)
 }
 
 /**

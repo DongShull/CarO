@@ -68,12 +68,33 @@ import org.caro.receiver.CaroApp
 import org.caro.receiver.R
 import org.caro.receiver.connection.ScreenSpec
 import org.caro.receiver.settings.AppSettings
+import org.caro.receiver.vehicle.VehicleBridge
 
 /** 屏幕宽到这个值进入左右全高分栏设置视图（类似 HarmonyOS / iPadOS 设置页）。 */
 private val RAIL_MIN = 720.dp
 
 /** 右侧设置内容的最大可读宽度，避免宽屏上开关与文字拉得过远。 */
 private val DETAIL_CONTENT_MAX = 820.dp
+
+private data class VehicleSettingsCapabilities(
+    val maintenance: Boolean,
+    val clusterSong: Boolean,
+    val appYield: Boolean,
+    val callPopup: Boolean,
+) {
+    val any: Boolean get() = maintenance || clusterSong || appYield || callPopup
+}
+
+/** 按车型契约的能力插槽决定设置项显隐：没有这项能力就不显示，不内置任何车型判断。 */
+private fun vehicleSettingsCapabilities(context: android.content.Context): VehicleSettingsCapabilities {
+    val outputs = VehicleBridge.outputs(context)
+    val callPopup = outputs?.callPopupShield?.available == true
+    val clusterSong = outputs?.clusterSong != null
+    val appYield = outputs?.appYield?.let { it.isAnyTargetInstalled || it.hasPendingRestore } == true
+    val maintenance = VehicleBridge.accessibility(context) != null ||
+        VehicleBridge.lifecycle(context)?.autostartGuide != null
+    return VehicleSettingsCapabilities(maintenance, clusterSong, appYield, callPopup)
+}
 
 /**
  * 设置页：
@@ -93,11 +114,7 @@ internal fun SettingsScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val app = context.applicationContext as CaroApp
     val hasExtensions = remember(context) { app.projectionRegistry.hasExtensions }
-    val showBydCategory = remember(context) {
-        org.caro.receiver.update.AppUpdater.isBydHeadUnit(context) ||
-            org.caro.receiver.byd.BydCallPopupController.isDeviceCandidate(context) ||
-            org.caro.receiver.byd.BydAppYieldController.isAnyTargetInstalled(context)
-    }
+    val showBydCategory = remember(context) { vehicleSettingsCapabilities(context).any }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -561,6 +578,7 @@ private fun CategoryContent(
     wireless: WirelessSettingsState,
     refreshBoot: () -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     when (category) {
         SettingsCategory.CONNECTION -> SettingsGroup(stringResource(R.string.settings_group_connection)) {
             WirelessModeSetting(wireless)
@@ -632,16 +650,27 @@ private fun CategoryContent(
                 },
             )
         }
-        SettingsCategory.BYD_FEATURES -> SettingsGroup(stringResource(R.string.settings_group_byd)) {
-            BydAdbCheck()
-            BydCarSettings()
-            BydClusterSongSetting(settings)
-            BydLastResult("仪表")
-            BydAmapYieldSwitches(settings)
-            BydAmapManualActions(settings)
-            BydLastResult("高德")
-            BydCallPopupSetting(settings)
-            BydLastResult("来电浮窗")
+        SettingsCategory.BYD_FEATURES -> {
+            val capabilities = remember(context) { vehicleSettingsCapabilities(context) }
+            SettingsGroup(stringResource(R.string.settings_group_byd)) {
+                if (capabilities.maintenance) {
+                    BydAdbCheck()
+                    BydCarSettings()
+                }
+                if (capabilities.clusterSong) {
+                    BydClusterSongSetting()
+                    BydLastResult("仪表")
+                }
+                if (capabilities.appYield) {
+                    BydAmapYieldSwitches()
+                    BydAmapManualActions()
+                    BydLastResult("高德")
+                }
+                if (capabilities.callPopup) {
+                    BydCallPopupSetting()
+                    BydLastResult("来电浮窗")
+                }
+            }
         }
         SettingsCategory.KEYS -> MediaKeySettingsSection()
         SettingsCategory.EXTENSIONS -> ExtensionsSettingsSection()

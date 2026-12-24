@@ -48,6 +48,14 @@ internal class BydSettings(context: Context) {
             }
         }
 
+    /** 当前生效值（按用户设置 > 车型默认 > 通用默认）；设置页/会话参数共用。 */
+    fun current(setting: VehicleSetting): Boolean = when (setting) {
+        VehicleSetting.HIDE_CALL_POPUP -> hideCallPopup
+        VehicleSetting.CLUSTER_SONG -> clusterSong
+        VehicleSetting.YIELD_NAV_APP_DURING_PROJECTION -> yieldAmapDuringProjection
+        VehicleSetting.RESTORE_NAV_APP_ON_PROJECTION_END -> restoreAmapOnProjectionEnd
+    }
+
     private fun resolve(key: String, setting: VehicleSetting): Boolean {
         val userValue = if (prefs.contains(key)) prefs.getBoolean(key, false) else null
         return VehicleSettingDefaults.resolve(setting, userValue, vehicleDefault(setting))

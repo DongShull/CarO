@@ -13,6 +13,7 @@ import org.caro.receiver.vehicle.api.VehicleDisplay
 import org.caro.receiver.vehicle.api.VehicleLifecycle
 import org.caro.receiver.vehicle.api.VehicleInsets
 import org.caro.receiver.vehicle.api.VehicleOutputs
+import org.caro.receiver.vehicle.api.VehicleSetting
 import org.caro.receiver.vehicle.api.VehicleSignals
 import org.caro.receiver.vehicle.api.VehicleSize
 import org.caro.receiver.vehicle.api.VehicleWheelKeys
@@ -150,4 +151,12 @@ internal object VehicleBridge {
 
     /** 当前车型（只读，供需要整只车型对象的地方用）。 */
     fun vehicle(context: Context): Vehicle = VehicleRuntime.current(context)
+
+    /** 某项车型联动开关当前生效值（车型适配自己读存量偏好）；车型不提供时返回 null。 */
+    fun setting(context: Context, setting: VehicleSetting): Boolean? =
+        VehicleRuntime.current(context).currentSetting(setting)
+
+    /** 网络 ROM 差异：投屏时是否暂停 WiFi 扫描（依据车型契约 + 用户设置）。 */
+    fun scanPauseWanted(context: Context, userEnabled: Boolean): Boolean =
+        VehicleRuntime.current(context).network?.scanPauseWanted(userEnabled) ?: userEnabled
 }

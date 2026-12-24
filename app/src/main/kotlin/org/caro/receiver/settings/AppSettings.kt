@@ -284,50 +284,6 @@ class AppSettings(context: Context) {
         }
 
 
-    /** 投屏与融合桌面前台屏蔽比亚迪原生来电浮窗（HiCar + CarPlay 通用；比亚迪车机默认开，其余车机默认关）。 */
-    var hideBydCallPopup: Boolean
-        get() = if (prefs.contains(KEY_HIDE_BYD_CALL_POPUP)) {
-            prefs.getBoolean(KEY_HIDE_BYD_CALL_POPUP, false)
-        } else {
-            org.caro.receiver.update.AppUpdater.isBydHeadUnit(appContext)
-        }
-        set(value) = prefs.edit { putBoolean(KEY_HIDE_BYD_CALL_POPUP, value) }
-
-    /** 比亚迪原车仪表盘显示当前播放歌名（HiCar + CarPlay 双协议通用；比亚迪车机默认开，其余车机默认关）。 */
-    var bydClusterSong: Boolean
-        get() = if (prefs.contains(KEY_BYD_CLUSTER_SONG)) {
-            prefs.getBoolean(KEY_BYD_CLUSTER_SONG, false)
-        } else {
-            org.caro.receiver.update.AppUpdater.isBydHeadUnit(appContext)
-        }
-        set(value) = prefs.edit { putBoolean(KEY_BYD_CLUSTER_SONG, value) }
-
-    /** 投屏认证期间经本机网络 ADB 自动停用车机高德（仅停用默认可配置清单，严禁停用原车语音，默认开）。 */
-    var bydYieldAmapDuringProjection: Boolean
-        get() = prefs.getBoolean(KEY_BYD_YIELD_AMAP, true)
-        set(value) = prefs.edit { putBoolean(KEY_BYD_YIELD_AMAP, value) }
-
-    /** 投屏结束/应用退出时自动恢复由 CarO 停用的车机高德（默认开）。 */
-    var bydRestoreAmapOnProjectionEnd: Boolean
-        get() = prefs.getBoolean(KEY_BYD_RESTORE_AMAP, true)
-        set(value) = prefs.edit { putBoolean(KEY_BYD_RESTORE_AMAP, value) }
-
-    /** 投屏期间自动停用的车机包名清单（默认仅 com.autonavi.amapauto；硬编码禁止 com.byd.autovoice）。 */
-    var bydYieldPackages: List<String>
-        get() = org.caro.receiver.byd.BydAppYieldPolicy.parsePackageList(
-            prefs.getString(KEY_BYD_YIELD_PACKAGES, null),
-        )
-        set(value) {
-            val sanitized = org.caro.receiver.byd.BydAppYieldPolicy.sanitizePackages(value)
-            prefs.edit {
-                if (sanitized.isEmpty()) {
-                    remove(KEY_BYD_YIELD_PACKAGES)
-                } else {
-                    putString(KEY_BYD_YIELD_PACKAGES, sanitized.joinToString(","))
-                }
-            }
-        }
-
     /**
      * 用户手动配置的 8 位十六进制 ModelId 覆盖值（键 `model_id_override`，默认空串 = 使用身份原值）。
      * 保存时统一转为大写（与 [org.caro.receiver.core.common.identity.HostIdentity.fullModel] 一致）；
@@ -401,10 +357,5 @@ class AppSettings(context: Context) {
         private const val KEY_DEFAULT_PROTOCOL = "default_protocol_id"
         private const val KEY_REDACT_LOGS = "diagnostics_redact_logs"
         private const val KEY_VEHICLE_OVERRIDE = "vehicle_override"
-        private const val KEY_HIDE_BYD_CALL_POPUP = "hide_byd_call_popup"
-        private const val KEY_BYD_CLUSTER_SONG = "byd_cluster_song"
-        private const val KEY_BYD_YIELD_AMAP = "byd_yield_amap_during_projection"
-        private const val KEY_BYD_RESTORE_AMAP = "byd_restore_amap_on_projection_end"
-        private const val KEY_BYD_YIELD_PACKAGES = "byd_yield_packages"
     }
 }

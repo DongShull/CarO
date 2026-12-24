@@ -182,6 +182,11 @@ internal fun BootStartSettingsSection(
         }
         val bydAutostart = remember(context) { BootStart.autostartGuideIntent(context) }
         val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
+        val hasBydMaintenance = remember(context) {
+            bydAutostart != null ||
+                org.caro.receiver.vehicle.VehicleBridge.accessibility(context) != null ||
+                org.caro.receiver.vehicle.VehicleBridge.outputs(context) != null
+        }
         val overlayRequired = BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT)
         val unknownSourcesNeeded = BuildConfig.INCLUDE_UPDATER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
         val needsBootPermissions = enabled || autoConnect
@@ -202,7 +207,7 @@ internal fun BootStartSettingsSection(
             if (bydAutostart != null) {
                 BydAutostartRow { openFirstAvailable(listOf(bydAutostart, BootStart.appDetailsIntent(context))) }
             }
-            if (bydAutostart != null || isByd || enabled || autoConnect) {
+            if (hasBydMaintenance) {
                 BydAdbRepairRow(
                     onRepaired = {
                         overlay = BootStart.canDrawOverlays(context)

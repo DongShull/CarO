@@ -2,7 +2,6 @@ package org.caro.receiver.vehicle
 
 import android.content.Context
 import org.caro.receiver.platform.log.Log
-import org.caro.receiver.settings.AppSettings
 import org.caro.receiver.vehicle.api.VehicleAdbChannel
 import org.caro.receiver.vehicle.api.VehicleHost
 import org.caro.receiver.vehicle.api.VehicleLog
@@ -24,10 +23,9 @@ internal class CaroVehicleHost(context: Context) : VehicleHost {
 
     override val log: VehicleLog = VehicleLog { tag, message -> Log.i(tag, message) }
 
-    override fun onVehicleSettingChanged(setting: VehicleSetting) {
-        // 目前需要联动协议的只有「仪表歌名」：协议会话参数与 CarPlay 的同名开关都跟着它走。
+    override fun onVehicleSettingChanged(setting: VehicleSetting, enabled: Boolean) {
+        // 目前需要联动协议的只有「仪表歌名」：协议会话参数与 CarPlay 的同名开关都跟着它走（键名保持原值）。
         if (setting == VehicleSetting.CLUSTER_SONG) {
-            val enabled = AppSettings(app).bydClusterSong
             (app as? org.caro.receiver.CaroApp)?.projectionRegistryIfCreated
                 ?.setExtensionFeatureToggle("carplay", "byd_cluster_song", enabled)
         }

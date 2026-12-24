@@ -327,7 +327,9 @@ private fun UnifiedLogCard() {
                         }
                     }
                 }
+                if (org.caro.receiver.vehicle.VehicleBridge.accessibility(context) != null) {
                     ActionButton("能力检测", onClick = { capabilities = true })
+                }
                 filterControls()
                 actionControls()
             }

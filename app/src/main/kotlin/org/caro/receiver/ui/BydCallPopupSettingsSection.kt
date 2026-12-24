@@ -19,11 +19,10 @@ import org.caro.receiver.CaroApp
 import org.caro.receiver.R
 import org.caro.receiver.byd.BydCallPopupController
 import org.caro.receiver.byd.BydClusterSongController
+import org.caro.receiver.byd.BydSettings
 import org.caro.receiver.byd.BydVehicle
 import org.caro.receiver.byd.BydVehicleOutputs
-import org.caro.receiver.settings.AppSettings
 import org.caro.receiver.vehicle.VehicleRuntime
-import org.caro.receiver.update.AppUpdater
 import org.caro.receiver.wifi.AdbSwitchResult
 
 /** 当前车型的比亚迪车辆输出（仍留在这批界面里的比亚迪设置页用）；非比亚迪车型返回 null。 */
@@ -35,16 +34,16 @@ private fun bydOutputs(context: android.content.Context): BydVehicleOutputs? =
  * 仅在检测到比亚迪车机或安装了 com.byd.bluetoothcall 时显示，避免干扰非比亚迪车型。
  */
 @Composable
-internal fun BydCallPopupSetting(settings: AppSettings) {
+internal fun BydCallPopupSetting() {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
     val outputs = remember(context) { bydOutputs(context) } ?: return
-    val visible = remember(context) {
-        AppUpdater.isBydHeadUnit(context) || outputs.callPopup.isDeviceCandidate()
-    }
+    // 能力标志：车机没有原车电话应用或系统低于 Android 10 时不显示这项设置。
+    val visible = remember(context) { outputs.callPopupShield.available }
     if (!visible) return
+    val bydSettings = remember(context) { BydSettings(context) }
 
-    var enabled by remember(settings) { mutableStateOf(settings.hideBydCallPopup) }
+    var enabled by remember(bydSettings) { mutableStateOf(bydSettings.hideCallPopup) }
     var confirming by remember { mutableStateOf(false) }
     val status by outputs.callPopup.status.collectAsState()
     val note = when (status.phase) {
@@ -76,7 +75,7 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
             confirming = true
         } else {
             enabled = false
-            settings.hideBydCallPopup = false
+            bydSettings.hideCallPopup = false
             outputs.callPopup.onSettingChanged(false)
         }
     }
@@ -89,7 +88,7 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
             onConfirm = {
                 confirming = false
                 enabled = true
-                settings.hideBydCallPopup = true
+                bydSettings.hideCallPopup = true
                 outputs.callPopup.onSettingChanged(true)
                 outputs.callPopup.check()
             },
@@ -103,18 +102,17 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
  */
 @Composable
 internal fun BydClusterSongSetting(
-    settings: AppSettings,
     showManualMusicCard: Boolean = true,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
     val outputs = remember(context) { bydOutputs(context) } ?: return
-    val visible = remember(context) {
-        AppUpdater.isBydHeadUnit(context) || outputs.callPopup.isDeviceCandidate()
-    }
+    // 能力标志：当前车型有仪表歌名输出插槽才显示。
+    val visible = outputs.clusterSong != null
     if (!visible) return
+    val bydSettings = remember(context) { BydSettings(context) }
 
-    var enabled by remember(settings) { mutableStateOf(settings.bydClusterSong) }
+    var enabled by remember(bydSettings) { mutableStateOf(bydSettings.clusterSong) }
     var confirming by remember { mutableStateOf(false) }
     val status by outputs.clusterSongController.status.collectAsState()
     val note = when (status.phase) {
@@ -145,7 +143,7 @@ internal fun BydClusterSongSetting(
             confirming = true
         } else {
             enabled = false
-            settings.bydClusterSong = false
+            bydSettings.clusterSong = false
             outputs.clusterSongController.onSettingChanged(false)
         }
     }
@@ -160,7 +158,7 @@ internal fun BydClusterSongSetting(
             onConfirm = {
                 confirming = false
                 enabled = true
-                settings.bydClusterSong = true
+                bydSettings.clusterSong = true
                 outputs.clusterSongController.onSettingChanged(true)
                 outputs.clusterSongController.check()
             },
@@ -174,19 +172,20 @@ internal fun BydClusterSongSetting(
  * - 仅在开启（或当前存在已停用项）时显示子开关「投屏结束时恢复高德」。
  */
 @Composable
-internal fun BydAmapYieldSwitches(settings: AppSettings) {
+internal fun BydAmapYieldSwitches() {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
     val outputs = remember(context) { bydOutputs(context) } ?: return
+    // 能力标志：装了可让位的目标应用或存在上次残留让位时才显示。
     val visible = remember(context) {
-        AppUpdater.isBydHeadUnit(context) ||
-            outputs.callPopup.isDeviceCandidate() ||
-            outputs.appYieldController.isAnyTargetInstalled()
+        val appYield = outputs.appYield
+        appYield.isAnyTargetInstalled || appYield.hasPendingRestore
     }
     if (!visible) return
+    val bydSettings = remember(context) { BydSettings(context) }
 
-    var yieldEnabled by remember(settings) { mutableStateOf(settings.bydYieldAmapDuringProjection) }
-    var restoreEnabled by remember(settings) { mutableStateOf(settings.bydRestoreAmapOnProjectionEnd) }
+    var yieldEnabled by remember(bydSettings) { mutableStateOf(bydSettings.yieldAmapDuringProjection) }
+    var restoreEnabled by remember(bydSettings) { mutableStateOf(bydSettings.restoreAmapOnProjectionEnd) }
     val status by outputs.appYieldController.status.collectAsState()
 
     val statusNote = when {
@@ -207,7 +206,7 @@ internal fun BydAmapYieldSwitches(settings: AppSettings) {
         noteWarn = status.lastWarn,
     ) { checked ->
         yieldEnabled = checked
-        settings.bydYieldAmapDuringProjection = checked
+        bydSettings.yieldAmapDuringProjection = checked
         if (checked && app.hasAnyProjectionActive()) outputs.appYieldController.onProjectionAuthenticated("投屏中开启开关")
         if (!checked && status.disabledByCaro.isNotEmpty()) {
             outputs.appYieldController.onProjectionEnded("关闭停用高德开关") { false }
@@ -221,7 +220,7 @@ internal fun BydAmapYieldSwitches(settings: AppSettings) {
             checked = restoreEnabled,
         ) { checked ->
             restoreEnabled = checked
-            settings.bydRestoreAmapOnProjectionEnd = checked
+            bydSettings.restoreAmapOnProjectionEnd = checked
         }
     }
 }
@@ -231,14 +230,14 @@ internal fun BydAmapYieldSwitches(settings: AppSettings) {
  * - 手动停用高德 / 一键恢复车机高德。
  */
 @Composable
-internal fun BydAmapManualActions(settings: AppSettings) {
+internal fun BydAmapManualActions() {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
     val outputs = remember(context) { bydOutputs(context) } ?: return
+    // 能力标志：与高德让位开关一致，没装目标应用且无待恢复项时不显示手动维护。
     val visible = remember(context) {
-        AppUpdater.isBydHeadUnit(context) ||
-            outputs.callPopup.isDeviceCandidate() ||
-            outputs.appYieldController.isAnyTargetInstalled()
+        val appYield = outputs.appYield
+        appYield.isAnyTargetInstalled || appYield.hasPendingRestore
     }
     if (!visible) return
     val status by outputs.appYieldController.status.collectAsState()
