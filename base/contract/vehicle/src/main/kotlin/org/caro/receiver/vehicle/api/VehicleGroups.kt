@@ -70,6 +70,19 @@ data class MirrorFrameSpec(
     val fallbackSquareRatio: Double,
 )
 
+/** 通用安卓默认的镜像小窗几何（与既有底座数值一致）；车型可在 [VehicleDisplay.mirrorFrame] 覆盖。 */
+val DefaultMirrorFrameSpec: MirrorFrameSpec = MirrorFrameSpec(
+    horizontalBorderDp = 38f,
+    topBorderDp = 32f,
+    bottomBorderDp = 22f,
+    cornerRadiusDp = 20f,
+    innerCornerRadiusDp = 12f,
+    shadowElevationDp = 3f,
+    menuAutoHideMillis = 3_000L,
+    referenceHeightRatio = 946.0 / 1080.0,
+    fallbackSquareRatio = 0.75,
+)
+
 /** 显示相关的车型差异。每一项返回 `null`（或保持参数原值）表示走通用算法。 */
 interface VehicleDisplay {
     /** 镜像小窗几何默认值；`null` = 用通用默认值。 */

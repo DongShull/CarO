@@ -30,7 +30,12 @@ internal fun createScanPause(context: Context): ScanPause {
     return ScanPause(
         runner = LocalAdbRunner(context, ScanSwitchCommand.helper, "ScanPause"),
         journal = prefs,
-        enabled = { prefs.enabled },
+        enabled = {
+            val userEnabled = prefs.enabled
+            // 车型网络 ROM 差异：返回 true/false 表示始终暂停/从不暂停；null = 只看用户设置。
+            org.caro.receiver.vehicle.VehicleRuntime.current(context.applicationContext)
+                .network?.scanPauseWanted(userEnabled) ?: userEnabled
+        },
         worker = ExecutorWorker("caro-scan-pause"),
         log = { Log.i("ScanPause", "t=${android.os.SystemClock.elapsedRealtime()} $it") },
         guide = {

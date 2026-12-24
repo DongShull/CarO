@@ -13,7 +13,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.Window
 import android.widget.FrameLayout
-import org.caro.receiver.byd.MirrorSurfaceBridge
+import org.caro.receiver.platform.display.MirrorSurfaceBridge
 import org.caro.receiver.core.hisight.HiSightInput
 import org.caro.receiver.core.session.MirrorSize
 import org.caro.receiver.input.MirrorTouchSmoother

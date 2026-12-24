@@ -34,15 +34,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-import org.caro.receiver.byd.MirrorOemFrame
-import org.caro.receiver.byd.MirrorOverlayPhysics
+import org.caro.receiver.platform.display.MirrorFrameGeometry
+import org.caro.receiver.platform.display.MirrorOverlayPhysics
+import org.caro.receiver.vehicle.VehicleBridge
+import org.caro.receiver.vehicle.api.MirrorFrameSpec
 
 /**
  * 镜像模式系统悬浮窗承载器（照原厂 PhoneCarWindow 与边框数值）：
  * - 使用 [WindowManager] `TYPE_APPLICATION_OVERLAY` 承载小窗内容（复用 [ProjectionView] 60Hz 平滑触摸与 546 同步）；
  * - 退回车机桌面或切到其他应用时小窗悬浮保留、投屏流不断、小窗内手机画面照常可点；
- * - 边框：左右 38dp / 上 32dp / 下 22dp，圆角 20dp，阴影 3dp；去掉黑方框与 44dp 常驻标题栏；
- * - 菜单条（拖动把手/全屏/关闭）操作后 [MirrorOemFrame.MENU_AUTO_HIDE_MS]（3 秒）自动隐藏，点击边框唤出；
+ * - 边框几何默认值来自当前车型契约（比亚迪为左右 38dp / 上 32dp / 下 22dp，圆角 20dp，阴影 3dp）；去掉黑方框与 44dp 常驻标题栏；
+ * - 菜单条（拖动把手/全屏/关闭）操作后按车型默认时长（3 秒）自动隐藏，点击边框唤出；
  * - 边框支持直接拖动、贴边吸附（默认贴左上）与 fling 惯性落位；无权限自动回退页内面板并提示引导。
  */
 internal class MirrorOverlayWindow(
@@ -85,7 +87,9 @@ internal class MirrorOverlayWindow(
     private var lastPermissionLogged: Boolean? = null
     private var hasPlacedWindow: Boolean = false
     private var menuVisible: Boolean = false
-    private val autoHideMenuTask = Runnable { setMenuVisible(false, "自动隐藏(${MirrorOemFrame.MENU_AUTO_HIDE_MS}ms)") }
+    private val autoHideMenuTask = Runnable { setMenuVisible(false, "自动隐藏(${frameSpec().menuAutoHideMillis}ms)") }
+
+    private fun frameSpec(): MirrorFrameSpec = VehicleBridge.mirrorFrame(app)
 
     /** 任意线程调用：根据当前镜像状态与悬浮窗权限，决定建窗、更新或收窗。 */
     fun sync(binding: Binding?, reason: String) {
@@ -146,10 +150,11 @@ internal class MirrorOverlayWindow(
     private fun showOnMain(binding: Binding, reason: String, resetPosition: Boolean) {
         val p = binding.presentation
         val density = app.resources.displayMetrics.density
-        val insets = MirrorOemFrame.insetsPx(density)
-        val shadowPad = (MirrorOemFrame.SHADOW_ELEVATION_DP * 2f * density).roundToInt().coerceAtLeast(4)
-        val cornerPx = MirrorOemFrame.CORNER_RADIUS_DP * density
-        val innerCornerPx = MirrorOemFrame.INNER_CORNER_RADIUS_DP * density
+        val spec = frameSpec()
+        val insets = MirrorFrameGeometry.insetsPx(spec, density)
+        val shadowPad = (spec.shadowElevationDp * 2f * density).roundToInt().coerceAtLeast(4)
+        val cornerPx = spec.cornerRadiusDp * density
+        val innerCornerPx = spec.innerCornerRadiusDp * density
         val safeBounds = computeSafeBounds()
         val cardW = p.display.width.coerceAtMost((safeBounds.right - safeBounds.left - shadowPad * 2).coerceAtLeast(64))
         val cardH = p.display.height.coerceAtMost((safeBounds.bottom - safeBounds.top - shadowPad * 2).coerceAtLeast(64))
@@ -175,7 +180,7 @@ internal class MirrorOverlayWindow(
                 setColor(Color.argb(236, 22, 27, 36))
                 setStroke((1f * density).roundToInt().coerceAtLeast(1), Color.argb(48, 255, 255, 255))
             }
-            elevation = MirrorOemFrame.SHADOW_ELEVATION_DP * density
+            elevation = spec.shadowElevationDp * density
             outlineProvider = roundedOutline(cornerPx)
             clipToOutline = true
         }
@@ -278,8 +283,8 @@ internal class MirrorOverlayWindow(
         Log.i(
             TAG,
             "悬浮窗建窗成功：原因=$reason 坐标=($initX,$initY) 卡片=${cardW}x${cardH} 内屏=${innerW}x${innerH} " +
-                "边框(dp)=L/R:${MirrorOemFrame.HORIZONTAL_BORDER_DP},T:${MirrorOemFrame.TOP_BORDER_DP},B:${MirrorOemFrame.BOTTOM_BORDER_DP} " +
-                "圆角=${MirrorOemFrame.CORNER_RADIUS_DP}dp 阴影=${MirrorOemFrame.SHADOW_ELEVATION_DP}dp Surface=${p.targetSurface}",
+                "边框(dp)=L/R:${spec.horizontalBorderDp},T:${spec.topBorderDp},B:${spec.bottomBorderDp} " +
+                "圆角=${spec.cornerRadiusDp}dp 阴影=${spec.shadowElevationDp}dp Surface=${p.targetSurface}",
         )
     }
 
@@ -291,8 +296,9 @@ internal class MirrorOverlayWindow(
         val videoHost = projectionView ?: return
         val lp = layoutParams ?: return
         val density = app.resources.displayMetrics.density
-        val insets = MirrorOemFrame.insetsPx(density)
-        val shadowPad = (MirrorOemFrame.SHADOW_ELEVATION_DP * 2f * density).roundToInt().coerceAtLeast(4)
+        val spec = frameSpec()
+        val insets = MirrorFrameGeometry.insetsPx(spec, density)
+        val shadowPad = (spec.shadowElevationDp * 2f * density).roundToInt().coerceAtLeast(4)
         val safeBounds = computeSafeBounds()
         val cardW = p.display.width.coerceAtMost((safeBounds.right - safeBounds.left - shadowPad * 2).coerceAtLeast(64))
         val cardH = p.display.height.coerceAtMost((safeBounds.bottom - safeBounds.top - shadowPad * 2).coerceAtLeast(64))
@@ -424,7 +430,7 @@ internal class MirrorOverlayWindow(
             Log.i(TAG, "镜像悬浮窗菜单显隐：visible=$target reason=$reason")
         }
         if (target) {
-            mainHandler.postDelayed(autoHideMenuTask, MirrorOemFrame.MENU_AUTO_HIDE_MS)
+            mainHandler.postDelayed(autoHideMenuTask, frameSpec().menuAutoHideMillis)
         }
     }
 
@@ -560,8 +566,8 @@ internal class MirrorOverlayWindow(
     private fun computeSafeBounds(): MirrorOverlayPhysics.Bounds {
         val dm = app.resources.displayMetrics
         val margin = (MirrorOverlayPhysics.EDGE_MARGIN_DP * dm.density).roundToInt()
-        val statusBar = MirrorOemFrame.readSystemBarPx(app, "status_bar_height")
-        val navBar = MirrorOemFrame.readSystemBarPx(app, "navigation_bar_height")
+        val statusBar = MirrorFrameGeometry.readSystemBarPx(app, "status_bar_height")
+        val navBar = MirrorFrameGeometry.readSystemBarPx(app, "navigation_bar_height")
         val screenW = dm.widthPixels
         val screenH = dm.heightPixels
         val left = margin

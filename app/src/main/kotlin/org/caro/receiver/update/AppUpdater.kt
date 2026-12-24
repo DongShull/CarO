@@ -211,7 +211,7 @@ internal object AppUpdater {
     fun isBydHeadUnit(context: Context): Boolean {
         val brand = "${Build.MANUFACTURER} ${Build.BRAND} ${Build.MODEL} ${Build.PRODUCT}".lowercase()
         if ("byd" in brand || "dilink" in brand) return true
-        return org.caro.receiver.startup.BootStart.bydAutostartIntent(context) != null
+        return org.caro.receiver.startup.BootStart.autostartGuideIntent(context) != null
     }
 
     /**

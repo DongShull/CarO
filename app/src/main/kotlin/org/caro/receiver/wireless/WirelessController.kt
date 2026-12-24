@@ -1728,8 +1728,9 @@ class WirelessController(
         val dialTarget: ReconnectTarget? = dial
         val mirror: MirrorController by lazy {
             val dm = app.resources.displayMetrics
-            val statusBar = org.caro.receiver.byd.MirrorOemFrame.readSystemBarPx(app, "status_bar_height")
-            val navBar = org.caro.receiver.byd.MirrorOemFrame.readSystemBarPx(app, "navigation_bar_height")
+            val spec = VehicleBridge.mirrorFrame(app)
+            val statusBar = org.caro.receiver.platform.display.MirrorFrameGeometry.readSystemBarPx(app, "status_bar_height")
+            val navBar = org.caro.receiver.platform.display.MirrorFrameGeometry.readSystemBarPx(app, "navigation_bar_height")
             val fullH = maxOf(config.display.height, dm.heightPixels)
             val fullW = maxOf(config.display.width, dm.widthPixels)
             MirrorController(
@@ -1740,8 +1741,10 @@ class WirelessController(
                 presentation = mutableMirror,
                 schedule = { ms, task -> handler.postDelayed(task, ms) },
                 renderedNanos = { mutableDecoder.value?.lastRenderedNanos ?: 0L },
-                frameInsets = { org.caro.receiver.byd.MirrorOemFrame.insetsPx(dm.density) },
-                boundsComputation = org.caro.receiver.byd.MirrorOemFrame.calcSmallWindowBounds(fullW, fullH, statusBar, navBar),
+                frameInsets = { org.caro.receiver.platform.display.MirrorFrameGeometry.insetsPx(spec, dm.density) },
+                boundsComputation = org.caro.receiver.platform.display.MirrorFrameGeometry.calcSmallWindowBounds(
+                    spec, fullW, fullH, statusBar, navBar,
+                ),
             ) { raw ->
                 runner.submit { mirror.send(raw, bridge::sendDeviceData) }
             }

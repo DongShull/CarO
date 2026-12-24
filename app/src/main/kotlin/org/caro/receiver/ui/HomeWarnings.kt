@@ -195,7 +195,7 @@ private fun connectionHomeWarnings(
     val hold = wireless.autoHold?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING }
     val holdText = hold?.let { wirelessAutoHoldText(it) }
     val context = LocalContext.current
-    val bydAutostart = remember(context) { BootStart.bydAutostartIntent(context) }
+    val bydAutostart = remember(context) { BootStart.autostartGuideIntent(context) }
     val bootMissingNotice = if (
         bootEnabled &&
         bydAutostart != null &&

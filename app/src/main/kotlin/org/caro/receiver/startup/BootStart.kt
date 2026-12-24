@@ -143,33 +143,15 @@ internal object BootStart {
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
 
     @Volatile
-    private var bydAutostartSupported: Boolean? = null
-
-    @Volatile
     private var cachedInstalledAt: Long = -1L
 
     /**
-     * 比亚迪车机的「选择禁止后台启动项」对话框：开关开着的应用收不到开机广播、蓝牙连上的广播（没在运行时），
-     * 车主要把本应用的开关关掉才放行；比亚迪每次更新安装应用都会把它重新打开。没有这个对话框的车机返回 null。
+     * 当前车型提供的自启引导深链（例如比亚迪「选择禁止后台启动项」对话框：开关开着的应用收不到开机广播，
+     * 车主要把开关关掉才放行）；车型没有专属入口时返回 null。入口数据由车型契约生命周期组提供。
      */
-    fun bydAutostartIntent(context: Context): Intent? {
-        val intent = Intent(ACTION_BYD_APP_START_MANAGEMENT)
-        val supported = bydAutostartSupported ?: run {
-            val pm = context.packageManager
-            val found = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(0))
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.resolveActivity(intent, 0)
-                }
-            } catch (e: RuntimeException) {
-                null
-            }
-            (found != null).also { bydAutostartSupported = it }
-        }
-        return if (supported) intent else null
-    }
+    fun autostartGuideIntent(context: Context): Intent? =
+        org.caro.receiver.vehicle.VehicleBridge.lifecycle(context)?.autostartGuide
+            ?.let { org.caro.receiver.vehicle.systemEntryIntent(it) }
 
     fun lastRecord(context: Context): BootRecord? = BootRecord.decode(prefs(context).getString(KEY_LAST_BOOT, null))
 
@@ -205,7 +187,5 @@ internal object BootStart {
     private const val KEY_LAST_BOOT = "last_boot"
     private const val KEY_SILENT = "silent_connect"
 
-    /** 比亚迪「选择禁止后台启动项」对话框的动作（清单里的 queries 也要声明，安卓 11 起才查得到）。 */
-    private const val ACTION_BYD_APP_START_MANAGEMENT = "android.intent.action.BYD_APPSTARTMANAGEMENT"
     const val TAG = "CarO-Boot"
 }

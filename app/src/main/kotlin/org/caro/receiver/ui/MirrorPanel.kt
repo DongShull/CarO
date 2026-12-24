@@ -23,8 +23,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import org.caro.receiver.byd.MirrorOemFrame
-import org.caro.receiver.byd.MirrorOverlayPhysics
+import androidx.compose.ui.platform.LocalContext
+import org.caro.receiver.platform.display.MirrorOverlayPhysics
+import org.caro.receiver.vehicle.VehicleBridge
 import org.caro.receiver.hicar.MirrorPresentation
 import org.caro.receiver.core.session.MirrorSize
 import org.caro.receiver.platform.log.Log
@@ -48,15 +49,17 @@ internal fun MirrorPanel(
         content()
         return
     }
+    val context = LocalContext.current
+    val frameSpec = VehicleBridge.mirrorFrame(context)
     var editing by remember(state.attempt, state.needsResolution, state.secure) { mutableStateOf(false) }
     var menuVisible by remember(state.attempt, state.fullscreen) { mutableStateOf(!state.secure) }
     var menuPokeToken by remember(state.attempt) { mutableIntStateOf(0) }
 
-    LaunchedEffect(menuVisible, menuPokeToken, state.fullscreen, state.secure) {
+    LaunchedEffect(menuVisible, menuPokeToken, state.fullscreen, state.secure, frameSpec.menuAutoHideMillis) {
         if (menuVisible && !state.fullscreen && !state.secure) {
-            delay(MirrorOemFrame.MENU_AUTO_HIDE_MS)
+            delay(frameSpec.menuAutoHideMillis)
             menuVisible = false
-            Log.i("CarO-MirrorPanel", "页内镜像菜单显隐：visible=false reason=自动隐藏(${MirrorOemFrame.MENU_AUTO_HIDE_MS}ms)")
+            Log.i("CarO-MirrorPanel", "页内镜像菜单显隐：visible=false reason=自动隐藏(${frameSpec.menuAutoHideMillis}ms)")
         }
     }
 
@@ -68,16 +71,16 @@ internal fun MirrorPanel(
         val maxDx = with(density) { (maxWidth - width - edgeMargin * 2).coerceAtLeast(0.dp).toPx() }
         val maxDy = with(density) { (maxHeight - height - edgeMargin * 2).coerceAtLeast(0.dp).toPx() }
         var drag by remember(state.attempt, maxDx, maxDy) { mutableStateOf(Offset.Zero) }
-        val outerShape = RoundedCornerShape(MirrorOemFrame.CORNER_RADIUS_DP.dp)
-        val innerShape = RoundedCornerShape(MirrorOemFrame.INNER_CORNER_RADIUS_DP.dp)
+        val outerShape = RoundedCornerShape(frameSpec.cornerRadiusDp.dp)
+        val innerShape = RoundedCornerShape(frameSpec.innerCornerRadiusDp.dp)
 
         LaunchedEffect(state.attempt, state.display, state.fullscreen) {
             if (!state.fullscreen) {
                 Log.i(
                     "CarO-MirrorPanel",
-                    "页内小窗渲染：display=${state.display} 边框(dp)=L/R:${MirrorOemFrame.HORIZONTAL_BORDER_DP}," +
-                        "T:${MirrorOemFrame.TOP_BORDER_DP},B:${MirrorOemFrame.BOTTOM_BORDER_DP} " +
-                        "圆角=${MirrorOemFrame.CORNER_RADIUS_DP}dp 阴影=${MirrorOemFrame.SHADOW_ELEVATION_DP}dp " +
+                    "页内小窗渲染：display=${state.display} 边框(dp)=L/R:${frameSpec.horizontalBorderDp}," +
+                        "T:${frameSpec.topBorderDp},B:${frameSpec.bottomBorderDp} " +
+                        "圆角=${frameSpec.cornerRadiusDp}dp 阴影=${frameSpec.shadowElevationDp}dp " +
                         "overlayPermMissing=$overlayPermissionMissing",
                 )
             }
@@ -91,7 +94,7 @@ internal fun MirrorPanel(
                 .padding(start = edgeMargin, top = edgeMargin)
                 .offset { IntOffset(drag.x.roundToInt(), drag.y.roundToInt()) }
                 .size(width, height)
-                .shadow(MirrorOemFrame.SHADOW_ELEVATION_DP.dp, outerShape, clip = false)
+                .shadow(frameSpec.shadowElevationDp.dp, outerShape, clip = false)
                 .clip(outerShape)
                 .background(Color(0xEC161B24))
                 .border(1.dp, Color(0x30FFFFFF), outerShape)
@@ -134,10 +137,10 @@ internal fun MirrorPanel(
                 Modifier
                     .fillMaxSize()
                     .padding(
-                        start = MirrorOemFrame.HORIZONTAL_BORDER_DP.dp,
-                        end = MirrorOemFrame.HORIZONTAL_BORDER_DP.dp,
-                        top = MirrorOemFrame.TOP_BORDER_DP.dp,
-                        bottom = MirrorOemFrame.BOTTOM_BORDER_DP.dp,
+                        start = frameSpec.horizontalBorderDp.dp,
+                        end = frameSpec.horizontalBorderDp.dp,
+                        top = frameSpec.topBorderDp.dp,
+                        bottom = frameSpec.bottomBorderDp.dp,
                     )
                     .clip(innerShape)
             }

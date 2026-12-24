@@ -10,11 +10,12 @@ import org.caro.receiver.core.session.SessionAction
 import org.caro.receiver.core.session.SessionOutput
 import org.caro.receiver.platform.media.VideoStats
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.caro.receiver.byd.MirrorBoundsComputation
-import org.caro.receiver.byd.MirrorFrameInsets
-import org.caro.receiver.byd.MirrorOemFrame
-import org.caro.receiver.byd.MirrorSurfaceBridge
-import org.caro.receiver.byd.MirrorSurfaceSizing
+import org.caro.receiver.platform.display.MirrorBoundsComputation
+import org.caro.receiver.platform.display.MirrorFrameGeometry
+import org.caro.receiver.platform.display.MirrorFrameInsets
+import org.caro.receiver.platform.display.MirrorSurfaceBridge
+import org.caro.receiver.platform.display.MirrorSurfaceSizing
+import org.caro.receiver.vehicle.api.DefaultMirrorFrameSpec
 
 internal data class MirrorPresentation(
     val attempt: Int,
@@ -36,7 +37,8 @@ internal class MirrorController(
     private val schedule: (Long, Runnable) -> Unit = { _, _ -> },
     private val renderedNanos: () -> Long = { 0L },
     private val frameInsets: () -> MirrorFrameInsets = { MirrorFrameInsets() },
-    private val boundsComputation: MirrorBoundsComputation = MirrorOemFrame.calcSmallWindowBounds(
+    private val boundsComputation: MirrorBoundsComputation = MirrorFrameGeometry.calcSmallWindowBounds(
+        spec = DefaultMirrorFrameSpec,
         screenWidthPx = display.width,
         screenHeightPx = display.height,
         statusBarPx = 0,

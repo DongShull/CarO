@@ -97,18 +97,21 @@ internal class BydVehicle(private val host: VehicleHost) : Vehicle {
         get() = outputsLazy.takeIf { it.isInitialized() }?.value
 }
 
-/** 第 2 组：镜像小窗沿用原厂几何常量；安全区与 DPI 没有比亚迪专属规则，走通用算法。 */
-private object BydVehicleDisplay : VehicleDisplay {
+/**
+ * 第 2 组：镜像小窗沿用比亚迪原厂几何默认值（左右 38dp / 上 32dp / 下 22dp，圆角 20dp / 内圆角 12dp，
+ * 阴影 3dp，菜单 3 秒自动隐藏，无系统栏时按 946/1080 估算）；安全区与 DPI 没有比亚迪专属规则，走通用算法。
+ */
+internal object BydVehicleDisplay : VehicleDisplay {
     override val mirrorFrame: MirrorFrameSpec = MirrorFrameSpec(
-        horizontalBorderDp = MirrorOemFrame.HORIZONTAL_BORDER_DP,
-        topBorderDp = MirrorOemFrame.TOP_BORDER_DP,
-        bottomBorderDp = MirrorOemFrame.BOTTOM_BORDER_DP,
-        cornerRadiusDp = MirrorOemFrame.CORNER_RADIUS_DP,
-        innerCornerRadiusDp = MirrorOemFrame.INNER_CORNER_RADIUS_DP,
-        shadowElevationDp = MirrorOemFrame.SHADOW_ELEVATION_DP,
-        menuAutoHideMillis = MirrorOemFrame.MENU_AUTO_HIDE_MS,
-        referenceHeightRatio = MirrorOemFrame.REF_HEIGHT_RATIO,
-        fallbackSquareRatio = MirrorOemFrame.FALLBACK_SQUARE_RATIO,
+        horizontalBorderDp = 38f,
+        topBorderDp = 32f,
+        bottomBorderDp = 22f,
+        cornerRadiusDp = 20f,
+        innerCornerRadiusDp = 12f,
+        shadowElevationDp = 3f,
+        menuAutoHideMillis = 3_000L,
+        referenceHeightRatio = 946.0 / 1080.0,
+        fallbackSquareRatio = 0.75,
     )
 }
 
@@ -379,10 +382,34 @@ internal fun AdbSwitchResult.toOutputResult(detail: String): OutputResult = when
     else -> OutputResult.Failed(if (detail.isBlank()) name else "$name：$detail")
 }
 
+/** 比亚迪「选择禁止后台启动项」入口探测（结果进程内缓存；从通用 BootStart 搬进车型适配）。 */
+internal object BydAutostartGuide {
+    @Volatile
+    private var supported: Boolean? = null
+
+    fun isSupported(context: Context): Boolean {
+        supported?.let { return it }
+        val intent = android.content.Intent(BydVehicleProvider.ACTION_BYD_APP_START_MANAGEMENT)
+        val found = try {
+            val pm = context.packageManager
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                pm.resolveActivity(intent, android.content.pm.PackageManager.ResolveInfoFlags.of(0)) != null
+            } else {
+                @Suppress("DEPRECATION")
+                pm.resolveActivity(intent, 0) != null
+            }
+        } catch (_: RuntimeException) {
+            false
+        }
+        supported = found
+        return found
+    }
+}
+
 /** 第 7 组：生命周期。比亚迪没有私有的开机广播动作，只有自启引导深链和开机后的无障碍对账。 */
 private class BydVehicleLifecycle(private val context: Context) : VehicleLifecycle {
     override val autostartGuide: SystemEntry?
-        get() = if (BootStart.bydAutostartIntent(context) != null) {
+        get() = if (BydAutostartGuide.isSupported(context)) {
             SystemEntry(action = BydVehicleProvider.ACTION_BYD_APP_START_MANAGEMENT)
         } else {
             null

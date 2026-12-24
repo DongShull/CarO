@@ -3,6 +3,7 @@ package org.caro.receiver.byd
 import org.caro.receiver.input.toPlatformVendorKeyTable
 import org.caro.receiver.platform.media.MediaKeyForwarder
 import org.caro.receiver.platform.media.VendorKeyTable
+import org.caro.receiver.vehicle.api.DefaultMirrorFrameSpec
 import org.caro.receiver.vehicle.api.VehicleFingerprint
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -126,6 +127,21 @@ class BydVehicleProviderTest {
         assertFalse(passThrough.handled)
         assertTrue(passThrough.keys.isEmpty())
         assertTrue(passThrough.note.contains("全景放行"))
+    }
+
+    @Test
+    fun bydDisplayKeepsTheOriginalMirrorFrameDefaults() {
+        val spec = BydVehicleDisplay.mirrorFrame
+        assertEquals(38f, spec.horizontalBorderDp)
+        assertEquals(32f, spec.topBorderDp)
+        assertEquals(22f, spec.bottomBorderDp)
+        assertEquals(20f, spec.cornerRadiusDp)
+        assertEquals(12f, spec.innerCornerRadiusDp)
+        assertEquals(3f, spec.shadowElevationDp)
+        assertEquals(3_000L, spec.menuAutoHideMillis)
+        assertEquals(946.0 / 1080.0, spec.referenceHeightRatio)
+        assertEquals(0.75, spec.fallbackSquareRatio)
+        assertEquals(DefaultMirrorFrameSpec, spec)
     }
 
     @Test

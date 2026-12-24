@@ -4,11 +4,17 @@ import android.content.Context
 import org.caro.receiver.core.dmsdp.ModemProbe
 import org.caro.receiver.hicar.HiCarCapabilityRegistry
 import org.caro.receiver.vehicle.api.AccessibilityKeepAlive
+import org.caro.receiver.vehicle.api.DefaultMirrorFrameSpec
 import org.caro.receiver.vehicle.api.MediaCard
+import org.caro.receiver.vehicle.api.MirrorFrameSpec
 import org.caro.receiver.vehicle.api.SystemEntry
 import org.caro.receiver.vehicle.api.Vehicle
+import org.caro.receiver.vehicle.api.VehicleDisplay
+import org.caro.receiver.vehicle.api.VehicleLifecycle
+import org.caro.receiver.vehicle.api.VehicleInsets
 import org.caro.receiver.vehicle.api.VehicleOutputs
 import org.caro.receiver.vehicle.api.VehicleSignals
+import org.caro.receiver.vehicle.api.VehicleSize
 import org.caro.receiver.vehicle.api.VehicleWheelKeys
 
 /**
@@ -29,6 +35,29 @@ internal object VehicleBridge {
 
     /** 当前车型的方控差异（键码表 / 广播）；当前车型没有时为 null。 */
     fun wheelKeys(context: Context): VehicleWheelKeys? = VehicleRuntime.current(context).wheelKeys
+
+    /** 当前车型的显示差异；当前车型没有时为 null。 */
+    fun display(context: Context): VehicleDisplay? = VehicleRuntime.current(context).display
+
+    /** 当前车型的镜像小窗几何默认值；车型没提供时用通用安卓默认值。 */
+    fun mirrorFrame(context: Context): MirrorFrameSpec =
+        display(context)?.mirrorFrame ?: DefaultMirrorFrameSpec
+
+    /** 当前车型的投屏 DPI 策略；未提供或返回默认值时不变。 */
+    fun preferredDpi(context: Context, screen: VehicleSize, defaultDpi: Int): Int =
+        display(context)?.preferredDpi(screen, defaultDpi) ?: defaultDpi
+
+    /** 当前车型的投屏安全区（状态栏/导航栏/刘海以外）；车型不额外留安全区时为 null。 */
+    fun safeInsets(
+        context: Context,
+        screen: VehicleSize,
+        density: Float,
+        statusBarPx: Int,
+        navigationBarPx: Int,
+    ): VehicleInsets? = display(context)?.safeInsetsPx(screen, density, statusBarPx, navigationBarPx)
+
+    /** 当前车型的生命周期差异（自启引导深链 / 开机点火钩子）；当前车型没有时为 null。 */
+    fun lifecycle(context: Context): VehicleLifecycle? = VehicleRuntime.current(context).lifecycle
 
     /** 当前车型的无障碍保活能力（真绑定状态 / 自愈 / 设置入口）；当前车型没有时为 null。 */
     fun accessibility(context: Context): AccessibilityKeepAlive? = VehicleRuntime.current(context).accessibility

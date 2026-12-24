@@ -1,4 +1,4 @@
-package org.caro.receiver.byd
+package org.caro.receiver.platform.display
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -180,7 +180,7 @@ internal fun BootStartSettingsSection(
                 }
             }
         }
-        val bydAutostart = remember(context) { BootStart.bydAutostartIntent(context) }
+        val bydAutostart = remember(context) { BootStart.autostartGuideIntent(context) }
         val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
         val overlayRequired = BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT)
         val unknownSourcesNeeded = BuildConfig.INCLUDE_UPDATER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O

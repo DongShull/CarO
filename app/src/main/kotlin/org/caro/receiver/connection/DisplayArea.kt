@@ -2,6 +2,8 @@ package org.caro.receiver.connection
 
 import android.annotation.SuppressLint
 import android.content.Context
+import org.caro.receiver.vehicle.VehicleBridge
+import org.caro.receiver.vehicle.api.VehicleSize
 
 /**
  * 投屏画面区域：「全屏显示」开时是整块屏幕；关时保留系统底部导航栏，画面让出它的位置（比如车机装了常驻
@@ -19,13 +21,32 @@ internal object DisplayArea {
     @Volatile
     var measuredNavigationBarHeight: Int = 0
 
-    /** 声明用的屏幕参数：全屏时是整块屏幕，不全屏时高度减去底部导航栏。 */
+    /** 声明用的屏幕参数：全屏时是整块屏幕，不全屏时高度减去底部导航栏；DPI 与安全区按当前车型显示策略调整。 */
     fun screenFor(context: Context, fullScreen: Boolean): ScreenSpec {
-        val screen = DeviceInfo.screen(context)
-        if (fullScreen) return screen
-        val bar = navigationBarHeight(context)
-        val height = (screen.height - bar).coerceAtLeast(1) and 1.inv()
-        return screen.copy(height = height)
+        val base = DeviceInfo.screen(context)
+        val dpi = VehicleBridge.preferredDpi(context, VehicleSize(base.width, base.height), base.densityDpi)
+        var screen = base.copy(densityDpi = dpi)
+        if (!fullScreen) {
+            val bar = navigationBarHeight(context)
+            val height = (screen.height - bar).coerceAtLeast(1) and 1.inv()
+            screen = screen.copy(height = height)
+        }
+        val insets = VehicleBridge.safeInsets(
+            context,
+            VehicleSize(screen.width, screen.height),
+            context.resources.displayMetrics.density,
+            statusBarHeight(context),
+            navigationBarHeight(context),
+        ) ?: return screen
+        val width = (screen.width - insets.leftPx - insets.rightPx).coerceAtLeast(1) and 1.inv()
+        val height = (screen.height - insets.topPx - insets.bottomPx).coerceAtLeast(1) and 1.inv()
+        return screen.copy(width = width, height = height)
+    }
+
+    @SuppressLint("DiscouragedApi", "InternalInsetResource")
+    private fun statusBarHeight(context: Context): Int {
+        val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id != 0) context.resources.getDimensionPixelSize(id) else 0
     }
 
     /** 底部导航栏高度：优先用实测值，没有就用系统资源里的默认高度，再没有就是 0。 */

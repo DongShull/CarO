@@ -1,4 +1,4 @@
-package org.caro.receiver.byd
+package org.caro.receiver.platform.display
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -6,13 +6,14 @@ import android.os.Handler
 import android.os.Looper
 import org.caro.receiver.core.session.MirrorSize
 import org.caro.receiver.platform.log.Log
+import org.caro.receiver.vehicle.api.MirrorFrameSpec
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 /** 小窗边框各侧内边距（像素），供内屏 Surface 尺寸计算与第 4 组原厂边框共用。 */
-internal data class MirrorFrameInsets(
+data class MirrorFrameInsets(
     val leftPx: Int = 0,
     val topPx: Int = 0,
     val rightPx: Int = 0,
@@ -20,36 +21,22 @@ internal data class MirrorFrameInsets(
 )
 
 /** 尺寸公式计算结果与日志快照（照原厂 calcInnerSize 思路）。 */
-internal data class MirrorBoundsComputation(
+data class MirrorBoundsComputation(
     val bounds: MirrorSize,
     val usedFallback: Boolean,
     val summary: String,
 )
 
 /**
- * 镜像小窗原厂几何常量与比例公式（第 4 组与第 2 组共用唯一数据源）：
- * - 1920×1080 典型车机（状态栏 44px + 导航栏 90px）算出可用高度 946px，9:20 手机映射为 426×946 贴左上；
- * - 其他分辨率按状态栏/底栏实时计算，读不到系统栏时按 946/1080 比例回退，不写死固定像素；
- * - 边框：左右 38dp / 上 32dp / 下 22dp，圆角 20dp，阴影 3dp，菜单自动隐藏 3000ms。
+ * 镜像小窗几何通用算法：几何常量与两个回退比例由车型契约 [MirrorFrameSpec] 提供（默认值见
+ * [org.caro.receiver.vehicle.api.DefaultMirrorFrameSpec]），底座只按参数计算，不内置任何车型专属数值。
  */
-internal object MirrorOemFrame {
-    const val HORIZONTAL_BORDER_DP = 38f
-    const val TOP_BORDER_DP = 32f
-    const val BOTTOM_BORDER_DP = 22f
-    const val CORNER_RADIUS_DP = 20f
-    const val INNER_CORNER_RADIUS_DP = 12f
-    const val SHADOW_ELEVATION_DP = 3f
-    const val MENU_AUTO_HIDE_MS = 3_000L
-
-    /** 1920×1080 参考屏上 946 / 1080 的高度占比，供读不到系统栏时按比例回退。 */
-    const val REF_HEIGHT_RATIO = 946.0 / 1080.0
-    const val FALLBACK_SQUARE_RATIO = 0.75
-
-    fun insetsPx(density: Float): MirrorFrameInsets = MirrorFrameInsets(
-        leftPx = (HORIZONTAL_BORDER_DP * density).roundToInt(),
-        topPx = (TOP_BORDER_DP * density).roundToInt(),
-        rightPx = (HORIZONTAL_BORDER_DP * density).roundToInt(),
-        bottomPx = (BOTTOM_BORDER_DP * density).roundToInt(),
+object MirrorFrameGeometry {
+    fun insetsPx(spec: MirrorFrameSpec, density: Float): MirrorFrameInsets = MirrorFrameInsets(
+        leftPx = (spec.horizontalBorderDp * density).roundToInt(),
+        topPx = (spec.topBorderDp * density).roundToInt(),
+        rightPx = (spec.horizontalBorderDp * density).roundToInt(),
+        bottomPx = (spec.bottomBorderDp * density).roundToInt(),
     )
 
     @SuppressLint("DiscouragedApi")
@@ -61,9 +48,10 @@ internal object MirrorOemFrame {
     /**
      * 按屏幕物理尺寸与系统状态栏/导航栏高度计算小窗外框约束（照原厂 calcInnerSize 思路）：
      * - 读到状态栏或导航栏时：可用高度 = screenH - statusBarPx - navBarPx，并确保不超过屏幕短边；
-     * - 均读不到（均为 0）时：回退到原 75% 方形/参考比例并显式标注回退。
+     * - 均读不到（均为 0）时：回退到车型给的参考比例并显式标注回退。
      */
     fun calcSmallWindowBounds(
+        spec: MirrorFrameSpec,
         screenWidthPx: Int,
         screenHeightPx: Int,
         statusBarPx: Int,
@@ -80,12 +68,11 @@ internal object MirrorOemFrame {
                 usableH = rawUsable.coerceAtMost(safeH)
                 usedFallback = false
             } else {
-                usableH = (minOf(safeW, safeH) * FALLBACK_SQUARE_RATIO).roundToInt().coerceAtLeast(1)
+                usableH = (minOf(safeW, safeH) * spec.fallbackSquareRatio).roundToInt().coerceAtLeast(1)
                 usedFallback = true
             }
         } else {
-            // 读不到系统栏时按原厂 946/1080 比例估算（1080p -> 946），并记明回退。
-            usableH = (minOf(safeW, safeH) * REF_HEIGHT_RATIO).roundToInt().coerceAtLeast(1)
+            usableH = (minOf(safeW, safeH) * spec.referenceHeightRatio).roundToInt().coerceAtLeast(1)
             usedFallback = true
         }
         val usableW = minOf(usableH, (safeW * 0.85).roundToInt()).coerceAtLeast(1)
@@ -101,7 +88,7 @@ internal object MirrorOemFrame {
  * - 全屏或断开态（stateCode 2 / 10）返回完整应用区画布尺寸 [fullScreenCanvas]；
  * - 小窗态（stateCode 1 / 3 / 6）由窗口外尺寸扣除边框得到实际内屏像素尺寸，并按 2 像素对齐以适配硬件编码/解码器。
  */
-internal object MirrorSurfaceSizing {
+object MirrorSurfaceSizing {
     fun calcInnerScreenSize(
         windowSize: MirrorSize,
         insets: MirrorFrameInsets = MirrorFrameInsets(),
@@ -127,11 +114,11 @@ internal object MirrorSurfaceSizing {
 
 /**
  * 镜像 Surface 尺寸同步桥接：
- * - 活跃的投屏视图（页内 [ProjectionView] 或系统悬浮窗内的 [ProjectionView]）挂载后向此桥注册当前 [SurfaceApplier]；
- * - [MirrorController] 在发送 546 回包之前同步切到主线程执行 `SurfaceHolder.setFixedSize` / `setSizeFromLayout`
+ * - 活跃的投屏视图（页内 ProjectionView 或系统悬浮窗内的 ProjectionView）挂载后向此桥注册当前 SurfaceApplier；
+ * - MirrorController 在发送 546 回包之前同步切到主线程执行 SurfaceHolder.setFixedSize / setSizeFromLayout
  *   （最多等待 [SYNC_APPLY_TIMEOUT_MS]，保证先改 Surface 再发 546 且绝不死锁）。
  */
-internal object MirrorSurfaceBridge {
+object MirrorSurfaceBridge {
     fun interface SurfaceApplier {
         /** [fixedSize] 为 null 表示恢复跟随布局全屏尺寸；非 null 表示按指定像素固定 Surface 缓冲区尺寸。 */
         fun applySurfaceSize(fixedSize: MirrorSize?, reason: String)

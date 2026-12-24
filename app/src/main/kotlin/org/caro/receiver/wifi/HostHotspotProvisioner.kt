@@ -137,21 +137,41 @@ internal class HostHotspotProvisioner(private val app: Context) {
         notes += summarize(readings, decision.state)
         val result = when (decision) {
             is HostHotspotDecision.Reuse -> {
-                val why = if (decision.votes > 1) "多路一致" else "单路权威配置"
-                notes += "决策=复用系统已有热点（状态=${decision.state.label}，$why，${decision.votes} 票，" +
-                    "${HostHotspotPolicy.formatCredentials(decision.settings, openNetwork = decision.openNetwork)}，" +
-                    "热点${if (decision.active) "已开启，直接沿用不重复开关" else "未开启"}" +
-                    "）"
-                mutableUiNotice.value = HotspotProbeUiNotice(
-                    state = HostHotspotState.REUSABLE,
-                    message = "已探测到可复用系统热点：${HostHotspotPolicy.displayName(decision.settings.networkName)}（不改写原配置）",
-                    warn = false,
-                )
-                when {
-                    cancelled() -> CarHotspotPreparation.Blocked("已取消热点准备")
-                    !decision.active && !allowAutoOpen ->
-                        CarHotspotPreparation.Blocked("已验证系统热点配置，请先在系统设置中打开热点，或启用「自动打开车机热点」")
-                    else -> CarHotspotPreparation.Ready(decision.settings, decision.active)
+                val vehicleAllows = org.caro.receiver.vehicle.VehicleRuntime.current(app).network
+                    ?.allowHotspotReuse(decision.settings.networkName, !decision.openNetwork) ?: true
+                if (!vehicleAllows) {
+                    notes += "决策=当前车型适配不允许复用系统热点凭据（状态=${decision.state.label}，" +
+                        "${HostHotspotPolicy.formatCredentials(decision.settings, openNetwork = decision.openNetwork)}）"
+                    mutableUiNotice.value = HotspotProbeUiNotice(
+                        state = HostHotspotState.UNKNOWN_OR_CONFLICT,
+                        message = "当前车型适配不允许复用系统热点，请手动填写热点配置",
+                        warn = true,
+                    )
+                    val fallback = manualFallback
+                    if (fallback != null && !cancelled()) {
+                        val active = readings.any { it.active == true }
+                        notes += "回退使用设置页手动填写配置（${HostHotspotPolicy.formatCredentials(fallback)}）"
+                        CarHotspotPreparation.Ready(fallback, alreadyOn = active, strictOpen = false)
+                    } else {
+                        CarHotspotPreparation.Blocked("当前车型适配不允许复用系统热点，请手动填写热点配置")
+                    }
+                } else {
+                    val why = if (decision.votes > 1) "多路一致" else "单路权威配置"
+                    notes += "决策=复用系统已有热点（状态=${decision.state.label}，$why，${decision.votes} 票，" +
+                        "${HostHotspotPolicy.formatCredentials(decision.settings, openNetwork = decision.openNetwork)}，" +
+                        "热点${if (decision.active) "已开启，直接沿用不重复开关" else "未开启"}" +
+                        "）"
+                    mutableUiNotice.value = HotspotProbeUiNotice(
+                        state = HostHotspotState.REUSABLE,
+                        message = "已探测到可复用系统热点：${HostHotspotPolicy.displayName(decision.settings.networkName)}（不改写原配置）",
+                        warn = false,
+                    )
+                    when {
+                        cancelled() -> CarHotspotPreparation.Blocked("已取消热点准备")
+                        !decision.active && !allowAutoOpen ->
+                            CarHotspotPreparation.Blocked("已验证系统热点配置，请先在系统设置中打开热点，或启用「自动打开车机热点」")
+                        else -> CarHotspotPreparation.Ready(decision.settings, decision.active)
+                    }
                 }
             }
             is HostHotspotDecision.Blocked -> {
