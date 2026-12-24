@@ -124,22 +124,33 @@ internal class BluetoothAddressProbe(
         return now() - snap.probedAtMillis >= verifiedTtlMillis
     }
 
-    /** 常规读取：已验证结果直接命中缓存返回；未命中时遵守退避或权限变更立即重探。 */
-    @Synchronized
-    fun read(allowed: Boolean, paths: () -> Sequence<Path>): String? {
-        if (cachedSnapshot.isVerified) return cachedSnapshot.address
-        if (allowed == lastAllowed && now() < retryAt) return null
-        return executeProbe(allowed = allowed, reason = "按需探测", isRefresh = false, paths = paths).address
-    }
+    private var running: java.util.concurrent.FutureTask<BluetoothProbeSnapshot>? = null
 
-    /**
-     * 后台复核（开机/蓝牙状态变化/缓存超 5 分钟）：
-     * - 既有已验证缓存时，仅当新探测出现不同的 T0/T0' 真值才更新；仅 T2 变化绝不推翻缓存；
-     * - 既有为冲突态时复测一次，若仍冲突则标记已复测并保持判空提示。
-     */
-    @Synchronized
+    fun read(allowed: Boolean, paths: () -> Sequence<Path>): String? =
+        probe(allowed, "按需探测", false, paths).address
+
     fun refresh(allowed: Boolean, reason: String, paths: () -> Sequence<Path>): BluetoothProbeSnapshot =
-        executeProbe(allowed = allowed, reason = reason, isRefresh = true, paths = paths)
+        probe(allowed, reason, true, paths)
+
+    // 仅后台线程等待同一次探测。锁内不执行路径读取、日志回调或等待。
+    private fun probe(
+        allowed: Boolean, reason: String, refresh: Boolean, paths: () -> Sequence<Path>,
+    ): BluetoothProbeSnapshot {
+        val task = synchronized(this) {
+            if (!refresh && (cachedSnapshot.isVerified || (allowed == lastAllowed && now() < retryAt))) {
+                return cachedSnapshot
+            }
+            running ?: java.util.concurrent.FutureTask {
+                executeProbe(allowed, reason, refresh, paths)
+            }.also { running = it }
+        }
+        try {
+            task.run()
+            return task.get()
+        } finally {
+            synchronized(this) { if (task.isDone && running === task) running = null }
+        }
+    }
 
     private fun executeProbe(
         allowed: Boolean,
@@ -147,7 +158,6 @@ internal class BluetoothAddressProbe(
         isRefresh: Boolean,
         paths: () -> Sequence<Path>,
     ): BluetoothProbeSnapshot {
-        lastAllowed = allowed
         val started = now()
         val readings = paths().map(::readPath).toList()
         val candidates = readings.mapNotNull { it.candidate }
@@ -256,8 +266,11 @@ internal class BluetoothAddressProbe(
         } else {
             freshSnapshot
         }
-        cachedSnapshot = effective
-        retryAt = if (effective.isVerified) Long.MIN_VALUE else finishedAt + retryMillis
+        synchronized(this) {
+            lastAllowed = allowed
+            cachedSnapshot = effective
+            retryAt = if (effective.isVerified) Long.MIN_VALUE else finishedAt + retryMillis
+        }
 
         writeReport(
             reason = reason,

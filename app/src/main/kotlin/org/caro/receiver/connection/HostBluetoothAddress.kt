@@ -46,9 +46,24 @@ internal object HostBluetoothAddress {
     private fun findPropertyReader() =
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
 
+    private val scheduled = java.util.concurrent.atomic.AtomicBoolean()
+
     fun read(context: Context): String? {
         val app = context.applicationContext ?: context
         val canConnect = canConnectBluetooth(app)
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            val snapshot = probe.snapshot()
+            if (!snapshot.isVerified && scheduled.compareAndSet(false, true)) {
+                routeExecutor.execute {
+                    try {
+                        probe.read(canConnect) { paths(app, canConnect) }
+                    } finally {
+                        scheduled.set(false)
+                    }
+                }
+            }
+            return snapshot.address
+        }
         return probe.read(canConnect) { paths(app, canConnect) }
     }
 

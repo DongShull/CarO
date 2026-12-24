@@ -9,6 +9,20 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class BluetoothAddressProbeTest {
+    @Test fun slowPathDoesNotLockSnapshotAndMissIsCached() {
+        val probe = BluetoothAddressProbe({ 100L }, 60000) { _, _ -> }
+        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            probe.read(true) {
+                pool.submit<BluetoothProbeSnapshot> { probe.snapshot() }.get(2, java.util.concurrent.TimeUnit.SECONDS)
+                emptySequence()
+            }
+            assertNull(probe.read(true) { error("重复探测") })
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
     @Test fun embeddedBoundaries() {
         assertEquals(real, BluetoothAddressParsers.embeddedAddress("text=[$real]"))
         for (c in "aF9:") {
