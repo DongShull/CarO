@@ -7,6 +7,12 @@ import org.caro.receiver.core.dmsdp.audio.AudioTransport
 import org.caro.receiver.core.dmsdp.audio.MicProfile
 import kotlinx.serialization.json.JsonObject
 
+enum class ModemProbe(val label: String) {
+    STOCK("原厂 100003 · showCallUI=0"),
+    SHOW_UI("蓝牙探针 100003 · showCallUI=1"),
+    VIRTUAL("虚拟通话探针 100000"),
+}
+
 /**
  * 一次 DMSDP 会话的本机配置。
  *
@@ -101,6 +107,7 @@ class DmsdpConfig(
     /** 每项 HiCar DATA TYPE 的插拔开关（true=已插通放行，false=已拔出阻断，不向手机发送/回复）。 */
     val traceHiCar: (String) -> Unit = {},
     val isDataTypePlugged: (Int) -> Boolean = { true },
+    val modemProbe: ModemProbe = ModemProbe.STOCK,
 ) {
     val bluetoothMac: String = bluetoothMac.uppercase()
 

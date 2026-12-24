@@ -1049,6 +1049,7 @@ class WirelessController(
                         else DesktopSession.DEFAULT_FUSION_DPI,
                 ),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
+                modemProbe = org.caro.receiver.byd.HiCarCapabilityRegistry.modemProbe,
                 isDataTypePlugged = { org.caro.receiver.byd.HiCarCapabilityRegistry.isPlugged(it) },
                 onlyParkAllow = plug506Init,
                 initialDayNightMode = initDayNight,

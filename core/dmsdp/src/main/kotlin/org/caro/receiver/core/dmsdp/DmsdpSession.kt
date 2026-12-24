@@ -2,6 +2,7 @@ package org.caro.receiver.core.dmsdp
 
 import org.caro.receiver.core.common.MalformedMessageException
 import org.caro.receiver.core.common.codec.JsonCodec
+import org.caro.receiver.core.dmsdp.audio.AudioPacket
 import org.caro.receiver.core.dmsdp.audio.AudioStreamListener
 import org.caro.receiver.core.dmsdp.audio.CarAudioFocus
 import org.caro.receiver.core.dmsdp.audio.MicStreamListener
@@ -65,7 +66,13 @@ class DmsdpSession(
     private val files = config.fileShare?.let { IncomingFileTransfer(config, it) }
     private val fusionManagement = if (config.fusionManagement) FusionManagementChannel(config) else null
     private val speaker = config.speaker?.let {
-        SpeakerSession(it, cipher, audioListener, ::sendSpeakerText) { nextCSeq++ }
+        val counted = object : AudioStreamListener by audioListener {
+            override fun onAudioPacket(packet: AudioPacket) {
+                if (callStart != null) downPackets++
+                audioListener.onAudioPacket(packet)
+            }
+        }
+        SpeakerSession(it, cipher, counted, ::sendSpeakerText) { nextCSeq++ }
     }
     private val mic = config.mic?.let {
         MicSession(it, cipher, random, micListener, ::sendSpeakerText, { nextCSeq++ }, ::phoneClockUs)
@@ -109,6 +116,37 @@ class DmsdpSession(
     /** 524-527 官方预留项在拔出后是否已记过唯一一条「已中断」日志（重插后再拔出可重新记一次）。 */
     private val reservedProbeInterruptedLogged = HashSet<Int>()
 
+    // 只观察手机实际请求的服务，不把普通 speaker1/mic1 当成虚拟 Modem。
+    private var downPackets = 0L
+    private var upPackets = 0L
+    private var callStart: Long? = null
+    private var windowEnd: Long? = null
+    private val setupSeen = mutableSetOf<String>()
+
+    private fun finishWindow(now: Long) {
+        if (windowEnd == null) return
+        config.traceHiCar("523 504+${now - (callStart ?: now)}ms SETUP≤3s " +
+            "常规音频 down=$downPackets up=$upPackets " +
+            "virmodemspeaker=${"virmodemspeaker" in setupSeen} virmodemmic=${"virmodemmic" in setupSeen}")
+        windowEnd = null
+    }
+
+    private fun observeCall(data: ByteArray, now: Long) {
+        val state = PhoneStateMessages.parse(504, data) ?: return
+        config.traceHiCar("523 504 state=$state t=${now}ms")
+        if (state == 0) {
+            finishWindow(now)
+            if (callStart != null) config.traceHiCar("523 挂断 常规音频 down=$downPackets up=$upPackets")
+            callStart = null
+        } else if (callStart == null) {
+            downPackets = 0
+            upPackets = 0
+            callStart = now
+            windowEnd = now + 3000
+            setupSeen.clear()
+        }
+    }
+
     /** 下一次希望被 [onTick] 调用的时间；null 表示目前没有定时任务。 */
     val nextTickAtMillis: Long?
         get() {
@@ -119,6 +157,7 @@ class DmsdpSession(
                 null
             }
             val fileDeadline = files?.nextDeadlineMillis
+            windowEnd?.let { return minOf(it, keepAlive ?: it, fileDeadline ?: it) }
             return when {
                 keepAlive == null -> fileDeadline
                 fileDeadline == null -> keepAlive
@@ -230,6 +269,7 @@ class DmsdpSession(
         if (failed || closed) return emptyList()
         lastNowMillis = nowMillis
         val out = Outputs()
+        windowEnd?.let { if (nowMillis >= it) finishWindow(nowMillis) }
         files?.tick(nowMillis, out)
         if (controlState != ControlState.ENCRYPTED) return out.list
         tcpKeepAlive?.let { keepAlive ->
@@ -298,6 +338,7 @@ class DmsdpSession(
         if (failed || closed) return emptyList()
         val out = Outputs()
         audioQuietly(out) { mic?.sendAudio(data, offset, length, out) }
+        if (callStart != null) upPackets += out.list.count { it is DmsdpAction.Send && it.channel == DmsdpChannel.MIC }
         return out.list
     }
 
@@ -823,6 +864,12 @@ class DmsdpSession(
             }
             return
         }
+        val service = message.header("ServiceID")?.lowercase()?.trimEnd { it.isDigit() }
+        if (service == "virmodemspeaker" || service == "virmodemmic") {
+            val elapsed = callStart?.let { nowMillis - it }
+            if (message.method == "SETUP" && elapsed != null && elapsed in 0L..3000L) setupSeen.add(service)
+            config.traceHiCar("523 RX $service ${message.method?.takeIf { it in setOf("SETUP", "SET_PARAMETER", "OPTIONS", "TEARDOWN") } ?: "other"} t=${nowMillis}ms 504DeltaMs=$elapsed")
+        }
         when {
             isKeepAliveRequest(message) -> tcpKeepAlive?.onPeerRequest()
             isTimeSyncRequest(message) -> {
@@ -878,6 +925,7 @@ class DmsdpSession(
 
     private fun onDeviceRecord(record: DeviceRecord, nowMillis: Long, out: Outputs) {
         if (record.module == PhoneStateMessages.MODULE_CONTROL &&
+            record.type != TYPE_CALL_META_DATA &&
             record.type != TYPE_MEDIA_METADATA &&
             record.type !in RESERVED_UNSPECIFIED_TYPES
         ) {
@@ -915,6 +963,7 @@ class DmsdpSession(
             // 通话 / 语音助手状态（504/505）：正常走 module 1，module 4 上同样的 type 也认；与扬声器开关解耦，蓝牙直连车机出声时也照常派发。
             PhoneStateMessages.accepts(record.module, record.type) ->
                 audioQuietly(out) {
+                    if (record.type == 504) observeCall(record.data, nowMillis)
                     if (speaker != null) {
                         speaker.onPhoneState(record.module, record.type, record.data, out)
                     } else {
@@ -1133,6 +1182,7 @@ class DmsdpSession(
                 )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CALL_META_DATA -> {
+                config.traceHiCar("516 RX t=${nowMillis}ms [已脱敏]")
                 val plugged = config.isDataTypePlugged(TYPE_CALL_META_DATA)
                 if (plugged) sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_CALL_META_DATA, CALL_DATA_RESP_OK, out)
                 out.event(
@@ -1140,7 +1190,7 @@ class DmsdpSession(
                         TYPE_CALL_META_DATA,
                         "CALL_META_DATA",
                         if (plugged) "已收并回100000" else "插头已拔出(阻断回复100000)",
-                        sanitizePreview(record.data),
+                        "516 [已脱敏]",
                         if (plugged) CALL_DATA_RESP_OK.decodeToString() else null,
                     ),
                 )
@@ -1271,8 +1321,10 @@ class DmsdpSession(
                 val isCapability = service == "virtualModem" && subService == "capability"
                 val response = when {
                     !isCapability -> null
-                    plugged -> VIRTUAL_MODEM_SUPPORTED_RESP
-                    else -> VIRTUAL_MODEM_FALLBACK_BT_SHOW_UI_RESP
+                    !plugged -> VIRTUAL_MODEM_STOCK_RESP
+                    config.modemProbe == ModemProbe.VIRTUAL -> VIRTUAL_MODEM_SUPPORTED_RESP
+                    config.modemProbe == ModemProbe.SHOW_UI -> VIRTUAL_MODEM_FALLBACK_BT_SHOW_UI_RESP
+                    else -> VIRTUAL_MODEM_STOCK_RESP
                 }
                 if (response != null) {
                     sendRecord(
@@ -1286,10 +1338,10 @@ class DmsdpSession(
                 val responseText = response?.decodeToString()
                 val disposition = when {
                     !isCapability -> "收到523非capability报文，未编造回复"
-                    plugged -> "收到523 virtualModem capability，默认插通走HiCar虚拟通话并展示顶部胶囊（errorCode=100000）"
-                    else -> "523已拔出，回退原车蓝牙HFP通话防回音并保留HiCar顶部胶囊（errorCode=100003/showCallUI=1）"
+                    !plugged -> "523 拔出，回退原厂"
+                    else -> "523 ${config.modemProbe.label}"
                 }
-                config.traceHiCar("523 RX payload=$rawFull -> TX payload=${responseText ?: "无"} ($disposition)")
+                config.traceHiCar("523 RX t=${nowMillis}ms payload=$rawFull -> TX payload=${responseText ?: "无"} ($disposition)")
                 out.event(
                     DmsdpEvent.ControlDataHandled(
                         TYPE_VIRTUAL_MODEM,
@@ -2157,9 +2209,9 @@ class DmsdpSession(
             """{"service":"photo","subService":"capability","command":0,"errorCode":100004}""".toByteArray(Charsets.UTF_8)
         private val TAKE_PICTURE_CMD_UNSUPPORTED_RESP =
             """{"service":"photo","subService":"capability","command":1,"errorCode":100004}""".toByteArray(Charsets.UTF_8)
-        // 华为 HiCar 官方 virtualModem 协议：
-        // - 523 插通（默认，方案 1）：回 errorCode=100000，走 HiCar 虚拟通话并展示经典模式顶部通话胶囊；
-        // - 523 拔出（回音兜底，方案 2）：回 errorCode=100003 + showCallUI=1，回退车机蓝牙 HFP 利用硬件回声消除，同时保留 HiCar 顶部胶囊。
+        private val VIRTUAL_MODEM_STOCK_RESP =
+            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":0}}"""
+                .toByteArray(Charsets.UTF_8)
         private val VIRTUAL_MODEM_SUPPORTED_RESP =
             """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100000}"""
                 .toByteArray(Charsets.UTF_8)

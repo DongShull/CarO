@@ -6,6 +6,7 @@ import org.caro.receiver.core.auth.TrustStore
 import org.caro.receiver.core.common.identity.BluetoothAddress
 import org.caro.receiver.core.common.identity.IdentityAssets
 import org.caro.receiver.core.dmsdp.DmsdpConfig
+import org.caro.receiver.core.dmsdp.ModemProbe
 import org.caro.receiver.core.nearby.NearbySession
 import org.caro.receiver.core.nearby.PairingQrCode
 import java.security.SecureRandom
@@ -54,6 +55,7 @@ class WirelessReceiverConfig(
     /** 每项 HiCar DATA TYPE 的插拔开关（true=连通，false=断开阻断发送）。 */
     val traceHiCar: (String) -> Unit = {},
     val isDataTypePlugged: (Int) -> Boolean = { true },
+    val modemProbe: ModemProbe = ModemProbe.STOCK,
     /** 握手 InitialConfig 的 `isOnlyParkAllow` 声明：true="1"(仅停车可用)，false="0"(始终可用)，null=不写。 */
     val onlyParkAllow: Boolean? = null,
     /** 握手 InitialConfig 的 `DAY_NIGHT_MODE` 声明："day" / "night" / "pending" / "notsupport"；null=不写。 */
@@ -109,6 +111,7 @@ class WirelessReceiverConfig(
         audio = audio,
         mic = mic,
         traceHiCar = traceHiCar,
+        modemProbe = modemProbe,
         isDataTypePlugged = isDataTypePlugged,
         onlyParkAllow = onlyParkAllow,
         initialDayNightMode = initialDayNightMode,

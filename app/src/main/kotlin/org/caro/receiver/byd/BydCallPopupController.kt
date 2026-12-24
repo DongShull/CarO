@@ -81,10 +81,13 @@ internal class BydCallPopupController(context: Context) {
     /** 仅在 [signalWorker] 线程读写，避免 register/unregister 竞态。 */
     private var popupWatcherRegistered = false
 
+    private fun virtualModemEnabled() = HiCarCapabilityRegistry.isPlugged(523) &&
+        HiCarCapabilityRegistry.modemProbe == org.caro.receiver.core.dmsdp.ModemProbe.VIRTUAL
+
     init {
         HiCarCapabilityRegistry.addPlugListener { type, plugged ->
             if (type == 523) {
-                if (!plugged) {
+                if (!plugged || !virtualModemEnabled()) {
                     signalWorker.execute { hfpGuard.deactivate(reason = "用户拔出523切换回蓝牙HFP") }
                 } else {
                     val (sessionOwner, sessionMac) = synchronized(gate) { hiCarSessionOwner to hiCarSessionMac }
@@ -148,7 +151,7 @@ internal class BydCallPopupController(context: Context) {
             recoverLeftoverOnce()
         } else {
             val (sessionOwner, sessionMac) = synchronized(gate) { hiCarSessionOwner to hiCarSessionMac }
-            if (sessionOwner != null && sessionMac != null && HiCarCapabilityRegistry.isPlugged(523) && isDeviceCandidate()) {
+            if (sessionOwner != null && sessionMac != null && virtualModemEnabled() && isDeviceCandidate()) {
                 signalWorker.execute { hfpGuard.activate(sessionOwner, sessionMac) }
             }
         }
@@ -211,7 +214,7 @@ internal class BydCallPopupController(context: Context) {
                 hiCarSessionOwner = sessionOwner
                 hiCarSessionMac = normalized
             }
-            if (settings.hideBydCallPopup && HiCarCapabilityRegistry.isPlugged(523)) {
+            if (settings.hideBydCallPopup && virtualModemEnabled()) {
                 signalWorker.execute { hfpGuard.activate(sessionOwner, normalized) }
             }
         } else {

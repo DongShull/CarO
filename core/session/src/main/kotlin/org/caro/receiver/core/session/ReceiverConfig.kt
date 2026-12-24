@@ -4,6 +4,7 @@ import org.caro.receiver.core.auth.HiCarAuthConfig
 import org.caro.receiver.core.auth.TrustStore
 import org.caro.receiver.core.common.identity.IdentityAssets
 import org.caro.receiver.core.dmsdp.DmsdpConfig
+import org.caro.receiver.core.dmsdp.ModemProbe
 import org.caro.receiver.core.dmsdp.audio.AudioCodec
 import org.caro.receiver.core.dmsdp.audio.AudioTransport
 import org.caro.receiver.core.dmsdp.audio.MicProfile
@@ -79,6 +80,7 @@ class ReceiverConfig(
     /** 每项 HiCar DATA TYPE 的插拔开关（true=连通，false=断开阻断发送）。 */
     val traceHiCar: (String) -> Unit = {},
     val isDataTypePlugged: (Int) -> Boolean = { true },
+    val modemProbe: ModemProbe = ModemProbe.STOCK,
     /**
      * 握手 InitialConfig 的 `isOnlyParkAllow` 声明：true="1"(仅停车可用，行车禁用带 P 标娱乐应用)，
      * false="0"(始终可用)，null=不写入该键（保持历史协议兼容）。
@@ -180,6 +182,7 @@ class ReceiverConfig(
         softApConfig = softApConfig,
         phoneVersion = phoneVersion,
         traceHiCar = traceHiCar,
+        modemProbe = modemProbe,
         isDataTypePlugged = isDataTypePlugged,
     )
 

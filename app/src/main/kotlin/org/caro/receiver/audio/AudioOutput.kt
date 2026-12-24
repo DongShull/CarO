@@ -631,12 +631,18 @@ internal class AudioOutput(
     }
 
     override fun onAudioEvent(event: AudioEvent) {
+        if (event is AudioEvent.Ended) Log.i(TAG, "523 常规音频下行 packets=${event.summary.packets}")
         Log.i(TAG, "[$attemptId] $event")
         capture()?.onEvent(event)
         when (event) {
             is AudioEvent.PhoneFocus -> onPhoneFocus(event.message)
             is AudioEvent.PhoneCallState -> {
                 val rawPhase = event.phase
+                val hfp = runCatching {
+                    app.getSystemService(android.bluetooth.BluetoothManager::class.java)
+                        ?.adapter?.getProfileConnectionState(org.caro.receiver.byd.BydHfpGuard.PROFILE_HEADSET_CLIENT)
+                }.getOrNull()
+                Log.i(TAG, "523 504=${event.state} HFP_CLIENT=${hfp ?: "未知"} wallMs=${System.currentTimeMillis()}")
                 val plugged = HiCarCapabilityRegistry.isPlugged(504)
                 Log.i(TAG, "[$attemptId] RECV module=${event.module} type=504 callState=${event.state} -> 翻译 phase=${rawPhase?.name ?: "未知"} plug=$plugged | ${audioRouteSummary()}")
                 HiCarCapabilityRegistry.update(
@@ -667,6 +673,11 @@ internal class AudioOutput(
                 if (phase != null) {
                     handleCallPhase(rawPhase)
                     focusController()?.callStateChanged(phase)
+                    if (phase == AudioFocusPolicy.CallPhase.IDLE) {
+                        callHandler.postDelayed({
+                            Log.i(TAG, "523 挂断后+1s 音量恢复核对 ${audioRouteSummary()}")
+                        }, 1000L)
+                    }
                 }
             }
             is AudioEvent.PhoneVoiceState -> {

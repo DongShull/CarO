@@ -1,5 +1,6 @@
 package org.caro.receiver.ui
 
+import org.caro.receiver.core.dmsdp.ModemProbe
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -792,6 +793,23 @@ private fun HiCarSpecExpandedDetail(
             .padding(if (compact) 12.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (entry.type == 523) {
+            var selected by remember { mutableStateOf(HiCarCapabilityRegistry.modemProbe) }
+            Text("523 探针 · 插通后选择，断开重连生效 · 拔出回原厂", color = Palette.Text2)
+            ModemProbe.values().forEach { mode ->
+                Text(
+                    (if (mode == selected) "● " else "○ ") + mode.label,
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        HiCarCapabilityRegistry.selectModemProbe(mode)
+                        selected = mode
+                    }.padding(10.dp),
+                    color = Palette.Text2,
+                )
+            }
+            Text("标记胶囊出现时间（手动）", color = Palette.Text2, modifier = Modifier.clickable {
+                org.caro.receiver.platform.log.Log.i("CarO-HiCarCaps", "523 胶囊目视标记 wallMs=${System.currentTimeMillis()}")
+            }.padding(10.dp))
+        }
         // 顶行：官方常量名 + 方向 + 更新时间
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1226,7 +1244,7 @@ private fun shortDescriptionFor(type: Int): String? = when (type) {
     519 -> "小艺提示音由手机或车机播放"
     521 -> "息屏/亮屏控制（无电源权限，按官方回不支持）"
     522 -> "车机摄像头拍照（摄像头已移除，按官方回100004）"
-    523 -> "默认走 HiCar 虚拟通话+顶部胶囊；对方有回音时拔出改走蓝牙并保留胶囊（重连生效）"
+    523 -> "默认原厂 100003/showCallUI=0，展开选择探针，重连生效"
     524, 525, 526, 527 -> "华为官方预留、无定义（仅探针，拔出停探针）"
     528 -> "融合桌面手机应用列表同步"
     529 -> "融合桌面手机应用启停操作"

@@ -72,6 +72,7 @@ internal class MicInput(
     }
 
     override fun onMicEvent(event: MicEvent) {
+        if (event is MicEvent.Stopped) Log.i(TAG, "523 常规音频上行 packets=${event.summary.packets}")
         Log.i(TAG, "[$attemptId] $event")
         when (event) {
             is MicEvent.Started -> post(createIfNeeded = true) {

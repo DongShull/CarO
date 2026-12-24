@@ -1,5 +1,6 @@
 package org.caro.receiver.byd
 
+import org.caro.receiver.core.dmsdp.ModemProbe
 import android.content.Context
 import android.content.SharedPreferences
 import org.caro.receiver.platform.log.Log
@@ -314,12 +315,12 @@ internal object HiCarCapabilityRegistry {
             codeName = "VIRTUAL_MODEM",
             title = "HiCar 虚拟通话与顶部胶囊（virtualModem）",
             direction = "手→车+回",
-            whatIsIt = "控制电话与微信语音走 HiCar 虚拟通话还是原车蓝牙 HFP，并保留经典模式顶部的 HiCar 通话胶囊。",
-            valueMeaning = "插通（默认，方案 1）：回 errorCode=100000，通话走 HiCar 并显示顶部通话胶囊；拔出（回音兜底，方案 2）：回 errorCode=100003 + showCallUI=1，回退原车蓝牙 HFP 通话防回音且保留顶部通话胶囊（切换后重连生效）。",
-            translationRule = "收到 523 virtualModem capability 时：插通回 errorCode=100000（HiCar 虚拟通话 + 顶部胶囊）；拔出回 errorCode=100003/showCallUI=1（原车蓝牙 HFP 音频 + 保留顶部胶囊）；非 capability 报文不编造回包。",
+            whatIsIt = "对照通话胶囊、蓝牙 HFP 和虚拟音频会话。",
+            valueMeaning = "默认原厂 100003/showCallUI=0，展开选择其他应答。",
+            translationRule = "仅回复 virtualModem capability，拔出强制原厂。",
             state = Availability.WAITING,
-            missingSignal = "等待手机下发 523 virtualModem 能力探测（默认插通走 HiCar 通话与顶部胶囊；若对方听见回音可拔出改走蓝牙 HFP 并保留胶囊）",
-            impact = "默认恢复 HiCar 通话与经典模式顶部胶囊；对方有回音时拔出 523 重连即可切回原车蓝牙 HFP 且不丢顶部胶囊",
+            missingSignal = "等待手机下发 523",
+            impact = "切换后重连，出现回音或无声时选原厂再重连。",
         ),
         Entry(
             type = 524,
@@ -580,10 +581,21 @@ internal object HiCarCapabilityRegistry {
     private val _entries = MutableStateFlow(defaultEntries)
     val entries: StateFlow<List<Entry>> = _entries.asStateFlow()
 
-    /** 加载持久化的每项插拔开关状态（CaroApp.onCreate 调用）。 */
+    @Volatile
+    var modemProbe = ModemProbe.STOCK
+        private set
+
+    fun selectModemProbe(mode: ModemProbe) {
+        modemProbe = mode
+        prefs?.edit()?.putString("modem_probe", mode.name)?.apply()
+    }
+
     fun init(context: Context) {
         val sp = context.applicationContext.getSharedPreferences("hicar_interface_plugs", Context.MODE_PRIVATE)
         prefs = sp
+        val saved = sp.getString("modem_probe", null)
+        modemProbe = ModemProbe.values().firstOrNull { it.name == saved }
+            ?: ModemProbe.STOCK
         val now = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
         val unpluggedTypes = ArrayList<Int>()
         synchronized(lock) {
@@ -811,6 +823,7 @@ internal object HiCarCapabilityRegistry {
     internal fun resetForTest() {
         synchronized(lock) {
             prefs = null
+            modemProbe = ModemProbe.STOCK
             map.clear()
             pluggedMap.clear()
             plugListeners.clear()

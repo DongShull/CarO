@@ -619,6 +619,7 @@ class ConnectionController(context: Context) {
                         else DesktopSession.DEFAULT_FUSION_DPI,
                 ),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
+                modemProbe = org.caro.receiver.byd.HiCarCapabilityRegistry.modemProbe,
                 isDataTypePlugged = { org.caro.receiver.byd.HiCarCapabilityRegistry.isPlugged(it) },
                 onlyParkAllow = org.caro.receiver.byd.HiCarCapabilityRegistry.isPlugged(506),
                 initialDayNightMode = if (org.caro.receiver.byd.HiCarCapabilityRegistry.isPlugged(501)) {

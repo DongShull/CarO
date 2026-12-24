@@ -724,13 +724,13 @@ class ControlSessionTest {
         assertTrue("\"support\":\"true\"" !in json500)
         assertTrue("\"support\":\"false\"" in json500)
 
-        // 516 通话元数据：源头保留原始载荷（脱敏统一由诊断页眼睛开关控制），并回 CallDataResp 100000
+        // 516 通话元数据：源头脱敏，并回 CallDataResp 100000
         val out516 = session.feed(
             DmsdpChannel.CONTROL,
             phone.encryptedRecord(1, 516, """{"CallData":{"ContactName":"张三","RemoteNumber":"13800138000"}}""".toByteArray()),
         )
         val ev516 = out516.filterIsInstance<DmsdpEvent.ControlDataHandled>().single()
-        assertTrue("13800138000" in ev516.rawPreview && "张三" in ev516.rawPreview)
+        assertEquals("516 [已脱敏]", ev516.rawPreview)
         val reply516 = DeviceRecords.parseAll(phone.openControlFrame(out516.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals("""{"CallDataResp":{"RespCode":100000}}""", reply516.data.decodeToString())
 
@@ -809,16 +809,16 @@ class ControlSessionTest {
         val r522q = DeviceRecords.parseAll(phone.openControlFrame(q522.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals("""{"service":"photo","subService":"capability","command":0,"errorCode":100004}""", r522q.data.decodeToString())
 
-        // 523 virtualModem capability：默认插通（方案 1）回 errorCode=100000，走 HiCar 虚拟通话并展示顶部胶囊
+        // 523 默认原厂，不请求胶囊
         val q523 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 523, """{"service":"virtualModem","subService":"capability","command":0}""".toByteArray()))
         val r523q = DeviceRecords.parseAll(phone.openControlFrame(q523.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(523, r523q.type)
         assertEquals(
-            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100000}""",
+            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":0}}""",
             r523q.data.decodeToString(),
         )
         assertEquals(
-            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100000}""",
+            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":0}}""",
             q523.filterIsInstance<DmsdpEvent.ControlDataHandled>().single().replyPayload,
         )
 
@@ -840,14 +840,42 @@ class ControlSessionTest {
     }
 
     @Test
-    fun virtualModem523UnpluggedFallsBackToBluetoothWhileKeepingCallUi() {
+    fun modemWindowExcludesLateSetupAndNeverTraces516Contact() {
+        val logs = mutableListOf<String>()
+        val config = DmsdpConfig(
+            host = Synthetic.host(), deviceId = Synthetic.SELF_ID, bluetoothMac = Synthetic.MAC,
+            localIp = Synthetic.LOCAL_IP, phoneIp = Synthetic.PHONE_IP, traceHiCar = { logs.add(it) },
+        )
+        val (session, _) = encryptedSession(config = config)
+        session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 516, """{"ContactName":"SyntheticCaller"}""".toByteArray()), 1000000)
+        assertTrue(logs.none { "SyntheticCaller" in it })
+        assertTrue(logs.any { "516 RX" in it })
+        session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 504, """{"callState":2}""".toByteArray()), 1000100)
+        fun setup(service: String, now: Long) {
+            session.feed(DmsdpChannel.CONTROL, phone.encryptedText("SETUP * DMSDP/1.0\r\nServiceID: $service\r\n\r\n"), now)
+        }
+        setup("virmodemspeaker", 1003100)
+        setup("virmodemmic", 1003101)
+        session.onTick(1003102)
+        assertTrue(logs.any { "virmodemspeaker=true virmodemmic=false" in it })
+    }
+
+    @Test
+    fun virtualModem523ProbeModesAndUnpluggedRollback() {
+        checkProbe(ModemProbe.SHOW_UI, true, """100003,"data":{"showCallUI":1}""")
+        checkProbe(ModemProbe.VIRTUAL, true, "100000")
+        checkProbe(ModemProbe.VIRTUAL, false, """100003,"data":{"showCallUI":0}""")
+    }
+
+    private fun checkProbe(mode: ModemProbe, plugged: Boolean, expected: String) {
         val config = DmsdpConfig(
             host = Synthetic.host(),
             deviceId = Synthetic.SELF_ID,
             bluetoothMac = Synthetic.MAC,
             localIp = Synthetic.LOCAL_IP,
             phoneIp = Synthetic.PHONE_IP,
-            isDataTypePlugged = { type -> type != DmsdpSession.TYPE_VIRTUAL_MODEM },
+            modemProbe = mode,
+            isDataTypePlugged = { type -> plugged || type != DmsdpSession.TYPE_VIRTUAL_MODEM },
         )
         val (session, _) = encryptedSession(config = config)
 
@@ -858,11 +886,11 @@ class ControlSessionTest {
         val reply = DeviceRecords.parseAll(phone.openControlFrame(out.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(523, reply.type)
         assertEquals(
-            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":1}}""",
+            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":$expected}""",
             reply.data.decodeToString(),
         )
         assertEquals(
-            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":1}}""",
+            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":$expected}""",
             out.filterIsInstance<DmsdpEvent.ControlDataHandled>().single().replyPayload,
         )
     }
