@@ -614,6 +614,12 @@ internal object DiagnosticsLogPipeline {
         val message: String,
     )
 
+    internal fun audioSystemNoise(line: String): Boolean {
+        if ("AudioSystem" !in line) return false
+        val parts = splitThreadtime(line) ?: return false
+        return parts.tag == "AudioSystem" && parts.level in "VDI"
+    }
+
     private fun splitThreadtime(line: String): ThreadtimeParts? {
         val n = line.length
         if (n < 22 || line[2] != '-' || line[5] != ' ' || line[8] != ':' || line[11] != ':' || line[14] != '.') {

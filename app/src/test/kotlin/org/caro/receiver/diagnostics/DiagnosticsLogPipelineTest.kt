@@ -8,6 +8,17 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DiagnosticsLogPipelineTest {
+    @Test fun repeatedBroadcastsAndSystemAudioNoise() {
+        val summary = org.caro.receiver.byd.BroadcastSummary()
+        assertTrue(summary.record("demo", "a", 0) != null)
+        assertEquals(null, summary.record("demo", "b", 100))
+        assertEquals(null, summary.record("demo", "a", 1000))
+        assertTrue("累计=3" in summary.record("demo", "b", 1100)!!)
+        val line = "01-01 00:00:00.000  123  456 I AudioSystem: getLatency()"
+        assertTrue(DiagnosticsLogPipeline.audioSystemNoise(line))
+        assertFalse(DiagnosticsLogPipeline.audioSystemNoise(line.replace(" I ", " E ")))
+    }
+
 
     private val carPlayProfile = ProjectionLogProfile(
         channelId = "carplay",

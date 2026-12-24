@@ -10,6 +10,7 @@ import org.caro.receiver.platform.log.Log
 
 internal object BydBroadcastProbe : BroadcastReceiver() {
     private const val TAG = "CarO-BydKeys"
+    private val summaries = BroadcastSummary()
     private val registered = mutableSetOf<String>()
 
     @Synchronized
@@ -28,8 +29,7 @@ internal object BydBroadcastProbe : BroadcastReceiver() {
     fun trace(intent: Intent) {
         runCatching {
             val extras = intent.extras
-            Log.i(TAG, "action=${intent.action} extras=${extras?.size() ?: 0}")
-            extras?.keySet()?.forEach { key ->
+            val fields = extras?.keySet()?.sorted()?.joinToString { key ->
                 val value = runCatching { extras.get(key) }.getOrNull()
                 val summary = when (value) {
                     is KeyEvent -> "KeyEvent code=${value.keyCode} action=${value.action} repeat=${value.repeatCount} scan=${value.scanCode} source=${value.source}"
@@ -39,7 +39,10 @@ internal object BydBroadcastProbe : BroadcastReceiver() {
                     null -> "null/不可读"
                     else -> "${value.javaClass.simpleName}(${value.toString().replace("\r", "\\r").replace("\n", "\\n").take(120)})"
                 }
-                Log.i(TAG, "${intent.action} extra $key=$summary")
+                "$key=$summary"
+            }.orEmpty()
+            summaries.record(intent.action.orEmpty(), fields, android.os.SystemClock.elapsedRealtime())?.let {
+                Log.i(TAG, it)
             }
         }.onFailure { Log.w(TAG, "广播解析失败 ${it.javaClass.name}") }
     }
@@ -82,3 +85,18 @@ private fun Intent.getParcelableExtraCompat(name: String): KeyEvent? =
     } else {
         getParcelableExtra(name) as? KeyEvent
     }
+
+internal class BroadcastSummary {
+    private class Entry(val fields: String, val at: Long, var count: Long = 0)
+    private val entries = mutableMapOf<String, Entry>()
+
+    @Synchronized fun record(action: String, fields: String, now: Long): String? {
+        val last = entries[action]
+        if (last != null) {
+            last.count++
+            if (fields == last.fields || now - last.at < 1000) return null
+        }
+        entries[action] = Entry(fields, now)
+        return "action=$action 累计=${last?.count ?: 1} $fields"
+    }
+}

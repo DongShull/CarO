@@ -265,7 +265,7 @@ internal object LogRecorder {
                         continue
                     }
                     if (filterLines && !DiagnosticsReport.fromProcess(line, ownPid)) continue
-                    if (DiagnosticsReport.writtenDirectly(line)) continue
+                    if (DiagnosticsReport.writtenDirectly(line) || DiagnosticsLogPipeline.audioSystemNoise(line)) continue
                     if (deduplicator.shouldSkip(line)) continue
                     if (!line.startsWith("--------- beginning of ")) {
                         lastSeen = line
