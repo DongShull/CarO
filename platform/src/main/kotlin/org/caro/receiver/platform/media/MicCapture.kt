@@ -72,7 +72,7 @@ class MicCapture(
             override fun toString(): String {
                 val gainDesc = when {
                     automaticGainControl == true -> ""
-                    source == "MIC" || echoCanceler != true -> "，软件增益锁定 1x（无有效 AEC 禁止放大，防回声循环）"
+                    source == "MIC" || echoCanceler != true -> "，软件增益上限 1x（无有效 AEC 禁止放大，防回声循环）"
                     else -> "，启用保守软件增益（上限 2x，峰值限幅 -6 dBFS）"
                 }
                 return "麦克风开好：sessionId=$audioSessionId，音源 $source，采 ${captureRate}Hz 单声道，缓冲 $bufferBytes 字节，" +
@@ -101,10 +101,11 @@ class MicCapture(
             val rawPeak: Int = peak,
             val farEndPeak: Int = 0,
             val duckedChunks: Long = 0L,
+            val softwareGain: Boolean = false,
         ) : Event() {
             override fun toString() = "麦克风电平：最近 ${chunks * 1000 / CHUNKS_PER_SECOND}ms " +
                 "原始峰值 ${describePeak(rawPeak)} -> 送出峰值 ${describePeak(peak)}，" +
-                "下行参考峰值 $farEndPeak，回声抑制触发 $duckedChunks/$chunks 块，全零的块 $silentChunks/$chunks"
+                "软件 AGC=$softwareGain，峰值限幅开启，下行参考峰值 $farEndPeak，回声抑制触发 $duckedChunks/$chunks 块，全零的块 $silentChunks/$chunks"
         }
 
         class Stopped(
@@ -381,7 +382,7 @@ class MicCapture(
                             // 远端正在扬声器发声时冻结增益，防止把残留回声放大成正反馈循环。
                             smoothedGain += (1f - smoothedGain) * 0.5f
                         } else if (!fallback && echoActive) {
-                            val target = (GAIN_TARGET_PEAK / chunkPeak).coerceIn(1f, MAX_GAIN_WITH_AEC)
+                            val target = minOf((GAIN_TARGET_PEAK / chunkPeak).coerceIn(1f, MAX_GAIN_WITH_AEC), 16384f / chunkPeak)
                             if (chunkPeak >= GAIN_NOISE_FLOOR) {
                                 smoothedGain += (target - smoothedGain) * if (target < smoothedGain) 0.35f else 0.08f
                             }
@@ -415,6 +416,7 @@ class MicCapture(
                                 rawPeak = windowRawPeak,
                                 farEndPeak = windowFarEndPeak,
                                 duckedChunks = windowDucked,
+                                softwareGain = softwareGain,
                             ),
                         )
                         windowChunks = 0

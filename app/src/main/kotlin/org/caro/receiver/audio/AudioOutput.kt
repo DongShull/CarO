@@ -535,6 +535,17 @@ internal class AudioOutput(
         private var variance = 0.0
         private var samples = 0
 
+        var maxCallGap = 0L
+        var callBursts = 0
+        fun observeCall(now: Long) {
+            if (lastPacket != 0L) {
+                val gap = now - lastPacket
+                maxCallGap = maxOf(maxCallGap, gap)
+                if (gap <= 5) callBursts++
+            }
+            lastPacket = now
+        }
+
         fun observeMedia(now: Long) {
             val latency = player.latency
             val measured = latency?.let { it.totalMillis ?: (it.queueMillis + it.trackMillis + it.decoderMillis) }
@@ -818,6 +829,7 @@ internal class AudioOutput(
                 AudioCodec.AAC -> target.queueAac(packet.data, packet.offset, packet.length)
             }
             if (wireless && !prefs.audioPriority && stream.usage == AudioUsage.MEDIA) stream.observeMedia(now)
+            if (stream.usage == AudioUsage.CALL) stream.observeCall(now)
             stream.packets++
             if (stream.packets == 1L) {
                 statsLine = "[$attemptId] ${stream.label()}首包已送进播放器（codec=${packet.codec.label} len=${packet.length}B " +
@@ -831,6 +843,10 @@ internal class AudioOutput(
                     "突发超限丢 ${target.droppedMillis}ms，放空 ${target.starvations} 次$speed$underruns"
                 if (stream.usage == AudioUsage.MEDIA) {
                     recordHealthSummary(target, videoActive)
+                } else if (stream.usage == AudioUsage.CALL) {
+                    statsLine += "，窗口最大到达间隔=${stream.maxCallGap}ms，间隔≤5ms=${stream.callBursts}次"
+                    stream.maxCallGap = 0
+                    stream.callBursts = 0
                 }
             }
             return DeliverOutcome(stale = stale, statsLine = statsLine, notifyAssistantSeparate = notifyAssistantSeparate)

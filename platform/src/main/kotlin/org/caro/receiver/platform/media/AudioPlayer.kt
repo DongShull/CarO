@@ -150,9 +150,9 @@ class AudioPlayer(
         burstSettleMillis = if (usage == AudioUsage.MEDIA) BURST_SETTLE_MILLIS else 0L,
         burstMaxHoldMillis = if (usage == AudioUsage.MEDIA) BURST_MAX_HOLD_MILLIS else 0L,
         // 正常高水位不再靠丢块削峰，改由 AudioTrack 微速快放平滑追赶，彻底消除跳秒/咔哒听感；
-        // 媒体流同步启用超限惩罚软化，避免单次突发洪峰整段丢弃数十秒音频。
+        // 媒体和通话流启用超限惩罚软化，避免单次突发洪峰整段丢弃数十秒音频。
         steadyTrimEnabled = false,
-        softOverflowDrop = (usage == AudioUsage.MEDIA),
+        softOverflowDrop = usage.softOverflow(),
     )
 
     /** 运行时平滑更新缓冲与追赶参数（例如纯听歌 9000ms 深缓冲 ↔ 视频同步 2000ms 之间自动切换）。 */
@@ -951,3 +951,5 @@ class AudioPlayer(
         private const val UINT32 = 0xFFFF_FFFFL
     }
 }
+
+internal fun AudioUsage.softOverflow() = this == AudioUsage.MEDIA || this == AudioUsage.CALL

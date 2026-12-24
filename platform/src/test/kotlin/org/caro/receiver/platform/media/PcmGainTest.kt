@@ -8,6 +8,13 @@ import kotlin.test.assertTrue
 
 /** 导航增益：分贝换算、按 16 位小端采样放大、超范围夹住，以及它只作用于导航那一路。 */
 class PcmGainTest {
+    @Test fun callOverflowAndNearFullScale() {
+        assertTrue(AudioUsage.CALL.softOverflow())
+        assertTrue(!AudioUsage.RINGTONE.softOverflow())
+        assertTrue(micGain(32000, 2f, true) < 1f)
+        assertTrue(micGain(32000, 1f, false) < 1f)
+    }
+
     @Test fun micWithoutEcho() {
         assertEquals(1f, micGain(100, 8f, echo = false))
         assertEquals(1f, micGain(100, 8f, echo = true, fallback = true))
