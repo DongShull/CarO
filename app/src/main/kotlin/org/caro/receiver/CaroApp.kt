@@ -323,6 +323,12 @@ class CaroApp : Application() {
                 recoverAdbSwitchesIfNeeded("应用启动")
                 val reg = projectionRegistry
                 logStartupSnapshot(identityLoaded, reg)
+                // 车型判定日志锚点（三层重构前后对照用）：只记指纹匹配结论，不记任何身份信息。
+                Log.i(
+                    TAG,
+                    "车型选择：比亚迪 DiLink=${if (org.caro.receiver.update.AppUpdater.isBydHeadUnit(this)) "是" else "否"}" +
+                        "（指纹=厂商/品牌/型号/产品含 byd 或 dilink，兜底=能解析 BYD_APPSTARTMANAGEMENT 入口）",
+                )
                 org.caro.receiver.byd.BydBootRepairController.checkAccess(this, false)
                 // 无障碍假绑定自愈（WRITE_SECURE_SETTINGS 通道）：启动 5 秒后对账一次，等系统绑定窗口。
                 Handler(Looper.getMainLooper()).postDelayed({

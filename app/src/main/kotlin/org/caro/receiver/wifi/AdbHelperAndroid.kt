@@ -85,7 +85,12 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
             when (client.connect(mayAsk)) {
                 AdbClient.Access.READY -> {
                     socket.soTimeout = COMMAND_TIMEOUT_MS
-                    helper.parse(client.shell(helper.line(app.applicationInfo.sourceDir, command)))
+                    val commandLine = helper.line(app.applicationInfo.sourceDir, command)
+                    val output = client.shell(commandLine)
+                    val result = helper.parse(output)
+                    // 暂停车机 WiFi 扫描 / 自动开热点的全量日志锚点：命令 -> 原始输出 -> 翻译结果。
+                    Log.i(tag, "车机 ADB 小程序 ${helper.mainClass.substringAfterLast('.')} ${commandLine.substringAfterLast(' ')} -> $result，原始输出=${output.take(300)}")
+                    result
                 }
                 AdbClient.Access.NOT_APPROVED -> AdbSwitchResult.NOT_APPROVED
                 AdbClient.Access.TLS_ONLY -> AdbSwitchResult.TLS_ONLY
