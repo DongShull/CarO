@@ -11,7 +11,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.caro.receiver.byd.ParkingReading
+import org.caro.receiver.hicar.HiCarDrivingMode
 
 class FusionDesktopControllerTest {
 
@@ -664,7 +664,7 @@ class FusionDesktopControllerTest {
 
         val sent = mutableListOf<String>()
         // 行车中（506 插通 + D 档）：娱乐类被拦截并提示，导航类正常启动
-        ctrl.onDrivingStateChanged(ParkingReading.DRIVING, enabled506 = true)
+        ctrl.onDrivingStateChanged(HiCarDrivingMode.DRIVING, enabled506 = true)
         assertTrue(flow.value!!.isDrivingRestricted)
         ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili" }
         assertTrue(sent.isEmpty())
@@ -676,17 +676,17 @@ class FusionDesktopControllerTest {
         ctrl.requestLaunch("com.amap.hmapp") { sent += "amap" }
         assertEquals(listOf("amap"), sent)
         // 切回 P 档：解锁并放行娱乐类
-        ctrl.onDrivingStateChanged(ParkingReading.DRIVING, enabled506 = true)
+        ctrl.onDrivingStateChanged(HiCarDrivingMode.DRIVING, enabled506 = true)
         ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili-blocked" }
         assertEquals(FusionDesktopController.PARK_ONLY_NOTICE, flow.value!!.launchNotice)
-        ctrl.onDrivingStateChanged(ParkingReading.PARKING, enabled506 = true)
+        ctrl.onDrivingStateChanged(HiCarDrivingMode.PARKING, enabled506 = true)
         assertFalse(flow.value!!.isDrivingRestricted)
         assertNull(flow.value!!.launchNotice)
         ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili-park" }
         assertEquals(listOf("amap", "bili-park"), sent)
 
         // 拔出 506：即使仍在 D 档也解除限制与 P 标
-        ctrl.onDrivingStateChanged(ParkingReading.DRIVING, enabled506 = false)
+        ctrl.onDrivingStateChanged(HiCarDrivingMode.DRIVING, enabled506 = false)
         assertFalse(flow.value!!.drivingRestrictionEnabled)
         assertFalse(flow.value!!.isDrivingRestricted)
         clock += 5_000_000_000L

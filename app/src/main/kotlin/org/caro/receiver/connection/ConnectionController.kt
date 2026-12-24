@@ -13,7 +13,8 @@ import org.caro.receiver.IdentityLoader
 import org.caro.receiver.audio.AudioOutput
 import org.caro.receiver.audio.MicInput
 import org.caro.receiver.audio.MicPermission
-import org.caro.receiver.byd.DrivingReporter
+import org.caro.receiver.hicar.DrivingReporter
+import org.caro.receiver.vehicle.VehicleBridge
 import org.caro.receiver.connection.stack.UsbSocketRunner
 import org.caro.receiver.core.auth.AuthFailure
 import org.caro.receiver.core.common.identity.IdentityAssets
@@ -744,7 +745,7 @@ class ConnectionController(context: Context) {
                 },
             )
         }
-        val driving = DrivingReporter { mode, plugged ->
+        val driving = DrivingReporter(VehicleBridge.signals(app)) { mode, plugged ->
             this@ConnectionController.post {
                 if (this === attempt && !finished && config.desktop?.fusionActive == true) {
                     fusion.onDrivingStateChanged(mode, plugged)
@@ -1192,7 +1193,7 @@ class ConnectionController(context: Context) {
                 }
                 Log.i(TAG, "[${current.id}] 设备就绪 entryMode=${current.config.desktop?.entryMode ?: DesktopMode.CLASSIC}")
                 CarHome.onDeviceSessionReady()
-                (app as? org.caro.receiver.CaroApp)?.bydAppYield?.onProjectionAuthenticated("有线 HiCar #${current.id}")
+                (app as? org.caro.receiver.CaroApp)?.let { VehicleBridge.appYieldAuthenticated(it, "有线 HiCar #${current.id}") }
                 val dark = org.caro.receiver.ui.Palette.dark
                 val sysNight = app.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
                 val plug501 = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(501)
@@ -1421,8 +1422,9 @@ class ConnectionController(context: Context) {
                 if (current.peer101AtMillis == 0L) {
                     current.peer101AtMillis = SystemClock.elapsedRealtime()
                 }
-                (app as? org.caro.receiver.CaroApp)?.bydCallPopup
-                    ?.onHiCarVirtualModemSession(current, active = true, phoneMac = current.config.desktop?.pairedPhoneAddress)
+                (app as? org.caro.receiver.CaroApp)?.let {
+                    VehicleBridge.callLinkChanged(it, current, active = true, phoneAddress = current.config.desktop?.pairedPhoneAddress)
+                }
                 if (!current.meta514Scheduled) {
                     current.meta514Scheduled = true
                     schedulePost101Meta514(current)
@@ -1603,7 +1605,7 @@ class ConnectionController(context: Context) {
                             stepAck = "已中断",
                         )
                     } else {
-                        org.caro.receiver.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", null)
+                        org.caro.receiver.vehicle.VehicleBridge.noteVehicleData(app, 1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", null)
                         org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
                             event.type,
                             org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.RESERVED,
@@ -1618,10 +1620,10 @@ class ConnectionController(context: Context) {
                 }
                 if (event.type == 503 && org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(503)) {
                     val focus = runCatching { org.json.JSONObject(event.rawPreview).optString("navFocus") }.getOrNull()
-                    val yieldController = (app as? org.caro.receiver.CaroApp)?.bydAppYield
+                    val yieldApp = app as? org.caro.receiver.CaroApp
                     when (focus) {
-                        "HICAR" -> yieldController?.onProjectionAuthenticated("503 HICAR")
-                        "HICAR_STOP" -> yieldController?.onProjectionEnded("503 HICAR_STOP") { false }
+                        "HICAR" -> yieldApp?.let { VehicleBridge.appYieldAuthenticated(it, "503 HICAR") }
+                        "HICAR_STOP" -> yieldApp?.let { VehicleBridge.appYieldEnded(it, "503 HICAR_STOP") { false } }
                         else -> Log.i(TAG, "503 不切换本地导航 focus=$focus")
                     }
                 }
@@ -1641,8 +1643,9 @@ class ConnectionController(context: Context) {
                         TAG,
                         "[${current.id}] 523 RX payload=${event.rawPreview} -> TX payload=${event.replyPayload ?: "未回复"} (${event.disposition})",
                     )
-                    (app as? org.caro.receiver.CaroApp)?.bydCallPopup
-                        ?.onHiCarVirtualModemSession(current, active = true, phoneMac = current.config.desktop?.pairedPhoneAddress)
+                    (app as? org.caro.receiver.CaroApp)?.let {
+                        VehicleBridge.callLinkChanged(it, current, active = true, phoneAddress = current.config.desktop?.pairedPhoneAddress)
+                    }
                 }
                 if (event.type == 545) {
                     val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(545)
@@ -1702,7 +1705,7 @@ class ConnectionController(context: Context) {
                         )
                     } else {
                         Log.i(TAG, "[${current.id}] 561 RX 探针 payload=${event.rawPreview} (${event.disposition})")
-                        org.caro.receiver.byd.BydDeviceProbe.deviceData(1L, 561, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", null)
+                        org.caro.receiver.vehicle.VehicleBridge.noteVehicleData(app, 1L, 561, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", null)
                         org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
                             561,
                             org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.RESERVED,
@@ -1715,7 +1718,7 @@ class ConnectionController(context: Context) {
                     }
                     return
                 }
-                org.caro.receiver.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
+                org.caro.receiver.vehicle.VehicleBridge.noteVehicleData(app, 1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
                 val state = when (event.type) {
                     500, 507, 510, 521, 522 -> org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
                     508 -> org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.MISSING_BACKEND
@@ -1764,7 +1767,7 @@ class ConnectionController(context: Context) {
                         )
                     }
                 } else {
-                    org.caro.receiver.byd.BydDeviceProbe.deviceData(event.module, event.type, event.data)
+                    org.caro.receiver.vehicle.VehicleBridge.noteVehicleData(app, event.module, event.type, event.data)
                 }
             }
             is SessionEvent.MediaMetadataUpdated -> {
@@ -1791,7 +1794,7 @@ class ConnectionController(context: Context) {
                     stepAck = if (plugged) "已回 100000" else "未应答（插头断开）",
                 )
                 val appInst = app as? org.caro.receiver.CaroApp
-                if (plugged) appInst?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
+                if (plugged) appInst?.let { VehicleBridge.showClusterSong(it, event.title, event.artist, event.playing) }
                 if (trackChanged && org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(556)) {
                     sendMedia556Query(current, "515切歌查询")
                 }
@@ -1873,7 +1876,7 @@ class ConnectionController(context: Context) {
                     }
                     515 -> if (!plugged) {
                         Log.i(TAG, "[${current.id}] [插拔开关] 515 已拔出，清空比亚迪仪表盘残留歌名")
-                        (app as? org.caro.receiver.CaroApp)?.bydClusterSongIfCreated?.clear()
+                        (app as? org.caro.receiver.CaroApp)?.let { VehicleBridge.clearClusterSong(it) }
                     }
                     556 -> if (plugged) {
                         sendMedia556Query(current, "插头重插查询", force = true)
@@ -2211,13 +2214,16 @@ class ConnectionController(context: Context) {
                 outputs
             }
             if (mediaEvent.trackOrStatusChanged) {
-                (app as? org.caro.receiver.CaroApp)?.bydClusterSong?.onMetadata(
-                    title = merged?.name,
-                    artist = merged?.artist,
-                    playing = merged?.playing ?: false,
-                    elapsedSec = merged?.elapsedSec,
-                    totalSec = merged?.totalSec,
-                )
+                (app as? org.caro.receiver.CaroApp)?.let {
+                    VehicleBridge.showClusterSong(
+                        it,
+                        title = merged?.name,
+                        artist = merged?.artist,
+                        playing = merged?.playing ?: false,
+                        positionSec = merged?.elapsedSec,
+                        durationSec = merged?.totalSec,
+                    )
+                }
             }
         } else {
             FusionProbeLogger.recordFusion515Frame(TAG, current.id, mediaEvent, plugged = false, replyQueued = false)
@@ -2489,8 +2495,9 @@ class ConnectionController(context: Context) {
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
         val handlerStart = SystemClock.elapsedRealtime()
-        (app as? org.caro.receiver.CaroApp)?.bydCallPopupIfCreated
-            ?.onHiCarVirtualModemSession(current, active = false, phoneMac = null)
+        (app as? org.caro.receiver.CaroApp)?.let {
+            VehicleBridge.callLinkChanged(it, current, active = false, phoneAddress = null)
+        }
         if (current.config.desktop?.mirrorActive == true) current.mirror.clear()
         mutableMirror.value = null
         (app as? org.caro.receiver.CaroApp)?.syncMirrorOverlay("有线连接收尾")
@@ -2574,7 +2581,7 @@ class ConnectionController(context: Context) {
         }
         if (current.wired != null && !current.wiredEnded) return
         current.finished = true
-        (app as? org.caro.receiver.CaroApp)?.bydClusterSongIfCreated?.clear()
+        (app as? org.caro.receiver.CaroApp)?.let { VehicleBridge.clearClusterSong(it) }
         current.wiredDrainStop?.let(handler::removeCallbacks)
         current.wiredStopTimeout?.let(handler::removeCallbacks)
         stopFusionRequests(current)
@@ -2605,9 +2612,7 @@ class ConnectionController(context: Context) {
         if (!keepConnecting) connectionWanted = false
         apply(ConnectionSignal.AttemptFinished(cause, replugPending, keepConnecting))
         (app as? org.caro.receiver.CaroApp)?.let { appInst ->
-            if (appInst.bydAppYieldIfCreated != null || org.caro.receiver.byd.BydAppYieldController.hasPendingRestore(app)) {
-                appInst.bydAppYield.onProjectionEnded("有线 HiCar #${current.id}") { appInst.hasAnyProjectionActive() }
-            }
+            VehicleBridge.appYieldEnded(appInst, "有线 HiCar #${current.id}") { appInst.hasAnyProjectionActive() }
         }
         if (!keepConnecting) {
             releaseForeground()

@@ -248,9 +248,9 @@ internal class ProjectionRegistry(private val app: CaroApp) {
             }
         }
         if (enteredProjection) {
-            app.bydAppYield.onProjectionAuthenticated(proto.displayName)
-        } else if (leftProjection && (app.bydAppYieldIfCreated != null || org.caro.receiver.byd.BydAppYieldController.hasPendingRestore(app))) {
-            app.bydAppYield.onProjectionEnded(proto.displayName) { app.hasAnyProjectionActive() }
+            org.caro.receiver.vehicle.VehicleBridge.appYieldAuthenticated(app, proto.displayName)
+        } else if (leftProjection) {
+            org.caro.receiver.vehicle.VehicleBridge.appYieldEnded(app, proto.displayName) { app.hasAnyProjectionActive() }
         }
     }
 

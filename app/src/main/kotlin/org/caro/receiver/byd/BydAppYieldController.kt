@@ -6,35 +6,30 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.edit
-import org.caro.receiver.core.common.adb.AdbClient
 import org.caro.receiver.platform.log.Log
-import org.caro.receiver.settings.AppSettings
+import org.caro.receiver.vehicle.api.AdbChannelResult
+import org.caro.receiver.vehicle.api.VehicleAdbChannel
+import org.caro.receiver.vehicle.api.VehicleAdbConnection
 import org.caro.receiver.wifi.AdbSwitchResult
-import org.caro.receiver.wifi.LocalAdbRunner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.io.BufferedInputStream
 import java.io.IOException
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.security.GeneralSecurityException
-import java.security.KeyPair
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 投屏认证期间自动停用车机高德与全退出路径强还原控制器（HiCar + CarPlay 双协议通用）：
- * - 复用全应用唯一本机网络 ADB RSA 钥匙（[LocalAdbRunner.loadKeys]，`127.0.0.1:5555`）；
+ * - 经底座的本机网络 ADB 通道（`127.0.0.1:5555`，钥匙归底座保管，车型侧不接触）跑命令；
  * - 投屏认证进入时以静默 ADB（`mayAsk = false`）执行 `pm disable-user --user 0 <pkg>`，失败 30 秒退避、绝不阻塞投屏；
  * - 幂等判定：若目标包原本已被车主停用，直接跳过且绝不记入 CarO 停用集合，不破坏车主原始状态；
  * - 强还原闭环：持久化记录 CarO 实际停用的包集合（`disabled_by_caro`），在投屏结束、应用/服务关闭或被划掉、
  *   以及异常闪退/kill-9 后下次启动时自动 `pm enable <pkg>` 还原；
  * - 严禁停用 `com.byd.autovoice`（经 [BydAppYieldPolicy.sanitizePackages] 硬拦截）。
  */
-internal class BydAppYieldController(context: Context) {
+internal class BydAppYieldController(context: Context, private val adb: VehicleAdbChannel) {
 
     data class Status(
         val busy: Boolean = false,
@@ -45,7 +40,7 @@ internal class BydAppYieldController(context: Context) {
     )
 
     private val app = context.applicationContext
-    private val settings = AppSettings(app)
+    private val settings = BydSettings(app)
     private val prefs = app.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
     private val worker = Executors.newSingleThreadExecutor { r ->
         Thread(r, "CarO-BydYield").apply { isDaemon = true }
@@ -89,15 +84,15 @@ internal class BydAppYieldController(context: Context) {
      */
     fun onProjectionAuthenticated(source: String, manual: Boolean = false) {
         worker.execute {
-            Log.i(TAG, "高德触发=$source 开关=${settings.bydYieldAmapDuringProjection} mayAsk=$manual")
-            if (!manual && !settings.bydYieldAmapDuringProjection) {
+            Log.i(TAG, "高德触发=$source 开关=${settings.yieldAmapDuringProjection} mayAsk=$manual")
+            if (!manual && !settings.yieldAmapDuringProjection) {
                 val leftover = readDisabledByCaro()
-                if (leftover.isNotEmpty() && settings.bydRestoreAmapOnProjectionEnd) {
+                if (leftover.isNotEmpty() && settings.restoreAmapOnProjectionEnd) {
                     restorePackagesSilent(leftover, source = "开关已关/$source", ignoreBackoff = true)
                 }
                 return@execute
             }
-            val targets = BydAppYieldPolicy.sanitizePackages(settings.bydYieldPackages)
+            val targets = BydAppYieldPolicy.sanitizePackages(settings.yieldPackages)
             if (targets.isEmpty()) {
                 Log.i(TAG, "投屏认证避让跳过（$source）：有效包名清单为空")
                 return@execute
@@ -162,7 +157,7 @@ internal class BydAppYieldController(context: Context) {
         worker.execute {
             val recorded = readDisabledByCaro()
             if (recorded.isEmpty()) { Log.i(TAG, "无待恢复的高德组件"); return@execute }
-            if (!settings.bydRestoreAmapOnProjectionEnd) {
+            if (!settings.restoreAmapOnProjectionEnd) {
                 Log.i(TAG, "投屏结束保留停用状态（$source）：用户已关闭「投屏结束时恢复高德」")
                 return@execute
             }
@@ -181,10 +176,10 @@ internal class BydAppYieldController(context: Context) {
      */
     fun onAppOrServiceExit(reason: String, anyProjectionActive: () -> Boolean) {
         val pending = readDisabledByCaro()
-        if (pending.isEmpty() || !settings.bydRestoreAmapOnProjectionEnd || anyProjectionActive() ||
+        if (pending.isEmpty() || !settings.restoreAmapOnProjectionEnd || anyProjectionActive() ||
             !exitRestoreInFlight.compareAndSet(false, true)
         ) {
-            Log.i(TAG, "跳过退出恢复 reason=$reason pending=$pending enabled=${settings.bydRestoreAmapOnProjectionEnd} inFlight=${exitRestoreInFlight.get()}")
+            Log.i(TAG, "跳过退出恢复 reason=$reason pending=$pending enabled=${settings.restoreAmapOnProjectionEnd} inFlight=${exitRestoreInFlight.get()}")
             return
         }
         val future = exitWorker.submit {
@@ -214,7 +209,7 @@ internal class BydAppYieldController(context: Context) {
         worker.execute {
             _status.value = _status.value.copy(busy = true, lastMessage = "正在通过本机网络 ADB 检查并恢复车机高德…", lastWarn = false)
             val recordedSnapshot = readDisabledByCaro()
-            val configured = BydAppYieldPolicy.sanitizePackages(settings.bydYieldPackages)
+            val configured = BydAppYieldPolicy.sanitizePackages(settings.yieldPackages)
             val targets = LinkedHashSet<String>().apply {
                 addAll(recordedSnapshot)
                 addAll(configured)
@@ -294,7 +289,7 @@ internal class BydAppYieldController(context: Context) {
         packages: Set<String>,
         source: String,
         ignoreBackoff: Boolean,
-        connectTimeoutMs: Int = LocalAdbRunner.CONNECT_TIMEOUT_MS,
+        connectTimeoutMs: Int = VehicleAdbChannel.DEFAULT_CONNECT_TIMEOUT_MILLIS,
         commandTimeoutMs: Int = COMMAND_TIMEOUT_MS,
     ) {
         val now = SystemClock.elapsedRealtime()
@@ -372,114 +367,43 @@ internal class BydAppYieldController(context: Context) {
         false
     }
 
+    /**
+     * 经底座的本机网络 ADB 通道执行 [block]。钥匙、握手、请求授权与轮询都由底座的通道负责；
+     * 这里只把结果翻译成本控制器用的 [AdbSwitchResult]，并按自己的口径记失败日志。
+     */
     private fun runWithAdb(
         ask: Boolean,
-        connectTimeoutMs: Int = LocalAdbRunner.CONNECT_TIMEOUT_MS,
+        connectTimeoutMs: Int = VehicleAdbChannel.DEFAULT_CONNECT_TIMEOUT_MILLIS,
         commandTimeoutMs: Int = COMMAND_TIMEOUT_MS,
-        block: (AdbClient) -> AdbSwitchResult,
-    ): AdbSwitchResult {
-        val keys = try {
-            LocalAdbRunner.loadKeys(app)
-        } catch (e: GeneralSecurityException) {
-            Log.w(TAG, "读取本机 ADB 钥匙失败：${e.javaClass.simpleName}")
-            return AdbSwitchResult.FAILED
-        } catch (e: IOException) {
-            Log.w(TAG, "读取本机 ADB 钥匙失败：${e.javaClass.simpleName}")
-            return AdbSwitchResult.FAILED
-        }
-        if (!ask) {
-            return once(
-                keys = keys,
-                mayAsk = false,
-                connectTimeoutMs = connectTimeoutMs,
-                handshakeMillis = minOf(LocalAdbRunner.HANDSHAKE_TIMEOUT_MS, commandTimeoutMs),
-                commandTimeoutMs = commandTimeoutMs,
-                block = block,
-            )
-        }
-        val prompt = openSocket(connectTimeoutMs) ?: return AdbSwitchResult.ADB_OFF
-        try {
-            val first = executeOn(prompt, keys, mayAsk = true, handshakeMillis = LocalAdbRunner.OFFER_WAIT_MS, commandTimeoutMs = commandTimeoutMs, block = block)
-            if (first != AdbSwitchResult.NOT_APPROVED) return first
-            Log.i(TAG, "已向车机发起 ADB 授权请求（恢复车机高德），等待车主点击「允许」")
-            val deadline = System.currentTimeMillis() + LocalAdbRunner.APPROVAL_TIMEOUT_MS
-            while (System.currentTimeMillis() < deadline) {
-                try {
-                    Thread.sleep(LocalAdbRunner.APPROVAL_POLL_MS)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return AdbSwitchResult.FAILED
-                }
-                val poll = once(
-                    keys = keys,
-                    mayAsk = false,
-                    connectTimeoutMs = connectTimeoutMs,
-                    handshakeMillis = LocalAdbRunner.HANDSHAKE_TIMEOUT_MS,
-                    commandTimeoutMs = commandTimeoutMs,
-                    block = block,
-                )
-                if (poll != AdbSwitchResult.NOT_APPROVED) return poll
-            }
-            return AdbSwitchResult.NOT_APPROVED
-        } finally {
-            runCatching { prompt.close() }
-        }
-    }
-
-    private fun once(
-        keys: KeyPair,
-        mayAsk: Boolean,
-        connectTimeoutMs: Int,
-        handshakeMillis: Int,
-        commandTimeoutMs: Int,
-        block: (AdbClient) -> AdbSwitchResult,
-    ): AdbSwitchResult {
-        val socket = openSocket(connectTimeoutMs) ?: return AdbSwitchResult.ADB_OFF
-        return socket.use { executeOn(it, keys, mayAsk, handshakeMillis, commandTimeoutMs, block) }
-    }
-
-    private fun executeOn(
-        socket: Socket,
-        keys: KeyPair,
-        mayAsk: Boolean,
-        handshakeMillis: Int,
-        commandTimeoutMs: Int,
-        block: (AdbClient) -> AdbSwitchResult,
+        block: (VehicleAdbConnection) -> AdbSwitchResult,
     ): AdbSwitchResult = try {
-        socket.tcpNoDelay = true
-        socket.soTimeout = handshakeMillis
-        val client = AdbClient(
-            BufferedInputStream(socket.getInputStream()),
-            socket.getOutputStream(),
-            keys,
-            LocalAdbRunner.KEY_COMMENT,
-        )
-        when (client.connect(mayAsk = mayAsk)) {
-            AdbClient.Access.READY -> {
-                socket.soTimeout = commandTimeoutMs
-                block(client)
-            }
-            AdbClient.Access.NOT_APPROVED -> AdbSwitchResult.NOT_APPROVED
-            AdbClient.Access.TLS_ONLY -> AdbSwitchResult.TLS_ONLY
-            AdbClient.Access.FAILED -> AdbSwitchResult.FAILED
+        val result = adb.run(
+            ask = ask,
+            connectTimeoutMillis = connectTimeoutMs,
+            // 静默通道等握手最多与命令同寿（退出兜底那条通道只给 1.5 秒）；请求授权的轮询照常等满。
+            handshakeTimeoutMillis = if (ask) {
+                VehicleAdbChannel.DEFAULT_HANDSHAKE_TIMEOUT_MILLIS
+            } else {
+                minOf(VehicleAdbChannel.DEFAULT_HANDSHAKE_TIMEOUT_MILLIS, commandTimeoutMs)
+            },
+            commandTimeoutMillis = commandTimeoutMs,
+            onAuthorizationRequested = {
+                Log.i(TAG, "已向车机发起 ADB 授权请求（恢复车机高德），等待车主点击「允许」")
+            },
+        ) { connection -> block(connection) }
+        when (result) {
+            is AdbChannelResult.Ok -> result.value
+            AdbChannelResult.AdbOff -> AdbSwitchResult.ADB_OFF
+            AdbChannelResult.NotApproved -> AdbSwitchResult.NOT_APPROVED
+            AdbChannelResult.TlsOnly -> AdbSwitchResult.TLS_ONLY
+            is AdbChannelResult.Failed -> AdbSwitchResult.FAILED
         }
     } catch (e: IOException) {
         Log.w(TAG, "执行本机网络 ADB 避让命令失败：${e.javaClass.simpleName}：${e.message}")
         AdbSwitchResult.FAILED
-    }
-
-    private fun openSocket(connectTimeoutMs: Int = LocalAdbRunner.CONNECT_TIMEOUT_MS): Socket? {
-        val socket = Socket()
-        return try {
-            socket.connect(
-                InetSocketAddress(InetAddress.getByName(LocalAdbRunner.LOCALHOST), LocalAdbRunner.PORT),
-                connectTimeoutMs,
-            )
-            socket
-        } catch (_: IOException) {
-            runCatching { socket.close() }
-            null
-        }
+    } catch (e: GeneralSecurityException) {
+        Log.w(TAG, "读取本机 ADB 钥匙失败：${(e.cause ?: e).javaClass.simpleName}")
+        AdbSwitchResult.FAILED
     }
 
     companion object {
@@ -494,7 +418,7 @@ internal class BydAppYieldController(context: Context) {
         /** 无需实例化控制器（不创建后台线程池）即可判断车机是否安装了目标避让包。 */
         fun isAnyTargetInstalled(context: Context): Boolean {
             val app = context.applicationContext
-            val packages = BydAppYieldPolicy.sanitizePackages(AppSettings(app).bydYieldPackages)
+            val packages = BydAppYieldPolicy.sanitizePackages(BydSettings(app).yieldPackages)
             val pm = app.packageManager
             return packages.any { pkg ->
                 try {

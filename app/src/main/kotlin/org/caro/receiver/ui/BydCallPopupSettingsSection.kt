@@ -19,9 +19,16 @@ import org.caro.receiver.CaroApp
 import org.caro.receiver.R
 import org.caro.receiver.byd.BydCallPopupController
 import org.caro.receiver.byd.BydClusterSongController
+import org.caro.receiver.byd.BydVehicle
+import org.caro.receiver.byd.BydVehicleOutputs
 import org.caro.receiver.settings.AppSettings
+import org.caro.receiver.vehicle.VehicleRuntime
 import org.caro.receiver.update.AppUpdater
 import org.caro.receiver.wifi.AdbSwitchResult
+
+/** 当前车型的比亚迪车辆输出（仍留在这批界面里的比亚迪设置页用）；非比亚迪车型返回 null。 */
+private fun bydOutputs(context: android.content.Context): BydVehicleOutputs? =
+    ((VehicleRuntime.current(context) as? BydVehicle)?.outputs as? BydVehicleOutputs)
 
 /**
  * 比亚迪车机原生来电浮窗屏蔽开关（HiCar + CarPlay 通用；比亚迪车机默认开启）。
@@ -31,14 +38,15 @@ import org.caro.receiver.wifi.AdbSwitchResult
 internal fun BydCallPopupSetting(settings: AppSettings) {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
+    val outputs = remember(context) { bydOutputs(context) } ?: return
     val visible = remember(context) {
-        AppUpdater.isBydHeadUnit(context) || app.bydCallPopup.isDeviceCandidate()
+        AppUpdater.isBydHeadUnit(context) || outputs.callPopup.isDeviceCandidate()
     }
     if (!visible) return
 
     var enabled by remember(settings) { mutableStateOf(settings.hideBydCallPopup) }
     var confirming by remember { mutableStateOf(false) }
-    val status by app.bydCallPopup.status.collectAsState()
+    val status by outputs.callPopup.status.collectAsState()
     val note = when (status.phase) {
         BydCallPopupController.Phase.CHECKING -> R.string.settings_adb_checking
         BydCallPopupController.Phase.HIDDEN -> R.string.settings_byd_call_popup_hidden
@@ -69,7 +77,7 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
         } else {
             enabled = false
             settings.hideBydCallPopup = false
-            app.bydCallPopup.onSettingChanged(false)
+            outputs.callPopup.onSettingChanged(false)
         }
     }
 
@@ -82,8 +90,8 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
                 confirming = false
                 enabled = true
                 settings.hideBydCallPopup = true
-                app.bydCallPopup.onSettingChanged(true)
-                app.bydCallPopup.check()
+                outputs.callPopup.onSettingChanged(true)
+                outputs.callPopup.check()
             },
         )
     }
@@ -100,14 +108,15 @@ internal fun BydClusterSongSetting(
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
+    val outputs = remember(context) { bydOutputs(context) } ?: return
     val visible = remember(context) {
-        AppUpdater.isBydHeadUnit(context) || app.bydCallPopup.isDeviceCandidate()
+        AppUpdater.isBydHeadUnit(context) || outputs.callPopup.isDeviceCandidate()
     }
     if (!visible) return
 
     var enabled by remember(settings) { mutableStateOf(settings.bydClusterSong) }
     var confirming by remember { mutableStateOf(false) }
-    val status by app.bydClusterSong.status.collectAsState()
+    val status by outputs.clusterSongController.status.collectAsState()
     val note = when (status.phase) {
         BydClusterSongController.Phase.CHECKING -> R.string.settings_adb_checking
         BydClusterSongController.Phase.IDLE -> if (!enabled) null else when (status.last) {
@@ -137,8 +146,7 @@ internal fun BydClusterSongSetting(
         } else {
             enabled = false
             settings.bydClusterSong = false
-            app.bydClusterSong.onSettingChanged(false)
-            app.projectionRegistryIfCreated?.setExtensionFeatureToggle("carplay", "byd_cluster_song", false)
+            outputs.clusterSongController.onSettingChanged(false)
         }
     }
 
@@ -153,9 +161,8 @@ internal fun BydClusterSongSetting(
                 confirming = false
                 enabled = true
                 settings.bydClusterSong = true
-                app.bydClusterSong.onSettingChanged(true)
-                app.bydClusterSong.check()
-                app.projectionRegistryIfCreated?.setExtensionFeatureToggle("carplay", "byd_cluster_song", true)
+                outputs.clusterSongController.onSettingChanged(true)
+                outputs.clusterSongController.check()
             },
         )
     }
@@ -170,16 +177,17 @@ internal fun BydClusterSongSetting(
 internal fun BydAmapYieldSwitches(settings: AppSettings) {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
+    val outputs = remember(context) { bydOutputs(context) } ?: return
     val visible = remember(context) {
         AppUpdater.isBydHeadUnit(context) ||
-            app.bydCallPopup.isDeviceCandidate() ||
-            app.bydAppYield.isAnyTargetInstalled()
+            outputs.callPopup.isDeviceCandidate() ||
+            outputs.appYieldController.isAnyTargetInstalled()
     }
     if (!visible) return
 
     var yieldEnabled by remember(settings) { mutableStateOf(settings.bydYieldAmapDuringProjection) }
     var restoreEnabled by remember(settings) { mutableStateOf(settings.bydRestoreAmapOnProjectionEnd) }
-    val status by app.bydAppYield.status.collectAsState()
+    val status by outputs.appYieldController.status.collectAsState()
 
     val statusNote = when {
         !status.lastMessage.isNullOrBlank() -> status.lastMessage
@@ -200,9 +208,9 @@ internal fun BydAmapYieldSwitches(settings: AppSettings) {
     ) { checked ->
         yieldEnabled = checked
         settings.bydYieldAmapDuringProjection = checked
-        if (checked && app.hasAnyProjectionActive()) app.bydAppYield.onProjectionAuthenticated("投屏中开启开关")
+        if (checked && app.hasAnyProjectionActive()) outputs.appYieldController.onProjectionAuthenticated("投屏中开启开关")
         if (!checked && status.disabledByCaro.isNotEmpty()) {
-            app.bydAppYield.onProjectionEnded("关闭停用高德开关") { false }
+            outputs.appYieldController.onProjectionEnded("关闭停用高德开关") { false }
         }
     }
 
@@ -226,13 +234,14 @@ internal fun BydAmapYieldSwitches(settings: AppSettings) {
 internal fun BydAmapManualActions(settings: AppSettings) {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
+    val outputs = remember(context) { bydOutputs(context) } ?: return
     val visible = remember(context) {
         AppUpdater.isBydHeadUnit(context) ||
-            app.bydCallPopup.isDeviceCandidate() ||
-            app.bydAppYield.isAnyTargetInstalled()
+            outputs.callPopup.isDeviceCandidate() ||
+            outputs.appYieldController.isAnyTargetInstalled()
     }
     if (!visible) return
-    val status by app.bydAppYield.status.collectAsState()
+    val status by outputs.appYieldController.status.collectAsState()
 
     GroupRow {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -251,7 +260,7 @@ internal fun BydAmapManualActions(settings: AppSettings) {
                 },
                 kind = ActionKind.NORMAL,
                 enabled = !status.busy,
-                onClick = { app.bydAppYield.onProjectionAuthenticated("手动停用", manual = true) },
+                onClick = { outputs.appYieldController.onProjectionAuthenticated("手动停用", manual = true) },
             )
         }
     }
@@ -272,7 +281,7 @@ internal fun BydAmapManualActions(settings: AppSettings) {
                 },
                 kind = ActionKind.NORMAL,
                 enabled = !status.busy,
-                onClick = { app.bydAppYield.restoreNow() },
+                onClick = { outputs.appYieldController.restoreNow() },
             )
         }
     }

@@ -7,14 +7,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import org.caro.receiver.CaroApp
 import org.caro.receiver.input.CaroWheelKeyService
 import org.caro.receiver.startup.BootStart
 import org.caro.receiver.vehicle.api.AccessibilityBindState
 import org.caro.receiver.vehicle.api.AccessibilityKeepAlive
 import org.caro.receiver.vehicle.api.AccessibilityReport
 import org.caro.receiver.vehicle.api.AppYieldOutput
-import org.caro.receiver.wifi.AdbSwitchResult
 import org.caro.receiver.vehicle.api.CallPopupShield
 import org.caro.receiver.vehicle.api.ClusterSongOutput
 import org.caro.receiver.vehicle.api.MediaCard
@@ -33,14 +31,14 @@ import org.caro.receiver.vehicle.api.VehicleOutputs
 import org.caro.receiver.vehicle.api.VehicleProvider
 import org.caro.receiver.vehicle.api.VehicleSetting
 import org.caro.receiver.vehicle.api.VehicleSignals
-import org.caro.receiver.vehicle.api.VehicleSignalsSnapshot
 import org.caro.receiver.vehicle.api.VehicleWheelKeys
 import org.caro.receiver.vehicle.api.VendorKeyBroadcast
 import org.caro.receiver.vehicle.api.VendorWheelKeys
+import org.caro.receiver.wifi.AdbSwitchResult
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
- * 比亚迪 DiLink 车型适配入口。指纹判定与 [org.caro.receiver.update.AppUpdater.isBydHeadUnit] 同一套规则：
+ * 比亚迪 DiLink 车型适配入口。指纹判定与既有的 isBydHeadUnit 同一套规则：
  * 厂商 / 品牌 / 型号 / 产品名里带 `byd` 或 `dilink`，或者本机能解析到比亚迪的「后台启动管理」入口。
  */
 internal object BydVehicleProvider : VehicleProvider {
@@ -67,7 +65,6 @@ internal object BydVehicleProvider : VehicleProvider {
 /** 比亚迪 DiLink 的车型适配实例：八组能力全部转发到既有的比亚迪实现，行为不变。 */
 internal class BydVehicle(private val host: VehicleHost) : Vehicle {
     private val context: Context get() = host.applicationContext as Context
-    private val app: CaroApp get() = context.applicationContext as CaroApp
 
     override val identity: VehicleIdentity = object : VehicleIdentity {
         override val id: String = BydVehicleProvider.id
@@ -76,13 +73,7 @@ internal class BydVehicle(private val host: VehicleHost) : Vehicle {
         /** 只有指纹命中或被设置手动选中才会创建本车型，所以恒为 true。 */
         override val detected: Boolean = true
 
-        /** 来电浮窗屏蔽与仪表歌名在比亚迪车机上默认开（与既有默认值一致）；其余两项沿用偏好默认。 */
-        override fun defaultOf(setting: VehicleSetting): Boolean? = when (setting) {
-            VehicleSetting.HIDE_CALL_POPUP -> true
-            VehicleSetting.CLUSTER_SONG -> true
-            VehicleSetting.YIELD_NAV_APP_DURING_PROJECTION -> null
-            VehicleSetting.RESTORE_NAV_APP_ON_PROJECTION_END -> null
-        }
+        override fun defaultOf(setting: VehicleSetting): Boolean? = BydVehicleDefaults.of(setting)
     }
 
     override val display: VehicleDisplay = BydVehicleDisplay
@@ -91,13 +82,19 @@ internal class BydVehicle(private val host: VehicleHost) : Vehicle {
 
     override val accessibility: AccessibilityKeepAlive by lazy { BydAccessibilityKeepAlive(context) }
 
-    override val signals: VehicleSignals = BydVehicleSignals
+    override val signals: VehicleSignals by lazy { BydGearSignals(context) }
 
-    override val outputs: VehicleOutputs by lazy { BydVehicleOutputs(context) }
+    private val outputsLazy = lazy { BydVehicleOutputs(context, host) }
+
+    override val outputs: VehicleOutputs get() = outputsLazy.value
 
     override val lifecycle: VehicleLifecycle by lazy { BydVehicleLifecycle(context) }
 
     override val network: VehicleNetwork = BydVehicleNetwork
+
+    /** 车辆输出（输出对象还没建过时为 null）：给仍留在底座里的比亚迪设置页直接用。 */
+    internal val outputsIfCreated: BydVehicleOutputs?
+        get() = outputsLazy.takeIf { it.isInitialized() }?.value
 }
 
 /** 第 2 组：镜像小窗沿用原厂几何常量；安全区与 DPI 没有比亚迪专属规则，走通用算法。 */
@@ -238,87 +235,125 @@ private class BydAccessibilityKeepAlive(private val context: Context) : Accessib
         AccessibilityReport(atMillis, source, manual, healed, message)
 }
 
-/**
- * 第 5 组：车辆信号。比亚迪的档位探针目前还和 HiCar 506 上报同在一个类里，
- * 抽出之前这里如实报「读不到」：档位未知、其余信号未知，不编造。
- */
-private object BydVehicleSignals : VehicleSignals {
-    override val available: Boolean = false
-
-    override fun snapshot(): VehicleSignalsSnapshot = VehicleSignalsSnapshot()
-
-    override fun subscribe(listener: (VehicleSignalsSnapshot) -> Unit): () -> Unit {
-        listener(VehicleSignalsSnapshot())
-        return {}
-    }
-}
-
 private const val CALL_POPUP_UNSUPPORTED_REASON = "车机没有原车电话应用，或系统低于 Android 10"
 
-/** 第 6 组：车辆输出，转发到既有的三个控制器。 */
-private class BydVehicleOutputs(private val context: Context) : VehicleOutputs {
-    private val app: CaroApp get() = context.applicationContext as CaroApp
+/**
+ * 第 6 组：车辆输出。三个控制器由车型适配自己持有（底座不再直接持有比亚迪实例），
+ * 仍是第一次用到才创建，不为一次收尾凭空建出后台线程。
+ */
+internal class BydVehicleOutputs(private val context: Context, host: VehicleHost) : VehicleOutputs {
+    private val adb = host.adb
+
+    /** 底座登记的「虚拟调制解调器通道通不通」查询；控制器建出来时交给它，没登记一律当不通。 */
+    @Volatile
+    private var callLinkModeQuery: () -> Boolean = { false }
+
+    private val callPopupLazy = lazy { BydCallPopupController(context, adb).also { it.setCallLinkModeQuery { callLinkModeQuery() } } }
+    private val clusterSongLazy = lazy { BydClusterSongController(context, adb, host) }
+    private val appYieldLazy = lazy { BydAppYieldController(context, adb) }
+
+    internal val callPopup: BydCallPopupController by callPopupLazy
+    internal val clusterSongController: BydClusterSongController by clusterSongLazy
+    internal val appYieldController: BydAppYieldController by appYieldLazy
+
+    internal fun callPopupIfCreated(): BydCallPopupController? = callPopupLazy.takeIf { it.isInitialized() }?.value
+    internal fun clusterSongIfCreated(): BydClusterSongController? = clusterSongLazy.takeIf { it.isInitialized() }?.value
+    internal fun appYieldIfCreated(): BydAppYieldController? = appYieldLazy.takeIf { it.isInitialized() }?.value
+
+    /** 控制器已经建了、或磁盘上留着待恢复记号时才需要碰应用让位，避免无谓创建 ADB 后台线程。 */
+    private fun appYieldCreatedOrPending(): Boolean =
+        appYieldIfCreated() != null || BydAppYieldController.hasPendingRestore(context)
 
     override val clusterSong: ClusterSongOutput = object : ClusterSongOutput {
-        override fun show(card: MediaCard?): OutputResult {
-            if (card == null) {
-                // 清空只在控制器已经建了时才做，不为一次收尾凭空建出后台线程。
-                app.bydClusterSongIfCreated?.clear()
-            } else {
-                app.bydClusterSong.onMetadata(card.title, card.artist, card.playing, card.positionSec, card.durationSec)
-            }
+        override fun show(card: MediaCard): OutputResult {
+            clusterSongController.onMetadata(card.title, card.artist, card.playing, card.positionSec, card.durationSec)
+            return OutputResult.Accepted
+        }
+
+        override fun clear(): OutputResult {
+            clusterSongIfCreated()?.clear()
             return OutputResult.Accepted
         }
     }
 
     override val callPopupShield: CallPopupShield = object : CallPopupShield {
+        override val available: Boolean get() = BydCallPopupController.isDeviceCandidate(context)
+
+        override fun setCallLinkModeQuery(query: () -> Boolean) {
+            callLinkModeQuery = query
+            callPopupIfCreated()?.setCallLinkModeQuery { callLinkModeQuery() }
+        }
+
         override fun acquire(owner: Any, stillProjecting: () -> Boolean): OutputResult {
-            val controller = app.bydCallPopup
-            // 车机没有原车电话应用或系统太低时如实报不支持（下面的 update 在这种车机上本来也不动作）。
-            if (!controller.isDeviceCandidate()) return OutputResult.Unsupported(CALL_POPUP_UNSUPPORTED_REASON)
-            controller.update(owner, foregroundProjecting = true, stillProjecting = stillProjecting)
+            // 车机没有原车电话应用或系统太低时如实报不支持（控制器在这种车机上本来也不动作）。
+            if (!available) return OutputResult.Unsupported(CALL_POPUP_UNSUPPORTED_REASON)
+            // 开关关着时不为一次前台投屏凭空创建控制器；若之前建过，按脱离前台释放（与原调用方口径一致）。
+            if (!BydSettings(context).hideCallPopup) {
+                callPopupIfCreated()?.update(owner, foregroundProjecting = false, stillProjecting = { false })
+                return OutputResult.Accepted
+            }
+            callPopup.update(owner, foregroundProjecting = true, stillProjecting = stillProjecting)
             return OutputResult.Accepted
         }
 
         override fun release(owner: Any) {
-            app.bydCallPopupIfCreated?.update(owner, foregroundProjecting = false, stillProjecting = { false })
+            callPopupIfCreated()?.update(owner, foregroundProjecting = false, stillProjecting = { false })
         }
 
         override val leased: Boolean
-            get() = app.bydCallPopupIfCreated?.status?.value?.phase == BydCallPopupController.Phase.HIDDEN
+            get() = callPopupIfCreated()?.status?.value?.phase == BydCallPopupController.Phase.HIDDEN
+
+        override fun onCallLinkChanged(sessionOwner: Any, active: Boolean, phoneAddress: String?) {
+            // 与原行为一致：开始通话要建控制器，收尾时只在控制器已建过才碰它，不为一次收尾凭空建后台线程。
+            if (active) {
+                callPopup.onCallLinkChanged(sessionOwner, active, phoneAddress)
+            } else {
+                callPopupIfCreated()?.onCallLinkChanged(sessionOwner, active, phoneAddress)
+            }
+        }
+
+        override fun onCallLinkModeChanged(virtualModem: Boolean) {
+            // 控制器还没建时不为一次规范页的插拔把它建出来。
+            callPopupIfCreated()?.onCallLinkModeChanged(virtualModem)
+        }
+
+        override fun onCallStateChanged(active: Boolean, reason: String, urgent: Boolean) {
+            if (active) {
+                callPopup.onCallStateChanged(true, reason, urgent)
+            } else {
+                callPopupIfCreated()?.onCallStateChanged(false, reason, urgent)
+            }
+        }
     }
 
     override val appYield: AppYieldOutput = object : AppYieldOutput {
-        private val app: CaroApp get() = context.applicationContext as CaroApp
-
         override val hasPendingRestore: Boolean
             get() = BydAppYieldController.hasPendingRestore(context)
 
-        /** 控制器已经建了、或磁盘上留着待恢复记号时才需要碰它，避免无谓创建 ADB 后台线程。 */
-        private fun createdOrPending(): Boolean =
-            app.bydAppYieldIfCreated != null || BydAppYieldController.hasPendingRestore(context)
+        override val isAnyTargetInstalled: Boolean
+            get() = BydAppYieldController.isAnyTargetInstalled(context)
 
         override fun onProjectionAuthenticated(source: String, manual: Boolean) {
-            app.bydAppYield.onProjectionAuthenticated(source, manual)
+            appYieldController.onProjectionAuthenticated(source, manual)
         }
 
         override fun onProjectionEnded(source: String, anyProjectionActive: () -> Boolean) {
-            if (!createdOrPending()) return
-            app.bydAppYield.onProjectionEnded(source, anyProjectionActive)
+            if (!appYieldCreatedOrPending()) return
+            appYieldController.onProjectionEnded(source, anyProjectionActive)
         }
 
         override fun onAppOrServiceExit(reason: String, anyProjectionActive: () -> Boolean) {
-            if (!createdOrPending()) return
-            app.bydAppYield.onAppOrServiceExit(reason, anyProjectionActive)
+            if (!appYieldCreatedOrPending()) return
+            appYieldController.onAppOrServiceExit(reason, anyProjectionActive)
         }
 
         override fun restoreNow(onComplete: (OutputResult) -> Unit) {
-            app.bydAppYield.restoreNow { access, detail -> onComplete(access.toOutputResult(detail)) }
+            appYieldController.restoreNow { access, detail -> onComplete(access.toOutputResult(detail)) }
         }
 
         override fun recoverOnStartup(reason: String) {
-            if (!createdOrPending()) return
-            app.bydAppYield.recoverOnStartup(reason)
+            if (!appYieldCreatedOrPending()) return
+            appYieldController.recoverOnStartup(reason)
         }
     }
 }

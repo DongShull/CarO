@@ -60,6 +60,12 @@ interface VehicleHost {
 
     /** 车型适配要记日志时写入的通道（tag 与内容原样交给底座的日志系统，脱敏跟着诊断页开关走）。 */
     val log: VehicleLog
+
+    /**
+     * 车型联动开关变了（车型自己的设置页改的）。底座负责把变化同步给各协议：
+     * 例如「仪表歌名」变了要更新协议会话参数与扩展协议的同名开关。车型侧不直接碰任何协议。
+     */
+    fun onVehicleSettingChanged(setting: VehicleSetting)
 }
 
 /** 底座日志通道（`tag` 不许带任何密钥或个人信息，内容由底座统一脱敏）。 */
@@ -67,8 +73,32 @@ fun interface VehicleLog {
     fun i(tag: String, message: String)
 }
 
-/** 一条已经握手认证好的本机 ADB shell 通道。 */
-interface VehicleAdbShell {
+/** ADB 握手结果。 */
+enum class AdbHandshake {
+    /** 车机认这把钥匙，可以跑命令。 */
+    READY,
+
+    /** 车机不认这把钥匙：没请求授权，或者车主没点「允许」。 */
+    NOT_APPROVED,
+
+    /** 车机只接受加密的「无线调试」，不支持。 */
+    TLS_ONLY,
+
+    /** 对端不按协议回、连接断了。 */
+    FAILED,
+}
+
+/**
+ * 一条到车机本机网络 ADB 的连接（底座出钥匙并完成握手，车型侧看不到钥匙）。
+ * 用完必须 [close]；连接与握手出故障时 [connect]、[shell] 会抛 `java.io.IOException`。
+ */
+interface VehicleAdbConnection {
+    /**
+     * 握手。[mayAsk] 为 true 时车机不认钥匙就弹出「允许调试吗」；[handshakeTimeoutMillis] 是等握手的读超时，
+     * 握手成功后把读超时换成 [commandTimeoutMillis] 给后面的命令用。
+     */
+    fun connect(mayAsk: Boolean, handshakeTimeoutMillis: Int, commandTimeoutMillis: Int): AdbHandshake
+
     /** 跑一条 shell 命令，返回全部输出（阻塞，直到命令结束）。 */
     fun shell(command: String): String
 
@@ -77,11 +107,14 @@ interface VehicleAdbShell {
      * 命令结束或连接断开才返回。
      */
     fun stream(command: String, onOutput: (String) -> Unit)
+
+    /** 关闭连接；正在进行的握手或命令会立刻以失败结束。 */
+    fun close()
 }
 
-/** 申请 ADB 通道的结果。 */
+/** 申请 ADB 通道的结果（握手没成的几种）。钥匙读不了、命令执行中断线等异常不在这里，照常抛给调用方。 */
 sealed class AdbChannelResult<out T> {
-    /** 拿到通道并执行完了，[value] 是通道里的返回值。 */
+    /** 握手成功并且执行完了，[value] 是通道里的返回值。 */
     data class Ok<T>(val value: T) : AdbChannelResult<T>()
 
     /** 车机本机的网络 ADB 没开（端口连不上）。 */
@@ -93,17 +126,103 @@ sealed class AdbChannelResult<out T> {
     /** 车机只接受加密的「无线调试」，不支持。 */
     object TlsOnly : AdbChannelResult<Nothing>()
 
-    /** 其他失败（超时、握手出错、执行异常）。 */
+    /** 握手失败（对端不按协议回、超时）。 */
     data class Failed(val reason: String? = null) : AdbChannelResult<Nothing>()
 }
 
-/** 本机网络 ADB 通道（底座服务）：车型适配经它以 shell 身份跑命令，不接触 ADB 钥匙。 */
+/**
+ * 本机网络 ADB 通道（底座服务）：钥匙归底座保管，车型适配经它以 shell 身份跑命令，不接触 ADB 钥匙。
+ * 底座只需要实现 [open]；[run]（含请求授权与轮询）是这里写好的通用流程，各车型不用各写一遍。
+ */
 interface VehicleAdbChannel {
+    /** 开一条连接（还没握手）。车机本机的网络 ADB 没开时返回 `null`；钥匙读不了等异常照常抛。 */
+    fun open(connectTimeoutMillis: Int = DEFAULT_CONNECT_TIMEOUT_MILLIS): VehicleAdbConnection?
+
     /**
-     * 在一条已认证的通道上执行 [block]。[ask] 为 true 时车机不认本应用的钥匙就弹「允许调试吗」等车主点；
-     * 为 false 时绝不弹框（后台一律用 false）。
+     * 在一条已认证的通道上执行 [block]，这是车型侧跑 ADB 命令的统一入口。
+     *
+     * [ask] 为 false：连一次、只用签名试，车机不认就返回 [AdbChannelResult.NotApproved]，绝不弹框。
+     * [ask] 为 true：车机不认钥匙就请车机弹「允许调试吗」（先回调 [onAuthorizationRequested]，由调用方按自己的口径记日志），
+     * 然后每 [approvalPollMillis] 另开一条连接试一次，直到车主点了允许或等满 [approvalTimeoutMillis]。
+     * 原来那条连接一直留到最后才关（有的车机点了允许之后原来那条一直不放行，所以要重新连才认）。
+     *
+     * 执行中抛出的异常（钥匙读不了、命令断线、[block] 自己抛的）原样抛给调用方。
      */
-    fun <T> run(ask: Boolean, block: (VehicleAdbShell) -> T): AdbChannelResult<T>
+    fun <T> run(
+        ask: Boolean,
+        connectTimeoutMillis: Int = DEFAULT_CONNECT_TIMEOUT_MILLIS,
+        handshakeTimeoutMillis: Int = DEFAULT_HANDSHAKE_TIMEOUT_MILLIS,
+        commandTimeoutMillis: Int = DEFAULT_COMMAND_TIMEOUT_MILLIS,
+        approvalTimeoutMillis: Long = DEFAULT_APPROVAL_TIMEOUT_MILLIS,
+        approvalPollMillis: Long = DEFAULT_APPROVAL_POLL_MILLIS,
+        onAuthorizationRequested: () -> Unit = {},
+        block: (VehicleAdbConnection) -> T,
+    ): AdbChannelResult<T> {
+        if (!ask) {
+            val connection = open(connectTimeoutMillis) ?: return AdbChannelResult.AdbOff
+            return try {
+                attempt(connection, mayAsk = false, handshakeTimeoutMillis, commandTimeoutMillis, block)
+            } finally {
+                connection.close()
+            }
+        }
+        val prompt = open(connectTimeoutMillis) ?: return AdbChannelResult.AdbOff
+        try {
+            val first = attempt(prompt, mayAsk = true, DEFAULT_OFFER_WAIT_MILLIS, commandTimeoutMillis, block)
+            if (first !is AdbChannelResult.NotApproved) return first
+            onAuthorizationRequested()
+            val deadline = System.currentTimeMillis() + approvalTimeoutMillis
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(approvalPollMillis)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return AdbChannelResult.Failed()
+                }
+                val connection = open(connectTimeoutMillis) ?: return AdbChannelResult.AdbOff
+                val poll = try {
+                    attempt(connection, mayAsk = false, handshakeTimeoutMillis, commandTimeoutMillis, block)
+                } finally {
+                    connection.close()
+                }
+                if (poll !is AdbChannelResult.NotApproved) return poll
+            }
+            return AdbChannelResult.NotApproved
+        } finally {
+            prompt.close()
+        }
+    }
+
+    private fun <T> attempt(
+        connection: VehicleAdbConnection,
+        mayAsk: Boolean,
+        handshakeTimeoutMillis: Int,
+        commandTimeoutMillis: Int,
+        block: (VehicleAdbConnection) -> T,
+    ): AdbChannelResult<T> = when (connection.connect(mayAsk, handshakeTimeoutMillis, commandTimeoutMillis)) {
+        AdbHandshake.READY -> AdbChannelResult.Ok(block(connection))
+        AdbHandshake.NOT_APPROVED -> AdbChannelResult.NotApproved
+        AdbHandshake.TLS_ONLY -> AdbChannelResult.TlsOnly
+        AdbHandshake.FAILED -> AdbChannelResult.Failed()
+    }
+
+    companion object {
+        /** 连接车机 5555 端口的超时。 */
+        const val DEFAULT_CONNECT_TIMEOUT_MILLIS = 2_000
+
+        /** 等握手完成的读超时。 */
+        const val DEFAULT_HANDSHAKE_TIMEOUT_MILLIS = 8_000
+
+        /** 请求授权时，发出公钥后在原连接上等这么久（车机已经认这把钥匙时用得上）。 */
+        const val DEFAULT_OFFER_WAIT_MILLIS = 3_000
+
+        /** 等车主在车机上点「允许」的最长时间，以及每隔多久重新连一次看认不认。 */
+        const val DEFAULT_APPROVAL_TIMEOUT_MILLIS = 60_000L
+        const val DEFAULT_APPROVAL_POLL_MILLIS = 2_000L
+
+        /** 握手成功后跑命令的读超时。 */
+        const val DEFAULT_COMMAND_TIMEOUT_MILLIS = 20_000
+    }
 }
 
 /** 车型的可插拔入口：由 `vehicles/<车型>` 模块实现，底座在运行时按指纹或设置挑选。 */

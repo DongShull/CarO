@@ -481,7 +481,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         activityForeground = false
-        (application as CaroApp).bydCallPopupIfCreated?.update(this, foregroundProjecting = false) { false }
+        org.caro.receiver.vehicle.VehicleBridge.releaseCallPopupShield(application, this)
         org.caro.receiver.diagnostics.LogRecorder.syncArchiveNowAsync()
         unregisterReceiver(themeClockReceiver)
         unregisterReceiver(usbAttached)
@@ -779,8 +779,8 @@ private fun AppRoot(
     LaunchedEffect(activityForeground, anyConnected, screen) {
         val app = context.applicationContext as CaroApp
         val wantHide = activityForeground && anyConnected && screen != Screen.SETTINGS
-        if (wantHide && settings.hideBydCallPopup) {
-            app.bydCallPopup.update(context, foregroundProjecting = true) {
+        if (wantHide) {
+            org.caro.receiver.vehicle.VehicleBridge.acquireCallPopupShield(app, context) {
                 activityForeground && (
                     isAnyProjectionActive() ||
                         controller.fusionWindow.value != null ||
@@ -788,7 +788,7 @@ private fun AppRoot(
                     )
             }
         } else {
-            app.bydCallPopupIfCreated?.update(context, foregroundProjecting = false) { false }
+            org.caro.receiver.vehicle.VehicleBridge.releaseCallPopupShield(app, context)
         }
     }
     var previousScreen by remember { mutableStateOf(screen) }

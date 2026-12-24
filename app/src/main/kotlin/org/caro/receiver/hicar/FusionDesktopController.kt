@@ -10,7 +10,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
-import org.caro.receiver.byd.ParkingReading
 
 /** 融合桌面真实下发的单个应用条目（仅来自实车解密 528 报文，绝不伪造静态条目）。 */
 internal data class FusionAppItem(
@@ -263,7 +262,7 @@ internal data class FusionPresentation(
     val drivingMode: Int? = null,
 ) {
     val isDrivingRestricted: Boolean
-        get() = drivingRestrictionEnabled && drivingMode == ParkingReading.DRIVING
+        get() = drivingRestrictionEnabled && drivingMode == HiCarDrivingMode.DRIVING
 }
 
 /**
@@ -1494,7 +1493,7 @@ internal class FusionDesktopController(
         latestDrivingMode = drivingMode
         latest506Plugged = enabled506
         update { cur ->
-            val restricted = enabled506 && drivingMode == ParkingReading.DRIVING
+            val restricted = enabled506 && drivingMode == HiCarDrivingMode.DRIVING
             val clearParkNotice = !restricted && cur.launchNotice == PARK_ONLY_NOTICE
             cur.copy(
                 drivingRestrictionEnabled = enabled506,

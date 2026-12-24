@@ -13,9 +13,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
-import org.caro.receiver.byd.BydAppYieldController
-import org.caro.receiver.byd.BydCallPopupController
-import org.caro.receiver.byd.BydClusterSongController
 import org.caro.receiver.hicar.MirrorOverlayWindow
 import org.caro.receiver.connection.ConnectionController
 import org.caro.receiver.connection.DeviceInfo
@@ -108,9 +105,6 @@ class CaroApp : Application() {
     private val scanPauseLazy = lazy { createScanPause(this) }
     private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
     private val hostHotspotProvisionerLazy = lazy { HostHotspotProvisioner(this) }
-    private val bydCallPopupLazy = lazy { BydCallPopupController(this) }
-    private val bydClusterSongLazy = lazy { BydClusterSongController(this) }
-    private val bydAppYieldLazy = lazy { BydAppYieldController(this) }
     private val mirrorOverlayLazy = lazy { MirrorOverlayWindow(this) }
 
     /** 「连接时暂停车机 WiFi 扫描」（可选，默认关）。 */
@@ -132,21 +126,6 @@ class CaroApp : Application() {
         nowMillis = SystemClock::elapsedRealtime,
         log = { DiagnosticDecisionLog.decision(it) },
     )
-
-    /** 「屏蔽比亚迪原生来电浮窗」（HiCar + CarPlay 通用，可选网络 ADB，默认关）。 */
-    internal val bydCallPopup: BydCallPopupController by bydCallPopupLazy
-    internal val bydCallPopupIfCreated: BydCallPopupController?
-        get() = if (bydCallPopupLazy.isInitialized()) bydCallPopup else null
-
-    /** 「比亚迪仪表盘显示当前歌名」（HiCar + CarPlay 通用，可选网络 ADB，默认关）。 */
-    internal val bydClusterSong: BydClusterSongController by bydClusterSongLazy
-    internal val bydClusterSongIfCreated: BydClusterSongController?
-        get() = if (bydClusterSongLazy.isInitialized()) bydClusterSong else null
-
-    /** 「投屏认证期间停用车机高德与全退出路径强还原」（HiCar + CarPlay 双协议通用）。 */
-    internal val bydAppYield: BydAppYieldController by bydAppYieldLazy
-    internal val bydAppYieldIfCreated: BydAppYieldController?
-        get() = if (bydAppYieldLazy.isInitialized()) bydAppYield else null
 
     /** 镜像模式系统悬浮窗承载器（退回车机桌面仍保持悬浮与触摸；经典/融合档从不建窗）。 */
     internal val mirrorOverlay: MirrorOverlayWindow by mirrorOverlayLazy
@@ -212,9 +191,7 @@ class CaroApp : Application() {
             mirrorOverlayIfCreated?.dismiss("退出兜底:$reason")
         }
         if (BuildConfig.DEBUG && !uiVisibility.visible && (forceIgnoreActive || !hasAnyProjectionActive())) TestIsolation.stop(this)
-        if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
-            bydAppYield.onAppOrServiceExit(reason) { if (forceIgnoreActive) false else hasAnyProjectionActive() }
-        }
+        org.caro.receiver.vehicle.VehicleBridge.appYieldExit(this, reason) { if (forceIgnoreActive) false else hasAnyProjectionActive() }
     }
 
     /** 无线偏好常驻实例，供连接监听与静默弹出逻辑复用，避免状态变化时反复新建对象。 */
@@ -234,9 +211,7 @@ class CaroApp : Application() {
         if (carHotspotAutoLazy.isInitialized() || org.caro.receiver.wifi.CarHotspotAutoPreferences(this).pending) {
             carHotspotAuto.recover(why)
         }
-        if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
-            bydAppYield.recoverOnStartup(why)
-        }
+        org.caro.receiver.vehicle.VehicleBridge.appYieldRecover(this, why)
         // 同时触发可拔插扩展协议（如 CarPlay）的启动恢复（如上次崩溃残留的 Wi-Fi 扫描暂停租约）。
         runCatching { projectionRegistry.recoverExtensionsOnStartup() }
     }
@@ -251,6 +226,8 @@ class CaroApp : Application() {
         migrateLegacyOpenHcPrefsIfNeeded()
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
+        // 底座中转：协议侧的 523 插拔/通话探针状态接到当前车型的通话浮窗屏蔽（车型侧不认识协议）。
+        org.caro.receiver.vehicle.VehicleBridge.attach(this)
         Log.i(
             TAG,
             "应用冷启动：CarO ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +

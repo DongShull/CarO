@@ -887,7 +887,7 @@ internal class AudioOutput(
             streams.values.toList().also { streams.clear() }
         }
         if (wasVoiceActive) voiceStateChanged(false)
-        (app as? org.caro.receiver.CaroApp)?.bydCallPopupIfCreated?.onHiCarCallState(false)
+        (app as? org.caro.receiver.CaroApp)?.let { org.caro.receiver.vehicle.VehicleBridge.callStateChanged(it, false, "HiCar") }
         for (stream in all) {
             if (stream.usage == AudioUsage.MEDIA) {
                 recordHealthSummary(stream.player, videoActive)
@@ -989,7 +989,7 @@ internal class AudioOutput(
         when (message.action) {
             PhoneAudioFocus.Action.REQUEST -> {
                 if (usage == AudioUsage.CALL || usage == AudioUsage.RINGTONE) {
-                    (app as? org.caro.receiver.CaroApp)?.bydCallPopup?.onHiCarCallState(true)
+                    (app as? org.caro.receiver.CaroApp)?.let { org.caro.receiver.vehicle.VehicleBridge.callStateChanged(it, true, "HiCar") }
                 }
                 controller.phoneRequested(usage, AudioFocusPolicy.Gain.ofPhoneFocusType(message.focusType))
             }
@@ -1046,10 +1046,10 @@ internal class AudioOutput(
             }
         }
         if (stale == null) {
-            (app as? org.caro.receiver.CaroApp)?.bydCallPopup?.onHiCarCallState(true)
+            (app as? org.caro.receiver.CaroApp)?.let { org.caro.receiver.vehicle.VehicleBridge.callStateChanged(it, true, "HiCar") }
             return
         }
-        (app as? org.caro.receiver.CaroApp)?.bydCallPopupIfCreated?.onHiCarCallState(false)
+        (app as? org.caro.receiver.CaroApp)?.let { org.caro.receiver.vehicle.VehicleBridge.callStateChanged(it, false, "HiCar") }
         for (stream in stale) {
             Log.i(TAG, "[$attemptId] 挂断，关掉${stream.label()}")
             stream.finish()

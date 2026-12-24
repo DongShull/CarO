@@ -37,7 +37,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import org.caro.receiver.BuildConfig
-import org.caro.receiver.byd.DrivingReporter
+import org.caro.receiver.hicar.DrivingReporter
 import org.caro.receiver.R
 import org.caro.receiver.byd.BydBootRepairController
 import org.caro.receiver.connection.UsbAutoConnect

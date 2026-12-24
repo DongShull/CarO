@@ -10,28 +10,25 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.os.SystemClock
-import org.caro.receiver.core.common.adb.AdbClient
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.log.BydResults
-import org.caro.receiver.settings.AppSettings
 import org.caro.receiver.wifi.AdbSwitchResult
-import org.caro.receiver.wifi.LocalAdbRunner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.io.BufferedInputStream
 import java.io.Closeable
 import java.io.IOException
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.security.GeneralSecurityException
 import java.util.UUID
 import java.util.concurrent.Executors
-import org.caro.receiver.hicar.HiCarCapabilityRegistry
+import org.caro.receiver.vehicle.api.AdbChannelResult
+import org.caro.receiver.vehicle.api.AdbHandshake
+import org.caro.receiver.vehicle.api.VehicleAdbChannel
+import org.caro.receiver.vehicle.api.VehicleAdbConnection
 
 /**
  * 比亚迪车机原生来电浮窗屏蔽控制器（HiCar + CarPlay 通用；比亚迪车机默认开启）：
- * - 第一层（防弹出）：CarO 投屏或融合桌面处于前台时，复用本应用共用的 `127.0.0.1:5555` 本地网络 ADB 钥匙，
+ * - 第一层（防弹出）：CarO 投屏或融合桌面处于前台时，经底座的本机网络 ADB 通道（钥匙归底座保管），
  *   临时对 `com.byd.bluetoothcall` 设置包级 `SYSTEM_ALERT_WINDOW=ignore`，阻止原生蓝牙来电大弹窗弹出；
  *   脱离运行的 [BydCallPopupTool] 带 10 秒心跳超时自动还原机制，即便 CarO 闪退或被强杀也会在 10 秒内恢复原状；
  *   助手接管前会把原始模式记进账本（original.mode），若助手被 SIGKILL 无机会还原，下个租约或关闭开关时的
@@ -40,7 +37,7 @@ import org.caro.receiver.hicar.HiCarCapabilityRegistry
  *   原厂广播契约发送 `com.hicar.action.CALL_STATE`（`sys.hicar.callstate=1/0`），通知原车蓝牙电话主动销毁并退出通话弹窗；
  * - 后台运行绝不弹 ADB 授权框；仅在设置页用户点击开启或测试（[check]）时发起授权请求。
  */
-internal class BydCallPopupController(context: Context) {
+internal class BydCallPopupController(context: Context, private val adb: VehicleAdbChannel) {
     enum class Phase { IDLE, CHECKING, HIDDEN }
 
     data class Status(
@@ -49,7 +46,7 @@ internal class BydCallPopupController(context: Context) {
     )
 
     private val app = context.applicationContext
-    private val settings = AppSettings(app)
+    private val settings = BydSettings(app)
     private val gate = java.lang.Object()
     private val worker = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "CarO-BydCallPopup").apply { isDaemon = true }
@@ -74,29 +71,36 @@ internal class BydCallPopupController(context: Context) {
     private var retries = 0
     private var running = false
     private var leased = false
-    private var activeSocket: Socket? = null
+    private var activeSocket: VehicleAdbConnection? = null
     private var hiCarCallSignaled = false
     private val hiCarCallFollowups = ArrayList<Runnable>()
     private var lastSignalSentAtMs = 0L
     private var hiCarSessionOwner: Any? = null
     private var hiCarSessionMac: String? = null
+
+    /** 「手机的虚拟调制解调器通道现在通不通」的查询，由底座登记（底座才认识协议的插拔开关与通话探针模式）。 */
+    @Volatile
+    private var callLinkModeQuery: () -> Boolean = { false }
+
+    private fun virtualModemEnabled(): Boolean = callLinkModeQuery()
+
+    fun setCallLinkModeQuery(query: () -> Boolean) {
+        callLinkModeQuery = query
+    }
     /** 仅在 [signalWorker] 线程读写，避免 register/unregister 竞态。 */
     private var popupWatcherRegistered = false
 
-    private fun virtualModemEnabled() = HiCarCapabilityRegistry.isPlugged(523) &&
-        HiCarCapabilityRegistry.modemProbe == org.caro.receiver.core.dmsdp.ModemProbe.VIRTUAL
-
-    init {
-        HiCarCapabilityRegistry.addPlugListener { type, plugged ->
-            if (type == 523) {
-                if (!plugged || !virtualModemEnabled()) {
-                    signalWorker.execute { hfpGuard.deactivate(reason = "用户拔出523切换回蓝牙HFP") }
-                } else {
-                    val (sessionOwner, sessionMac) = synchronized(gate) { hiCarSessionOwner to hiCarSessionMac }
-                    if (sessionOwner != null && sessionMac != null && settings.hideBydCallPopup && isDeviceCandidate()) {
-                        signalWorker.execute { hfpGuard.activate(sessionOwner, sessionMac) }
-                    }
-                }
+    /**
+     * 虚拟调制解调器通道通不通变了。原先是车型侧自己监听协议的 523 插拔开关，现在改由底座转发：
+     * 不通（或不知道）时原车蓝牙 HFP 立刻接回；通时按当前通话链路重新决定要不要让它继续让位。
+     */
+    fun onCallLinkModeChanged(virtualModem: Boolean) {
+        if (!virtualModem) {
+            signalWorker.execute { hfpGuard.deactivate(reason = "用户拔出523切换回蓝牙HFP") }
+        } else {
+            val (sessionOwner, sessionMac) = synchronized(gate) { hiCarSessionOwner to hiCarSessionMac }
+            if (sessionOwner != null && sessionMac != null && settings.hideCallPopup && isDeviceCandidate()) {
+                signalWorker.execute { hfpGuard.activate(sessionOwner, sessionMac) }
             }
         }
     }
@@ -113,7 +117,7 @@ internal class BydCallPopupController(context: Context) {
             val action = intent?.action ?: return
             if (action != ACTION_BYD_CLOSE_SPLIT_SCREEN_DIALOG && action != ACTION_HFP_CLIENT_CALL_CHANGED) return
             if (action == ACTION_HFP_CLIENT_CALL_CHANGED && isHfpCallTerminated(intent)) return
-            onHiCarCallState(true, source = action, forceImmediate = true)
+            onCallStateChanged(true, source = action, forceImmediate = true)
         }
     }
 
@@ -138,7 +142,7 @@ internal class BydCallPopupController(context: Context) {
     /** 设置开关关闭时立即释放租约并恢复原生来电浮窗及原车蓝牙 HFP，并顺手清理可能的历史遗留屏蔽。 */
     fun onSettingChanged(enabled: Boolean) {
         if (!enabled) {
-            onHiCarCallState(false, source = "开关关闭")
+            onCallStateChanged(false, source = "开关关闭")
             signalWorker.execute { hfpGuard.deactivate(reason = "关闭比亚迪来电浮窗屏蔽") }
             synchronized(gate) {
                 if (owner != null) {
@@ -170,31 +174,21 @@ internal class BydCallPopupController(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !isDeviceCandidate()) return
         checkWorker.execute {
             runCatching {
-                val keys = LocalAdbRunner.loadKeys(app)
-                val socket = openSocket() ?: return@execute
+                val connection = adb.open() ?: return@execute
                 try {
-                    socket.tcpNoDelay = true
-                    socket.soTimeout = HANDSHAKE_TIMEOUT_MS
-                    val client = AdbClient(
-                        BufferedInputStream(socket.getInputStream()),
-                        socket.getOutputStream(),
-                        keys,
-                        LocalAdbRunner.KEY_COMMENT,
-                    )
-                    val access = client.connect(mayAsk = false)
-                    if (access != AdbClient.Access.READY) {
+                    val access = connection.connect(mayAsk = false, HANDSHAKE_TIMEOUT_MS, COMMAND_TIMEOUT_MS)
+                    if (access != AdbHandshake.READY) {
                         Log.i(TAG, "遗留屏蔽清理跳过：本机 ADB $access（下次投屏自愈链路会兜底）")
                         return@execute
                     }
-                    socket.soTimeout = COMMAND_TIMEOUT_MS
-                    val channel = LeaseChannel.prepare(app.applicationInfo.sourceDir) { cmd -> client.shell(cmd) }
+                    val channel = LeaseChannel.prepare(app.applicationInfo.sourceDir) { cmd -> connection.shell(cmd) }
                     channel.use { ch ->
                         val start = ch.exchange("START")
                         val stop = ch.exchange("STOP")
                         Log.i(TAG, "遗留屏蔽清理完成：START=$start STOP=$stop ${ch.modes}")
                     }
                 } finally {
-                    runCatching { socket.close() }
+                    runCatching { connection.close() }
                 }
             }.onFailure { e ->
                 Log.i(TAG, "遗留屏蔽清理未执行：${e.javaClass.simpleName}：${e.message}")
@@ -203,12 +197,12 @@ internal class BydCallPopupController(context: Context) {
     }
 
     /**
-     * HiCar 虚拟通话会话状态变更时联动 [BydHfpGuard]：
-     * - [active]=true 且 `523` 插通（方案 1）且屏蔽开关打开时，临时断开当前连接手机的车机蓝牙 HFP，
+     * 通话音频链路变了时联动 [BydHfpGuard]：
+     * - [active]=true 且虚拟调制解调器通道通着（方案 1）且屏蔽开关打开时，临时断开当前连接手机的车机蓝牙 HFP，
      *   从源头避免比亚迪 `BluetoothCallService` 收到 `AG_CALL_CHANGED` 反复弹出 `PhoneCallDialog` 与 HiCar 打架；
-     * - [active]=false（HiCar 会话断开）时立即恢复原车蓝牙 HFP 连接。
+     * - [active]=false（投屏会话断开）时立即恢复原车蓝牙 HFP 连接。
      */
-    fun onHiCarVirtualModemSession(sessionOwner: Any, active: Boolean, phoneMac: String?) {
+    fun onCallLinkChanged(sessionOwner: Any, active: Boolean, phoneMac: String?) {
         if (!isDeviceCandidate()) return
         if (active) {
             val normalized = BydHfpGuard.normalizeMac(phoneMac) ?: return
@@ -216,7 +210,7 @@ internal class BydCallPopupController(context: Context) {
                 hiCarSessionOwner = sessionOwner
                 hiCarSessionMac = normalized
             }
-            if (settings.hideBydCallPopup && virtualModemEnabled()) {
+            if (settings.hideCallPopup && virtualModemEnabled()) {
                 signalWorker.execute { hfpGuard.activate(sessionOwner, normalized) }
             }
         } else {
@@ -238,10 +232,10 @@ internal class BydCallPopupController(context: Context) {
      *   尽量在首帧绘制前销毁弹窗；
      * - [active]=false 时仅在先前发过激活态的情况下复位为 `"0"`，绝不遗留脏状态。
      */
-    fun onHiCarCallState(active: Boolean, source: String = "HiCar", forceImmediate: Boolean = false) {
+    fun onCallStateChanged(active: Boolean, source: String = "HiCar", forceImmediate: Boolean = false) {
         if (!isDeviceCandidate()) return
         synchronized(gate) {
-            if (active && (owner == null || !settings.hideBydCallPopup)) return
+            if (active && (owner == null || !settings.hideCallPopup)) return
             if (!active) {
                 cancelFollowupsLocked()
                 if (hiCarCallSignaled) sendHiCarCallStateBroadcast(false, "复位/$source")
@@ -259,7 +253,7 @@ internal class BydCallPopupController(context: Context) {
             for (delayMs in popupRetryDelays(forceImmediate)) {
                 val task = Runnable {
                     synchronized(gate) {
-                        if (session == generation && owner != null && hiCarCallSignaled && settings.hideBydCallPopup) {
+                        if (session == generation && owner != null && hiCarCallSignaled && settings.hideCallPopup) {
                             sendHiCarCallStateBroadcast(true, "补发+${delayMs}ms/$source")
                         }
                     }
@@ -281,7 +275,7 @@ internal class BydCallPopupController(context: Context) {
     }
 
     private fun syncPopupWatcherOnSignalThread() {
-        val wantActive = synchronized(gate) { owner != null && settings.hideBydCallPopup }
+        val wantActive = synchronized(gate) { owner != null && settings.hideCallPopup }
         if (popupWatcherRegistered == wantActive) return
         if (wantActive) {
             val filter = IntentFilter().apply {
@@ -318,7 +312,7 @@ internal class BydCallPopupController(context: Context) {
 
     /** 前台投屏状态变化时调用（任何协议进入/退出前台投屏均触发）。 */
     fun update(candidate: Any, foregroundProjecting: Boolean, stillProjecting: () -> Boolean) {
-        val wantHide = foregroundProjecting && settings.hideBydCallPopup && isDeviceCandidate()
+        val wantHide = foregroundProjecting && settings.hideCallPopup && isDeviceCandidate()
         var changedTo: Boolean? = null
         synchronized(gate) {
             if (!wantHide && owner !== candidate) return
@@ -338,7 +332,7 @@ internal class BydCallPopupController(context: Context) {
         }
         changedTo?.let { active ->
             scheduleSyncPopupWatcher()
-            if (!active) onHiCarCallState(false, source = "退出前台或断连")
+            if (!active) onCallStateChanged(false, source = "退出前台或断连")
         }
     }
 
@@ -359,7 +353,7 @@ internal class BydCallPopupController(context: Context) {
         }
         if (clearedOwner) {
             scheduleSyncPopupWatcher()
-            onHiCarCallState(false, source = "会话结束")
+            onCallStateChanged(false, source = "会话结束")
         }
         return current
     }
@@ -374,21 +368,20 @@ internal class BydCallPopupController(context: Context) {
                 attempted = generation
                 generation
             }
-            var socket: Socket? = null
+            var connection: VehicleAdbConnection? = null
             try {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                     _status.value = Status(Phase.IDLE, AdbSwitchResult.UNSUPPORTED)
                     continue
                 }
-                val keys = LocalAdbRunner.loadKeys(app)
-                val opened = openSocket()
+                val opened = adb.open()
                 if (opened == null) {
                     BydResults.record(app, "来电浮窗", "租约 $gen ADB 不可达")
                     Log.w(TAG, "未屏蔽比亚迪来电浮窗：车机本机网络 ADB（127.0.0.1:5555）未开启")
                     _status.value = Status(Phase.IDLE, AdbSwitchResult.ADB_OFF)
                     continue
                 }
-                socket = opened
+                connection = opened
                 val stillValid = synchronized(gate) {
                     if (!isCurrent(gen)) {
                         runCatching { opened.close() }
@@ -399,31 +392,22 @@ internal class BydCallPopupController(context: Context) {
                     }
                 }
                 if (!stillValid) continue
-                socket.tcpNoDelay = true
-                socket.soTimeout = HANDSHAKE_TIMEOUT_MS
-                val client = AdbClient(
-                    BufferedInputStream(socket.getInputStream()),
-                    socket.getOutputStream(),
-                    keys,
-                    LocalAdbRunner.KEY_COMMENT,
-                )
-                when (client.connect(mayAsk = false).also { BydResults.record(app, "来电浮窗", "租约 $gen ADB $it") }) {
-                    AdbClient.Access.READY -> {
-                        socket.soTimeout = COMMAND_TIMEOUT_MS
-                        val channel = LeaseChannel.prepare(app.applicationInfo.sourceDir) { cmd -> client.shell(cmd) }
+                when (opened.connect(mayAsk = false, HANDSHAKE_TIMEOUT_MS, COMMAND_TIMEOUT_MS).also { BydResults.record(app, "来电浮窗", "租约 $gen ADB $it") }) {
+                    AdbHandshake.READY -> {
+                        val channel = LeaseChannel.prepare(app.applicationInfo.sourceDir) { cmd -> opened.shell(cmd) }
                         channel.use { ch ->
                             synchronized(gate) { leased = true }
                             runLease(gen, ch)
                         }
                     }
-                    AdbClient.Access.NOT_APPROVED -> {
+                    AdbHandshake.NOT_APPROVED -> {
                         Log.w(TAG, "未屏蔽比亚迪来电浮窗：车机尚未授权本应用的网络 ADB")
                         _status.value = Status(Phase.IDLE, AdbSwitchResult.NOT_APPROVED)
                     }
-                    AdbClient.Access.TLS_ONLY -> {
+                    AdbHandshake.TLS_ONLY -> {
                         _status.value = Status(Phase.IDLE, AdbSwitchResult.TLS_ONLY)
                     }
-                    AdbClient.Access.FAILED -> {
+                    AdbHandshake.FAILED -> {
                         _status.value = Status(Phase.IDLE, AdbSwitchResult.FAILED)
                     }
                 }
@@ -450,7 +434,7 @@ internal class BydCallPopupController(context: Context) {
                         }, retries.toLong(), java.util.concurrent.TimeUnit.SECONDS)
                     }
                 }
-                runCatching { socket?.close() }
+                runCatching { connection?.close() }
             }
         }
     }
@@ -492,65 +476,33 @@ internal class BydCallPopupController(context: Context) {
         }
     }
 
-    private fun probeAdbWithApproval(): AdbSwitchResult {
-        val keys = runCatching { LocalAdbRunner.loadKeys(app) }.getOrNull() ?: return AdbSwitchResult.FAILED
-        val prompt = openSocket() ?: return AdbSwitchResult.ADB_OFF
-        try {
-            val first = probeOn(prompt, keys, mayAsk = true, timeoutMs = OFFER_WAIT_MS)
-            if (first != AdbSwitchResult.NOT_APPROVED) return first
-            Log.i(TAG, "已向车机请求网络 ADB 授权，等待车主点击「允许」")
-            val deadline = System.currentTimeMillis() + APPROVAL_TIMEOUT_MS
-            while (System.currentTimeMillis() < deadline) {
-                try {
-                    Thread.sleep(APPROVAL_POLL_MS)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return AdbSwitchResult.FAILED
-                }
-                val retry = openSocket()?.use { probeOn(it, keys, mayAsk = false, timeoutMs = HANDSHAKE_TIMEOUT_MS) }
-                    ?: return AdbSwitchResult.ADB_OFF
-                if (retry != AdbSwitchResult.NOT_APPROVED) return retry
-            }
-            return AdbSwitchResult.NOT_APPROVED
-        } finally {
-            runCatching { prompt.close() }
-        }
+    /** 请求授权时底座先回调这里：按本功能的口径记一行日志，再去等车主点「允许」。 */
+    private val probeAuthorizationLog: () -> Unit = {
+        Log.i(TAG, "已向车机请求网络 ADB 授权，等待车主点击「允许」")
     }
 
-    private fun probeOn(socket: Socket, keys: java.security.KeyPair, mayAsk: Boolean, timeoutMs: Int): AdbSwitchResult =
+    /** 设置页打开开关时检查网络 ADB 授权（会按需触发一次车机 ADB 授权弹窗，不改动任何系统设置）。 */
+    private fun probeAdbWithApproval(): AdbSwitchResult = try {
+        when (val result = adb.run(ask = true, commandTimeoutMillis = COMMAND_TIMEOUT_MS, onAuthorizationRequested = probeAuthorizationLog) { connection -> probeOn(connection) }) {
+            is AdbChannelResult.Ok -> result.value
+            AdbChannelResult.AdbOff -> AdbSwitchResult.ADB_OFF
+            AdbChannelResult.NotApproved -> AdbSwitchResult.NOT_APPROVED
+            AdbChannelResult.TlsOnly -> AdbSwitchResult.TLS_ONLY
+            is AdbChannelResult.Failed -> AdbSwitchResult.FAILED
+        }
+    } catch (_: GeneralSecurityException) {
+        AdbSwitchResult.FAILED
+    } catch (_: IOException) {
+        AdbSwitchResult.FAILED
+    }
+
+    private fun probeOn(connection: VehicleAdbConnection): AdbSwitchResult =
         try {
-            socket.tcpNoDelay = true
-            socket.soTimeout = timeoutMs
-            val client = AdbClient(
-                BufferedInputStream(socket.getInputStream()),
-                socket.getOutputStream(),
-                keys,
-                LocalAdbRunner.KEY_COMMENT,
-            )
-            when (client.connect(mayAsk)) {
-                AdbClient.Access.READY -> {
-                    socket.soTimeout = COMMAND_TIMEOUT_MS
-                    val out = client.shell("test -x /system/bin/nohup && test -x /system/bin/setsid && echo READY").trim()
-                    if (out == "READY") AdbSwitchResult.READY else AdbSwitchResult.UNSUPPORTED
-                }
-                AdbClient.Access.NOT_APPROVED -> AdbSwitchResult.NOT_APPROVED
-                AdbClient.Access.TLS_ONLY -> AdbSwitchResult.TLS_ONLY
-                AdbClient.Access.FAILED -> AdbSwitchResult.FAILED
-            }
+            val out = connection.shell("test -x /system/bin/nohup && test -x /system/bin/setsid && echo READY").trim()
+            if (out == "READY") AdbSwitchResult.READY else AdbSwitchResult.UNSUPPORTED
         } catch (_: IOException) {
             AdbSwitchResult.FAILED
         }
-
-    private fun openSocket(): Socket? {
-        val socket = Socket()
-        return try {
-            socket.connect(InetSocketAddress(InetAddress.getByName(LOCALHOST), PORT), CONNECT_TIMEOUT_MS)
-            socket
-        } catch (_: IOException) {
-            runCatching { socket.close() }
-            null
-        }
-    }
 
     private class LeaseChannel private constructor(
         private val base: String,
@@ -654,13 +606,7 @@ internal class BydCallPopupController(context: Context) {
             if (urgent) listOf(8L, 32L, 150L, 450L) else listOf(150L, 450L)
 
         private const val SIGNAL_DEBOUNCE_MS = 80L
-        private const val LOCALHOST = "127.0.0.1"
-        private const val PORT = 5555
-        private const val CONNECT_TIMEOUT_MS = 2_000
         private const val HANDSHAKE_TIMEOUT_MS = 8_000
-        private const val OFFER_WAIT_MS = 3_000
-        private const val APPROVAL_TIMEOUT_MS = 60_000L
-        private const val APPROVAL_POLL_MS = 2_000L
         private const val COMMAND_TIMEOUT_MS = 18_000
         private const val HEARTBEAT_MILLIS = 2_000L
 

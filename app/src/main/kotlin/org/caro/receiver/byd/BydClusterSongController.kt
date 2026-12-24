@@ -3,32 +3,36 @@ package org.caro.receiver.byd
 import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
-import org.caro.receiver.core.common.adb.AdbClient
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.log.BydResults
-import org.caro.receiver.settings.AppSettings
+import org.caro.receiver.vehicle.api.AdbChannelResult
+import org.caro.receiver.vehicle.api.AdbHandshake
+import org.caro.receiver.vehicle.api.VehicleAdbChannel
+import org.caro.receiver.vehicle.api.VehicleAdbConnection
+import org.caro.receiver.vehicle.api.VehicleHost
+import org.caro.receiver.vehicle.api.VehicleSetting
 import org.caro.receiver.wifi.AdbSwitchResult
-import org.caro.receiver.wifi.LocalAdbRunner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.io.BufferedInputStream
 import java.io.IOException
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.security.GeneralSecurityException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * 比亚迪原车仪表盘歌名/歌手推送控制器（HiCar 通道；并与 CarPlay 共享同一个总开关和本机网络 ADB RSA 钥匙）：
- * - 复用 [LocalAdbRunner.loadKeys] 同一把钥匙，全应用只需授权一次；
+ * 比亚迪原车仪表盘歌名/歌手推送控制器（HiCar 通道；并与 CarPlay 共享同一个总开关和本机网络 ADB 通道）：
+ * - 经底座的本机网络 ADB 通道跑命令（钥匙归底座保管，全应用只需授权一次）；
  * - 动态读取车机 `BYDAutoFeatureIds`（自动适配 CAN-FD 与传统 CAN 车型），同步写音源、播放状态、歌名/歌手与可选歌手/进度；
  * - 后台推送绝不弹 ADB 授权框，不可用时 30 秒退避静默跳过；
  * - 仅当用户在设置页点击开启时发起一次网络 ADB 授权与探活检查（[check]）。
  */
-internal class BydClusterSongController(context: Context) {
+internal class BydClusterSongController(
+    context: Context,
+    private val adb: VehicleAdbChannel,
+    private val host: VehicleHost,
+) {
     enum class Phase { IDLE, CHECKING }
 
     data class Status(
@@ -43,7 +47,7 @@ internal class BydClusterSongController(context: Context) {
     )
 
     private val app = context.applicationContext
-    private val settings = AppSettings(app)
+    private val settings = BydSettings(app)
     private val writer = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "CarO-BydSong").apply { isDaemon = true }
     }
@@ -72,21 +76,23 @@ internal class BydClusterSongController(context: Context) {
             _status.value = Status(Phase.IDLE, result)
             if (result == AdbSwitchResult.READY) {
                 onSettingChanged(true)
-                (app as? org.caro.receiver.CaroApp)?.let { host ->
-                    android.os.Handler(app.mainLooper).post {
-                        if (settings.bydClusterSong) host.projectionRegistryIfCreated?.setExtensionFeatureToggle("carplay", "byd_cluster_song", true)
-                    }
-                }
             } else BydResults.record(app, "仪表", "授权检查 $result")
         }
     }
 
     fun onSettingChanged(enabled: Boolean) {
+        // 协议侧的同名开关由底座同步（车型侧不认识任何协议）。投屏参数与 CarPlay 扩展开关都跟着它走。
+        val notifyHost = { host.onVehicleSettingChanged(VehicleSetting.CLUSTER_SONG) }
+        if (android.os.Looper.myLooper() == app.mainLooper) {
+            notifyHost()
+        } else {
+            android.os.Handler(app.mainLooper).post(notifyHost)
+        }
         if (enabled) {
             writer.execute {
                 retryAtMillis = 0
                 val pair = synchronized(lock) {
-                    if (settings.bydClusterSong) wanted = latest
+                    if (settings.clusterSong) wanted = latest
                     wanted to latestProgressPercent
                 }
                 pair.first?.let { writeOnWorker(it, pair.second) }
@@ -110,7 +116,7 @@ internal class BydClusterSongController(context: Context) {
         elapsedSec: Int? = null,
         totalSec: Int? = null,
     ) {
-        val enabled = settings.bydClusterSong
+        val enabled = settings.clusterSong
         val formatted = formatSongText(title, artist)
         val cleanArtist = artist?.trim()?.takeIf { it.isNotEmpty() }
         val progress = computeProgressPercent(elapsedSec, totalSec)
@@ -257,115 +263,76 @@ internal class BydClusterSongController(context: Context) {
         }
     }
 
+    /** 经底座的本机网络 ADB 通道跑一次写仪表的小程序；握手、钥匙都由底座负责，这里只认结果。 */
     private fun runTool(args: String, clearing: Boolean): Boolean {
         val now = SystemClock.elapsedRealtime()
         if (now < retryAtMillis) return false
-        val keys = runCatching { LocalAdbRunner.loadKeys(app) }.getOrNull() ?: return false.also { BydResults.record(app, "仪表", "HiCar ADB 密钥不可用") }
-        val socket = openSocket()
-        if (socket == null) {
+        // 钥匙读不了（底座抛 GeneralSecurityException）与端口连不上分开记。
+        val connection = try {
+            adb.open()
+        } catch (_: GeneralSecurityException) {
+            return false.also { BydResults.record(app, "仪表", "HiCar ADB 密钥不可用") }
+        }
+        if (connection == null) {
             BydResults.record(app, "仪表", "HiCar ADB 不可达，退避 30 秒")
             retryAtMillis = now + RETRY_BACKOFF_MS
             return false
         }
-        return socket.use { s ->
-            try {
-                s.tcpNoDelay = true
-                s.soTimeout = HANDSHAKE_TIMEOUT_MS
-                val client = AdbClient(
-                    BufferedInputStream(s.getInputStream()),
-                    s.getOutputStream(),
-                    keys,
-                    LocalAdbRunner.KEY_COMMENT,
-                )
-                val access = client.connect(mayAsk = false)
-                if (access != AdbClient.Access.READY) {
-                    BydResults.record(app, "仪表", "HiCar ADB 握手=$access")
-                    retryAtMillis = now + RETRY_BACKOFF_MS
-                    return@use false
-                }
-                s.soTimeout = COMMAND_TIMEOUT_MS
-                val quotedApk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
-                val output = client.shell("CLASSPATH=$quotedApk app_process /system/bin ${BydClusterSongMain::class.java.name} $args")
-                accepted(output, clearing).also {
-                    val codes = output.lines().filter { line ->
-                        line.matches(Regex("(cmd=[0-9a-fA-F/]+|(source|state|text|singer|progress|broadcast)=-?[0-9]+|write=ERR [A-Za-z0-9_.]+(Exception|Error))"))
-                    }
-                    Log.i(TAG, "HiCar 515 ADB 写仪表 clear=$clearing 返回=$codes 符合预期=$it")
-                    BydResults.record(app, "仪表", "HiCar clear=$clearing 返回码=$codes 符合预期=$it")
-                }
-            } catch (e: IOException) {
-                BydResults.record(app, "仪表", "HiCar 通信失败 ${e.javaClass.name}")
+        return try {
+            val access = connection.connect(mayAsk = false, HANDSHAKE_TIMEOUT_MS, COMMAND_TIMEOUT_MS)
+            if (access != AdbHandshake.READY) {
+                BydResults.record(app, "仪表", "HiCar ADB 握手=$access")
                 retryAtMillis = now + RETRY_BACKOFF_MS
-                false
+                return false
             }
-        }
-    }
-
-    private fun probeAdbWithApproval(): AdbSwitchResult {
-        val keys = runCatching { LocalAdbRunner.loadKeys(app) }.getOrNull() ?: return AdbSwitchResult.FAILED
-        val prompt = openSocket() ?: return AdbSwitchResult.ADB_OFF
-        try {
-            val first = probeOn(prompt, keys, mayAsk = true, timeoutMs = OFFER_WAIT_MS)
-            if (first != AdbSwitchResult.NOT_APPROVED) return first
-            Log.i(TAG, "已向车机请求网络 ADB 授权（仪表歌名），等待车主点击「允许」")
-            val deadline = System.currentTimeMillis() + APPROVAL_TIMEOUT_MS
-            while (System.currentTimeMillis() < deadline) {
-                try {
-                    Thread.sleep(APPROVAL_POLL_MS)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return AdbSwitchResult.FAILED
+            val quotedApk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
+            val output = connection.shell("CLASSPATH=$quotedApk app_process /system/bin ${BydClusterSongMain::class.java.name} $args")
+            accepted(output, clearing).also {
+                val codes = output.lines().filter { line ->
+                    line.matches(Regex("(cmd=[0-9a-fA-F/]+|(source|state|text|singer|progress|broadcast)=-?[0-9]+|write=ERR [A-Za-z0-9_.]+(Exception|Error))"))
                 }
-                val retry = openSocket()?.use { probeOn(it, keys, mayAsk = false, timeoutMs = HANDSHAKE_TIMEOUT_MS) }
-                    ?: return AdbSwitchResult.ADB_OFF
-                if (retry != AdbSwitchResult.NOT_APPROVED) return retry
+                Log.i(TAG, "HiCar 515 ADB 写仪表 clear=$clearing 返回=$codes 符合预期=$it")
+                BydResults.record(app, "仪表", "HiCar clear=$clearing 返回码=$codes 符合预期=$it")
             }
-            return AdbSwitchResult.NOT_APPROVED
+        } catch (e: IOException) {
+            BydResults.record(app, "仪表", "HiCar 通信失败 ${e.javaClass.name}")
+            retryAtMillis = now + RETRY_BACKOFF_MS
+            false
         } finally {
-            runCatching { prompt.close() }
+            connection.close()
         }
     }
 
-    private fun probeOn(socket: Socket, keys: java.security.KeyPair, mayAsk: Boolean, timeoutMs: Int): AdbSwitchResult =
+    /** 请求授权时底座先回调这里：按本功能的口径记一行日志，再去等车主点「允许」。 */
+    private val probeAuthorizationLog: () -> Unit = {
+        Log.i(TAG, "已向车机请求网络 ADB 授权（仪表歌名），等待车主点击「允许」")
+    }
+
+    private fun probeAdbWithApproval(): AdbSwitchResult = try {
+        when (val result = adb.run(ask = true, commandTimeoutMillis = COMMAND_TIMEOUT_MS, onAuthorizationRequested = probeAuthorizationLog) { connection -> probeOn(connection) }) {
+            is AdbChannelResult.Ok -> result.value
+            AdbChannelResult.AdbOff -> AdbSwitchResult.ADB_OFF
+            AdbChannelResult.NotApproved -> AdbSwitchResult.NOT_APPROVED
+            AdbChannelResult.TlsOnly -> AdbSwitchResult.TLS_ONLY
+            is AdbChannelResult.Failed -> AdbSwitchResult.FAILED
+        }
+    } catch (_: GeneralSecurityException) {
+        AdbSwitchResult.FAILED
+    } catch (_: IOException) {
+        AdbSwitchResult.FAILED
+    }
+
+    private fun probeOn(connection: VehicleAdbConnection): AdbSwitchResult =
         try {
-            socket.tcpNoDelay = true
-            socket.soTimeout = timeoutMs
-            val client = AdbClient(
-                BufferedInputStream(socket.getInputStream()),
-                socket.getOutputStream(),
-                keys,
-                LocalAdbRunner.KEY_COMMENT,
-            )
-            when (client.connect(mayAsk)) {
-                AdbClient.Access.READY -> AdbSwitchResult.READY
-                AdbClient.Access.NOT_APPROVED -> AdbSwitchResult.NOT_APPROVED
-                AdbClient.Access.TLS_ONLY -> AdbSwitchResult.TLS_ONLY
-                AdbClient.Access.FAILED -> AdbSwitchResult.FAILED
-            }
+            val out = connection.shell("test -x /system/bin/nohup && test -x /system/bin/setsid && echo READY").trim()
+            if (out == "READY") AdbSwitchResult.READY else AdbSwitchResult.UNSUPPORTED
         } catch (_: IOException) {
             AdbSwitchResult.FAILED
         }
 
-    private fun openSocket(): Socket? {
-        val socket = Socket()
-        return try {
-            socket.connect(InetSocketAddress(InetAddress.getByName(LOCALHOST), PORT), CONNECT_TIMEOUT_MS)
-            socket
-        } catch (_: IOException) {
-            runCatching { socket.close() }
-            null
-        }
-    }
-
     companion object {
         private const val TAG = "CarO-BydSong"
-        private const val LOCALHOST = "127.0.0.1"
-        private const val PORT = 5555
-        private const val CONNECT_TIMEOUT_MS = 2_000
         private const val HANDSHAKE_TIMEOUT_MS = 8_000
-        private const val OFFER_WAIT_MS = 3_000
-        private const val APPROVAL_TIMEOUT_MS = 60_000L
-        private const val APPROVAL_POLL_MS = 2_000L
         private const val COMMAND_TIMEOUT_MS = 12_000
         private const val RETRY_BACKOFF_MS = 30_000L
         private const val WRITE_COALESCE_MS = 150L

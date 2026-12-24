@@ -1,18 +1,14 @@
 package org.caro.receiver.byd
 
 import android.content.Context
-import org.caro.receiver.core.common.adb.AdbClient
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.log.BydResults
+import org.caro.receiver.vehicle.api.AdbChannelResult
+import org.caro.receiver.vehicle.api.VehicleAdbConnection
 import org.caro.receiver.wifi.AdbSwitchResult
-import org.caro.receiver.wifi.LocalAdbRunner
-import java.io.BufferedInputStream
+import org.caro.receiver.wifi.LocalAdbChannel
 import java.io.IOException
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.security.GeneralSecurityException
-import java.security.KeyPair
 import java.util.concurrent.Executors
 
 /**
@@ -170,7 +166,7 @@ internal object BydBootRepairController {
         return modes.isNotEmpty() && modes.all { it == "allow" }
     }
 
-    private fun applyAppOp(client: AdbClient, pkg: String, op: String, label: String): ItemResult {
+    private fun applyAppOp(client: VehicleAdbConnection, pkg: String, op: String, label: String): ItemResult {
         val setOut = client.shell("appops set $pkg $op allow; echo EXIT:\$?").trim()
         val getOut = client.shell("appops get $pkg $op").trim()
         val ok = setOut.lines().lastOrNull() == "EXIT:0" && appOpAllowed(getOut, op)
@@ -178,7 +174,7 @@ internal object BydBootRepairController {
         return ItemResult(label, ok, getOut.lineSequence().firstOrNull().orEmpty())
     }
 
-    private fun applyDozeWhitelist(client: AdbClient, pkg: String): ItemResult {
+    private fun applyDozeWhitelist(client: VehicleAdbConnection, pkg: String): ItemResult {
         client.shell("cmd deviceidle whitelist +$pkg")
         val check = client.shell("dumpsys deviceidle whitelist")
         val ok = check.lineSequence().any { line ->
@@ -190,85 +186,28 @@ internal object BydBootRepairController {
         return ItemResult("省电白名单", ok)
     }
 
-    internal fun runWithAdb(app: Context, ask: Boolean, block: (AdbClient) -> RepairReport): RepairReport {
-        val keys = try {
-            LocalAdbRunner.loadKeys(app)
+    internal fun runWithAdb(app: Context, ask: Boolean, block: (VehicleAdbConnection) -> RepairReport): RepairReport {
+        val result = try {
+            LocalAdbChannel.shared(app).run(
+                ask = ask,
+                onAuthorizationRequested = {
+                    Log.i(TAG, "已向车机发起 ADB 授权请求，等待车主点击「允许」")
+                },
+            ) { client -> block(client) }
         } catch (e: GeneralSecurityException) {
-            Log.w(TAG, "读取 ADB 钥匙失败：${e.javaClass.simpleName}")
+            Log.w(TAG, "读取 ADB 钥匙失败：${(e.cause ?: e).javaClass.simpleName}")
             return RepairReport(AdbSwitchResult.FAILED)
         } catch (e: IOException) {
-            Log.w(TAG, "读取 ADB 钥匙失败：${e.javaClass.simpleName}")
+            Log.w(TAG, "本地 ADB 执行异常：${e.javaClass.simpleName}")
             return RepairReport(AdbSwitchResult.FAILED)
         }
-        if (!ask) return once(keys, mayAsk = false, handshakeMillis = LocalAdbRunner.HANDSHAKE_TIMEOUT_MS, block = block)
-        val prompt = openSocket() ?: return RepairReport(AdbSwitchResult.ADB_OFF)
-        try {
-            val first = executeOn(prompt, keys, mayAsk = true, handshakeMillis = LocalAdbRunner.OFFER_WAIT_MS, block = block)
-            if (first.access != AdbSwitchResult.NOT_APPROVED) return first
-            Log.i(TAG, "已向车机发起 ADB 授权请求，等待车主点击「允许」")
-            val deadline = System.currentTimeMillis() + LocalAdbRunner.APPROVAL_TIMEOUT_MS
-            while (System.currentTimeMillis() < deadline) {
-                try {
-                    Thread.sleep(LocalAdbRunner.APPROVAL_POLL_MS)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return RepairReport(AdbSwitchResult.FAILED)
-                }
-                val poll = once(keys, mayAsk = false, handshakeMillis = LocalAdbRunner.HANDSHAKE_TIMEOUT_MS, block = block)
-                if (poll.access != AdbSwitchResult.NOT_APPROVED) return poll
-            }
-            return RepairReport(AdbSwitchResult.NOT_APPROVED)
-        } finally {
-            runCatching { prompt.close() }
+        return when (result) {
+            is AdbChannelResult.Ok -> result.value
+            AdbChannelResult.AdbOff -> RepairReport(AdbSwitchResult.ADB_OFF)
+            AdbChannelResult.NotApproved -> RepairReport(AdbSwitchResult.NOT_APPROVED)
+            AdbChannelResult.TlsOnly -> RepairReport(AdbSwitchResult.TLS_ONLY)
+            is AdbChannelResult.Failed -> RepairReport(AdbSwitchResult.FAILED)
         }
-    }
-
-    private fun once(
-        keys: KeyPair,
-        mayAsk: Boolean,
-        handshakeMillis: Int,
-        block: (AdbClient) -> RepairReport,
-    ): RepairReport {
-        val socket = openSocket() ?: return RepairReport(AdbSwitchResult.ADB_OFF)
-        return socket.use { executeOn(it, keys, mayAsk, handshakeMillis, block) }
-    }
-
-    private fun openSocket(): Socket? {
-        val socket = Socket()
-        return try {
-            socket.connect(
-                InetSocketAddress(InetAddress.getByName(LocalAdbRunner.LOCALHOST), LocalAdbRunner.PORT),
-                LocalAdbRunner.CONNECT_TIMEOUT_MS,
-            )
-            socket
-        } catch (_: IOException) {
-            runCatching { socket.close() }
-            null
-        }
-    }
-
-    private fun executeOn(
-        socket: Socket,
-        keys: KeyPair,
-        mayAsk: Boolean,
-        handshakeMillis: Int,
-        block: (AdbClient) -> RepairReport,
-    ): RepairReport = try {
-        socket.tcpNoDelay = true
-        socket.soTimeout = handshakeMillis
-        val client = AdbClient(BufferedInputStream(socket.getInputStream()), socket.getOutputStream(), keys, LocalAdbRunner.KEY_COMMENT)
-        when (client.connect(mayAsk)) {
-            AdbClient.Access.READY -> {
-                socket.soTimeout = LocalAdbRunner.COMMAND_TIMEOUT_MS
-                block(client)
-            }
-            AdbClient.Access.NOT_APPROVED -> RepairReport(AdbSwitchResult.NOT_APPROVED)
-            AdbClient.Access.TLS_ONLY -> RepairReport(AdbSwitchResult.TLS_ONLY)
-            AdbClient.Access.FAILED -> RepairReport(AdbSwitchResult.FAILED)
-        }
-    } catch (e: IOException) {
-        Log.w(TAG, "本地 ADB 执行异常：${e.javaClass.simpleName}")
-        RepairReport(AdbSwitchResult.FAILED)
     }
 
     private val SAFE_COMPONENT = Regex("^[A-Za-z0-9._/$]+$")

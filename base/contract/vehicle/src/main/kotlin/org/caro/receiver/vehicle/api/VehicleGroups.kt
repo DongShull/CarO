@@ -270,7 +270,18 @@ data class VehicleSignalsSnapshot(
     /** `true` = 夜间，`false` = 白天。 */
     val night: Boolean? = null,
     val sampledAtMillis: Long = -1L,
+    /** 档位原始值的人读名称（例如 `P档`），只进日志；没有名称时为空串。 */
+    val gearLabel: String = "",
+    /** 读数来源（例如进程内反射、ADB 探针），只进日志。 */
+    val source: String = "",
 ) {
+    /**
+     * 读数是不是还有效：采过样、没超过 [maxAgeMillis]、采样时刻不在未来。
+     * 过期的读数一律当「没有读数」，不拿旧档位去报。
+     */
+    fun isFresh(nowMillis: Long, maxAgeMillis: Long): Boolean =
+        sampledAtMillis >= 0 && nowMillis >= sampledAtMillis && nowMillis - sampledAtMillis < maxAgeMillis
+
     /**
      * 距采样不超过 [maxAgeMillis] 才算有效，否则按 [Gear.UNKNOWN]（档位未知就不报）。
      * 时钟倒退（采样时刻在未来）同样按未知处理。
@@ -287,16 +298,49 @@ data class VehicleSignalsSnapshot(
     }
 }
 
+/** 车辆信号的订阅方：每次读数推一次，读不到时说明原因。 */
+interface VehicleSignalListener {
+    /** 推来一次读数（信号源自己的线程上调用）。 */
+    fun onSample(snapshot: VehicleSignalsSnapshot)
+
+    /**
+     * 信号源这一轮没读到（探针失败、没权限、ADB 没授权……）。[reason] 是车型侧给的说明，只进日志；
+     * 之后车型侧还会按它自己的节奏重试。订阅方据此决定要不要先把「拿不到」如实报上去。
+     */
+    fun onUnavailable(reason: String) {}
+}
+
 /** 车辆信号源：档位 / 驻车 / 车速 / 昼夜的快照与订阅。 */
 interface VehicleSignals {
     /** 这台车机能不能读到车辆信号（反射类存在、权限已授予等）。`false` 时快照恒为未知。 */
     val available: Boolean
 
-    /** 当前快照。 */
+    /** 当前快照（从没读到过时全是未知）。 */
     fun snapshot(): VehicleSignalsSnapshot
 
-    /** 订阅信号变化，注册时立刻推一次当前快照；返回取消订阅的函数。 */
-    fun subscribe(listener: (VehicleSignalsSnapshot) -> Unit): () -> Unit
+    /**
+     * 订阅读数：每来一次读数回调一次 [VehicleSignalListener.onSample]；读不到回调 [VehicleSignalListener.onUnavailable]。
+     * 不补推历史读数（订阅方从零开始，不拿上一次的旧档位）。返回取消订阅的函数，取消后不再回调。
+     */
+    fun subscribe(listener: VehicleSignalListener): () -> Unit
+
+    /** 读不到信号的原因（信号源没建起来、探针连续失败等）；正常时为 `null`。底座只拿它记日志与标缺。 */
+    fun unavailableReason(): String? = null
+
+    /** 投屏已经开始出画面：读信号如果要向车主要授权，最早从这个时刻起才允许。 */
+    fun onProjectionVisible() {}
+
+    /**
+     * 登记「现在可不可以为读信号向车主要授权」：信号源在要弹授权之前调用它，返回 false 就不弹。
+     * 没登记时一律不弹。订阅方用它表达「协议正在用这个信号、且不是手动测试模式」这类条件。
+     */
+    fun setAuthorizationWanted(wanted: () -> Boolean) {}
+
+    /**
+     * 手机经协议下发的车辆数据报文里，车型相关而协议暂未解析的那些（车型侧只用来探测与记日志，不回应答）。
+     * [label] 是协议给的说明（消息名与处置），[reply] 是协议已回的应答摘要；都可以为空。
+     */
+    fun onVehicleData(module: Long, type: Int, data: ByteArray, label: String, reply: String? = null) {}
 }
 
 // ============================================================================================
@@ -328,8 +372,11 @@ data class MediaCard(
 
 /** 仪表歌名输出。 */
 interface ClusterSongOutput {
-    /** 在仪表上显示（或更新）[card]；传 `null` 表示清空仪表卡片。 */
-    fun show(card: MediaCard?): OutputResult
+    /** 在仪表上显示（或更新）[card]。 */
+    fun show(card: MediaCard): OutputResult
+
+    /** 清空仪表卡片。从未显示过（车型侧还没为它建后台资源）时什么都不做，也不为此去建。 */
+    fun clear(): OutputResult
 }
 
 /**
@@ -348,12 +395,42 @@ interface CallPopupShield {
 
     /** 当前是否有生效中的租约。 */
     val leased: Boolean
+
+    /** 这台车机有没有这项能力（装了原车电话应用、系统版本够）；没有时底座不显示相关设置。 */
+    val available: Boolean
+
+    /**
+     * 通话音频链路变了：[active] 为 true 表示 [sessionOwner] 这条投屏连接正在用手机的虚拟调制解调器通话，
+     * [phoneAddress] 是手机的蓝牙地址；为 false 表示这条连接的通话结束。车型侧据此决定要不要让原车蓝牙 HFP 让位。
+     */
+    fun onCallLinkChanged(sessionOwner: Any, active: Boolean, phoneAddress: String?)
+
+    /**
+     * 底座登记「虚拟调制解调器通道现在通不通」的查询。车型侧在需要的时候（开关变化、通话链路变化）自己来问，
+     * 登记本身不触发任何动作。
+     */
+    fun setCallLinkModeQuery(query: () -> Boolean) {}
+
+    /**
+     * 虚拟调制解调器通道的通断发生了变化（车主在规范页插拔这一项）。不通时原车蓝牙 HFP 立刻接回；
+     * 通时按当前通话链路重新决定。
+     */
+    fun onCallLinkModeChanged(virtualModem: Boolean)
+
+    /**
+     * 投屏里的通话开始（[active] 为 true）或结束。[reason] 只进日志；[urgent] 为 true 时不做节流、立刻处理
+     * （例如刚好捕获到原车来电弹窗即将弹出）。
+     */
+    fun onCallStateChanged(active: Boolean, reason: String, urgent: Boolean = false)
 }
 
 /** 应用让位（投屏认证期间临时停用车机自带导航等应用，结束后恢复）。 */
 interface AppYieldOutput {
     /** 上次让位还没恢复（进程中途没了）时为 `true`，宿主启动时要触发一次 [recoverOnStartup]。 */
     val hasPendingRestore: Boolean
+
+    /** 车机上装没装任一会让位的目标应用；没装时底座不显示相关设置。 */
+    val isAnyTargetInstalled: Boolean
 
     /** 投屏开始认证：按用户设置停用目标应用。 */
     fun onProjectionAuthenticated(source: String, manual: Boolean = false)

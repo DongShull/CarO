@@ -88,7 +88,7 @@ import org.caro.receiver.hicar.isPhoneDataRequest
 import org.caro.receiver.hicar.FusionNavRelayState
 import org.caro.receiver.hicar.FusionPresentation
 import org.caro.receiver.hicar.FusionSceneItem
-import org.caro.receiver.byd.ParkingReading
+import org.caro.receiver.hicar.HiCarDrivingMode
 import org.caro.receiver.platform.log.Log
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -185,7 +185,7 @@ internal fun FusionHomeScreen(
                         )
                         if (state.drivingRestrictionEnabled) {
                             when (state.drivingMode) {
-                                ParkingReading.DRIVING -> Text(
+                                HiCarDrivingMode.DRIVING -> Text(
                                     text = "行车中 · P标锁定",
                                     style = UiType.footer(compact),
                                     color = Palette.Warn,
@@ -195,7 +195,7 @@ internal fun FusionHomeScreen(
                                         .border(1.dp, Palette.WarnBorder, badgeShape)
                                         .padding(horizontal = 10.dp, vertical = 3.dp),
                                 )
-                                ParkingReading.PARKING -> Text(
+                                HiCarDrivingMode.PARKING -> Text(
                                     text = "P 档",
                                     style = UiType.footer(compact),
                                     color = Palette.Text2,
