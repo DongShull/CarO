@@ -133,6 +133,8 @@ internal class AudioOutput(
     @Volatile
     private var micSessionActive = false
     private var lastCallAudioAt = Long.MIN_VALUE / 2
+    /** 本通电话（当前 ACTIVE 段）是否真的收到过通话下行音频；从未收到时看门狗静默兜底不生效，防止把音频走 HFP 的真通话误判成卡死。 */
+    private var callAudioSeenInPhase = false
     private var lastHangupAt = Long.MIN_VALUE / 2
     private var droppedCallPackets = 0L
     private val audioManager = app.getSystemService(AudioManager::class.java)
@@ -164,6 +166,7 @@ internal class AudioOutput(
             if (!active) return
             Log.w(TAG, "[$attemptId] 504 插头在通话期间被拔出，立即归零退出 MODE_IN_COMMUNICATION 并恢复媒体焦点")
             callPhase = PhoneCallPhase.IDLE
+            callAudioSeenInPhase = false
             lastHangupAt = SystemClock.elapsedRealtime()
             clearInferredCall()
             cancelCallWatchdog()
@@ -230,9 +233,9 @@ internal class AudioOutput(
                 }
                 callWatchdogScheduled = true
                 callHandler.postDelayed(this, delayMs)
-                micSessionActive to lastCallAudioAt
+                Triple(micSessionActive, lastCallAudioAt, callAudioSeenInPhase)
             }
-            focusController()?.stuckCallWatchdog(check.first, check.second)
+            focusController()?.stuckCallWatchdog(check.first, check.second, check.third)
         }
     }
 
@@ -445,6 +448,7 @@ internal class AudioOutput(
 
     private fun observeCallAudio(now: Long) {
         lastCallAudioAt = now
+        callAudioSeenInPhase = true
         if (callPhase.isActiveCall) return
         inferredCallUntil = now + CALL_AUDIO_TIMEOUT_MS
         if (!callTimeoutScheduled) {
@@ -949,6 +953,7 @@ internal class AudioOutput(
                 val before = audioRouteSummary()
                 Log.w(TAG, "[$attemptId] 通话看门狗恢复判定：$detail | 原始状态：$before")
                 callPhase = PhoneCallPhase.IDLE
+                callAudioSeenInPhase = false
                 lastHangupAt = SystemClock.elapsedRealtime()
                 clearInferredCall()
                 cancelCallWatchdog()
@@ -1022,6 +1027,7 @@ internal class AudioOutput(
             if (phase != null && phase != PhoneCallPhase.IDLE) {
                 if (phase.isActiveCall) {
                     lastCallAudioAt = SystemClock.elapsedRealtime()
+                    callAudioSeenInPhase = false
                     clearInferredCall()
                     refreshCommunicationMode("504通话接通(${phase.code})")
                 }
@@ -1032,6 +1038,7 @@ internal class AudioOutput(
                 return
             } else {
                 if (wasInCall) lastHangupAt = SystemClock.elapsedRealtime()
+                callAudioSeenInPhase = false
                 clearInferredCall()
                 cancelCallWatchdog()
                 refreshCommunicationMode("504通话挂断")

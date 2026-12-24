@@ -557,6 +557,41 @@ class AudioFocusPolicyTest {
         assertTrue(noMediaPolicy.stateSummary(media).contains("call=IDLE"))
     }
 
+    /**
+     * 回归：接通后通话胶囊中途消失。停用比亚迪原生电话后通话音频走 HFP 硬件通道，HiCar 音频路
+     * 全程没有下行包（down=0）且麦克风未启动，看门狗按「麦克风已停+通话下行静默」在接通 15 秒后
+     * 把真通话误判成卡死并强制归零，胶囊被取消。本通从未收到过通话下行音频时静默兜底必须不生效。
+     */
+    @Test
+    fun watchdogDoesNotForceIdleWhenCallAudioPathNeverEstablished() {
+        // 手机没有要媒体焦点、媒体也不在出声：只剩「麦克风已停+通话下行静默」这一条兜底依据
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.callStateChanged(AudioFocusPolicy.CallPhase.ACTIVE, 1_000), 1_000)
+        // 音频路径从未打通：全程 down=0（lastCallAudioAt 停在接通锚点），麦克风也没启动过
+        for (silenceMs in 1_000L..30_000L step 1_000L) {
+            val cmds = policy.stuckCallWatchdog(1_000L + silenceMs, micActive = false, lastCallAudioAt = 1_000, sawCallAudio = false)
+            assertEquals(emptyList<Command.StuckCallRecovered>(), cmds.filterIsInstance<Command.StuckCallRecovered>())
+            assertTrue(policy.stateSummary(media).contains("call=ACTIVE"), "静默 ${silenceMs}ms 时通话被误归零：$cmds")
+        }
+        // 一旦本通收到了下行音频，静默兜底照常生效
+        val recovered = policy.stuckCallWatchdog(31_001, micActive = false, lastCallAudioAt = 1_000, sawCallAudio = true)
+        assertTrue(recovered.filterIsInstance<Command.StuckCallRecovered>().single().reason == AudioFocusPolicy.StuckCallReason.MIC_AND_CALL_SILENCE)
+        assertTrue(policy.stateSummary(media).contains("call=IDLE"))
+    }
+
+    /** 音频路径从未打通、但手机主动要媒体焦点且媒体在出声时，看门狗仍应判定通话结束（防真卡死永不恢复）。 */
+    @Test
+    fun watchdogStillRecoversViaMediaRequestWhenCallAudioNeverEstablished() {
+        val policy = stuckActiveCallPolicy()
+        // 音频从未建立；手机要媒体焦点且媒体正在出声
+        policy.phoneRequested(media, 20_000, Gain.GAIN)
+        policy.granted(policy.soundStarted(media, 20_100), 20_100)
+        val recovered = policy.stuckCallWatchdog(35_100, micActive = false, lastCallAudioAt = 1_000, sawCallAudio = false)
+        val marker = recovered.filterIsInstance<Command.StuckCallRecovered>().single()
+        assertEquals(AudioFocusPolicy.StuckCallReason.MEDIA_FOCUS_REQUESTED, marker.reason)
+        assertTrue(policy.stateSummary(media).contains("call=IDLE"))
+    }
+
     @Test
     fun stuckCallWatchdogPeriodicChecksContinueUntilSilenceThreshold() {
         val policy = stuckActiveCallPolicy()

@@ -97,10 +97,10 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
     /** 手机报通话状态（来电、通话中、挂断）。 */
     fun callStateChanged(phase: AudioFocusPolicy.CallPhase) = post { policy.callStateChanged(phase, now()) }
 
-    /** 独立通话看门狗检查：由应用层按周期调用，传入当前是否麦克风活跃与最近通话下行包时间。 */
-    fun stuckCallWatchdog(micActive: Boolean, lastCallAudioAt: Long) = post {
+    /** 独立通话看门狗检查：由应用层按周期调用，传入当前是否麦克风活跃、最近通话下行包时间、本通是否收到过通话下行音频。 */
+    fun stuckCallWatchdog(micActive: Boolean, lastCallAudioAt: Long, sawCallAudio: Boolean) = post {
         val before = policy.stateSummary(AudioUsage.MEDIA)
-        val cmds = policy.stuckCallWatchdog(now(), micActive, lastCallAudioAt)
+        val cmds = policy.stuckCallWatchdog(now(), micActive, lastCallAudioAt, sawCallAudio)
         if (cmds.isNotEmpty()) {
             listener.onLog("音频焦点：通话看门狗检查 | 前=$before -> 后=${policy.stateSummary(AudioUsage.MEDIA)} cmds=$cmds")
         }

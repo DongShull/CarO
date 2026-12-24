@@ -376,16 +376,25 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
      * 满足任一依据就把通话状态强制归零并恢复媒体音量：
      * 1. 手机明确请求媒体焦点、媒体正在出声、通话下行静默超过 [STUCK_CALL_MEDIA_SILENCE_MS]；
      * 2. 麦克风已停、通话下行静默超过 [ACTIVE_CALL_SILENCE_RELEASE_MS]（保留原有兜底）。
+     * 本通电话从未收到过任何通话下行音频（[sawCallAudio] = false）时，依据 2 不生效：这更可能是
+     * 通话音频路径没有建立（例如手机把通话音频走了 HFP 硬件通道，HiCar 音频路一直没有包），
+     * 不是「通话已结束」，强制归零会在真通话进行中把通话胶囊取消。依据 1 不受该门控：手机主动
+     * 要媒体焦点且媒体在出声，即便全程没有通话音频也能确认通话确实结束了。
      * 不改动正常 callState=0 的挂断路径。
      */
-    fun stuckCallWatchdog(nowMillis: Long, micActive: Boolean, lastCallAudioAt: Long): List<Command> {
+    fun stuckCallWatchdog(
+        nowMillis: Long,
+        micActive: Boolean,
+        lastCallAudioAt: Long,
+        sawCallAudio: Boolean = true,
+    ): List<Command> {
         if (callPhase != CallPhase.ACTIVE || micActive) return emptyList()
         val media = slot(AudioUsage.MEDIA)
         val silenceMs = nowMillis - lastCallAudioAt
         val mediaSounding = media.sounding
         val phoneWantsMedia = media.phoneWants
         val mediaRecovery = phoneWantsMedia && mediaSounding > 0 && silenceMs >= STUCK_CALL_MEDIA_SILENCE_MS
-        val silenceRecovery = silenceMs >= ACTIVE_CALL_SILENCE_RELEASE_MS
+        val silenceRecovery = sawCallAudio && silenceMs >= ACTIVE_CALL_SILENCE_RELEASE_MS
         if (!mediaRecovery && !silenceRecovery) return emptyList()
         val reason = if (mediaRecovery) StuckCallReason.MEDIA_FOCUS_REQUESTED else StuckCallReason.MIC_AND_CALL_SILENCE
         val thresholdMs = if (mediaRecovery) STUCK_CALL_MEDIA_SILENCE_MS else ACTIVE_CALL_SILENCE_RELEASE_MS
