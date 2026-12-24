@@ -26,7 +26,7 @@ import org.json.JSONObject
  *
  * - **传什么**：[LogRecorder] 的全部日志（上一份 log.1.txt + 当前 log.txt 的全部新增尾部 + crash.txt），
  *   上报会话的「设置快照」（[SettingsSnapshotDump]，敏感键已脱敏）与车型/系统/版本/协议信息（文件名与提交说明都带）。
- *   按「全量」要求不做内容删减；投屏时暂停搜 Wi-Fi 等键值脱敏在快照内完成。
+ *   正文逐行强制脱敏，设置仅含白名单项。
  * - **何时传**：App 启动（延迟 12 秒等日志文件就绪）、投屏会话断开（[requestDrain]）、网络恢复（ConnectivityManager 回调）。
  *   满足「有用了 → 断开 → 再次重启就把上次的全量日志全部上报」的节奏；无网络期间日志在本地文件里自然积攒，
  *   恢复后按字节增量把积攒部分全部补报。
@@ -156,8 +156,11 @@ internal object AutoLogUploader {
             if (length == sent) continue
             while (state.files[key] ?: 0L < length) {
                 val offset = state.files[key] ?: 0L
-                val end = minOf(offset + chunkBytes, length)
-                val ok = uploadChunk(app, file, key, offset, end, model)
+                val chunk = runCatching { readChunk(file, offset, minOf(offset + chunkBytes, length)) }
+                    .getOrElse { markFailure(); return }
+                val (end, body) = chunk
+                if (end == offset) break // 等待完整行
+                val ok = uploadChunk(app, key, offset, end, model, body)
                 if (!ok) {
                     markFailure()
                     persistState(app)
@@ -191,30 +194,39 @@ internal object AutoLogUploader {
 
     // ---------------------------------------------------------------- 单块上传
 
-    /** 把文件 [offset,end) 的尾部按 Gitee contents 接口创建为独立文件；成功 true。 */
-    private fun uploadChunk(app: Context, file: File, key: String, offset: Long, end: Long, model: String): Boolean {
-        val bytes = runCatching {
-            RandomAccessFile(file, "r").use { raf ->
-                raf.seek(offset)
-                val buf = ByteArray((end - offset).toInt())
-                raf.readFully(buf)
-                buf
+    internal fun safeBody(raw: String) = raw.lineSequence()
+        .joinToString("\n", transform = DiagnosticsLogPipeline::redactSensitive).encodeToByteArray()
+
+    // 偏移按原始字节计，不能让分块拆开待脱敏字段。
+    internal fun readChunk(file: File, offset: Long, limit: Long): Pair<Long, ByteArray> =
+        RandomAccessFile(file, "r").use { input ->
+            // 旧版本可能停在敏感字段中间，回到该行开头重新脱敏。
+            var start = offset
+            while (start > 0) {
+                input.seek(start - 1)
+                if (input.read() == 10) break
+                start--
             }
-        }.getOrElse { e ->
-            Log.w(TAG, "读取日志尾部失败（${file.name} @$offset）：${e.javaClass.simpleName}")
-            return false
+            input.seek(start)
+            val data = ByteArray((limit - start).toInt())
+            input.readFully(data)
+            val size = if (file.name == LogRecorder.CRASH && limit == input.length()) data.size
+                else data.indexOfLast { it == 10.toByte() } + 1
+            if (start + size <= offset) return offset to byteArrayOf()
+            start + size to safeBody(data.decodeToString(0, size))
         }
+
+    private fun uploadChunk(app: Context, key: String, offset: Long, end: Long, model: String, bytes: ByteArray): Boolean {
         state.seq += 1
         val stamp = SimpleDateFormat("HHmm", Locale.US).format(Date())
         val name = "${stamp}_${model}_auto_${key.substringBeforeLast('.')}_${state.seq}.log"
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val summary = "[诊断-自动] $model(A${Build.VERSION.RELEASE}) | CarO ${BuildConfig.VERSION_NAME} | " +
             "${protocol(app)} | $key 增量 ${bytes.size} 字节（偏移 $offset～$end）"
-        val redact = org.caro.receiver.settings.AppSettings(app).redactLogs
         val payload = JSONObject()
             .put("access_token", BuildConfig.REPORT_TOKEN)
             .put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
-            .put("message", if (redact) DiagnosticsLogPipeline.redactSensitive(summary) else summary)
+            .put("message", DiagnosticsLogPipeline.redactSensitive(summary))
             .toString().toByteArray(Charsets.UTF_8)
         val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/logs/auto/$day/$name")
         return runCatching {
@@ -259,13 +271,12 @@ internal object AutoLogUploader {
         val name = "${stamp}_${model}_auto_settings.log"
         val header = "机型=${Build.MODEL}，系统=Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}），" +
             "CarO=${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}），协议=${protocol(app)}，触发=$reason\n"
-        val content = (header + SettingsSnapshotDump.lines(app).joinToString("\n")).toByteArray(Charsets.UTF_8)
-        val redact = org.caro.receiver.settings.AppSettings(app).redactLogs
+        val content = safeBody(header + SettingsSnapshotDump.lines(app).joinToString("\n"))
         val summary = "[诊断-自动] $model | CarO ${BuildConfig.VERSION_NAME} | 设置快照（${content.size} 字节）"
         val payload = JSONObject()
             .put("access_token", BuildConfig.REPORT_TOKEN)
             .put("content", Base64.encodeToString(content, Base64.NO_WRAP))
-            .put("message", if (redact) DiagnosticsLogPipeline.redactSensitive(summary) else summary)
+            .put("message", DiagnosticsLogPipeline.redactSensitive(summary))
             .toString().toByteArray(Charsets.UTF_8)
         val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/logs/auto/$day/$name")
         val ok = runCatching { postPayload(url, payload) == 201 }.getOrDefault(false)

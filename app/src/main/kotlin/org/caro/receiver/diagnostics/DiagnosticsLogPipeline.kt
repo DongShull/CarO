@@ -670,7 +670,7 @@ internal object DiagnosticsLogPipeline {
         """((?:系统热点|热点名称?)\s*[:=：]?\s*「)([^」\r\n]+)(」)""",
     )
     private val SECRET_FIELD = Regex(
-        """((?:passphrase|password|passwd|psk|secret|热点密码|密码)\s*[:=：]\s*)(?:(")(?:\\.|[^"\\\r\n])*("?)|([^\s,;，；）)】\]]+))""",
+        """((?:pair(?:ing)?[_-]?key|配对密钥|passphrase|password|passwd|psk|secret|热点密码|密码)\\*"?\s*[:=：]\s*)(?:(")(?:\\.|[^"\\\r\n])*("?)|([^\s,;，；）)】\]]+))""",
         RegexOption.IGNORE_CASE,
     )
     private val LONG_HEX_FIELD = Regex("""((?:publicKey|usbTransportIdentifier|usbIdentifier|serialNumber|deviceId|token)\s*[:=：]\s*"?)([0-9A-Za-z_-]{12,})("?)""", RegexOption.IGNORE_CASE)
@@ -678,7 +678,7 @@ internal object DiagnosticsLogPipeline {
     private val SIGNATURE_PARAM = Regex("""([?&]signature=)[^&\s"']+""", RegexOption.IGNORE_CASE)
     private val IPV4 = Regex("""(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])""")
     private val IPV6 = Regex("""(?<![0-9A-Fa-f:])(?:fe80|fc[0-9a-fA-F]{2}|fd[0-9a-fA-F]{2}|2[0-9a-fA-F]{3})::[0-9A-Fa-f:]+(?![0-9A-Fa-f:])""", RegexOption.IGNORE_CASE)
-    private val GEO_COORD = Regex("""((?:lat|lon|latitude|longitude|纬度|经度)\s*[:=：]\s*)-?\d{1,3}\.\d{3,}""", RegexOption.IGNORE_CASE)
+    private val GEO_COORD = Regex("""((?:lat|lon|lng|latitude|longitude|纬度|经度|solar_last_(?:lat|lon)_bits)\\*"?\s*[:=：]\s*\\*"?)-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?""", RegexOption.IGNORE_CASE)
     // 允许转义 JSON 的 \" 前后缀；长字段名排在前，避免 pin 抢先匹配 pin_code / plain_pin_code。
     private val PIN_FIELD = Regex(
         """((?:plain_pin_code|pin_code|pinCode|pin|连接码|配对码)\\*"?\s*[:=：]\s*\\*"?)(\d{4,8})(\\*"?)""",
@@ -686,7 +686,7 @@ internal object DiagnosticsLogPipeline {
     )
     private val QR_FIELD = Regex("""hicar://[^\s"'，,]+""", RegexOption.IGNORE_CASE)
     private val SESSION_KEY_FIELD = Regex(
-        """((?:sessionKey|sharedSecret|authData|access_token|CAR_KEY|exAuthInfo|session_key)\s*[:=：]\s*"?)([0-9A-Za-z+/=_-]{8,})("?)""",
+        """((?:sessionKey|sharedSecret|authData|access_token|CAR_KEY|exAuthInfo|session_key)\\*"?\s*[:=：]\s*"?)([0-9A-Za-z+/=_-]{8,})("?)""",
         RegexOption.IGNORE_CASE,
     )
     // 允许截断未闭合引号("?)，防止 516 预览截断在 ContactName/RemoteNumber 中间导致明文泄漏。
