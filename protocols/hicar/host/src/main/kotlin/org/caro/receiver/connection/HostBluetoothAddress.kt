@@ -38,8 +38,11 @@ object HostBluetoothAddress {
     /** 磁盘缓存的地址有效期：车机蓝牙地址是出厂值基本不变；超期视为不可信重新探测。 */
     private const val CACHE_TTL_MS = 30L * 24 * 60 * 60 * 1000
 
-    /** 本机 ADB 授权弹窗的最小重复间隔：只在车主主动开始无线连接时发起，点不点允许都不连环弹。 */
-    private const val ADB_ASK_MIN_INTERVAL_MS = 12L * 60 * 60 * 1000
+    /**
+     * 本机 ADB 授权弹窗的最小重复间隔：只在车主主动开始无线连接时发起。实机（vivo）弹窗只停留十几秒、
+     * 错过即自动关闭，所以失败后两分钟即可再试；授权成功进入已验证缓存后不再弹。
+     */
+    private const val ADB_ASK_MIN_INTERVAL_MS = 2L * 60 * 1000
 
     /** 等车主在车机屏幕上点「允许调试」的窗口：人手操作，给足时间。 */
     private const val ADB_ASK_TIMEOUT_MS = 30_000
