@@ -234,7 +234,7 @@ class WirelessPreferences(context: Context) {
 private fun TrustedPeer.dialId() = java.security.MessageDigest.getInstance("SHA-256")
     .digest(serviceId.toByteArray() + authId).joinToString("") { "%02x".format(it) }
 
-internal fun remainingPhones(ids: Map<String, String?>, deleted: String?): List<String> {
+fun remainingPhones(ids: Map<String, String?>, deleted: String?): List<String> {
     if (deleted == null) return emptyList()
     // 旧版本没有关联。无法定位时停拨未关联地址，保留已知属于其他配对的手机。
     val mapped = deleted in ids.values

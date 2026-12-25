@@ -25,6 +25,7 @@ android {
 dependencies {
     api(project(":base:contract:projection-api"))
     api(project(":base:contract:host-ui"))
+    api(project(":base:contract:vehicle"))
     api(project(":base:platform"))
     api(project(":protocols:hicar:common"))
     api(project(":protocols:hicar:session"))

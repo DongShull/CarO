@@ -23,13 +23,13 @@ import java.net.Socket
  * 占位 02:00:00:00:00:00、全 0、全 F、组播地址一律排除；单路合法真值即可采用，多路一致时加权更高。
  * 诊断日志保留完整 MAC，脱敏由诊断管线统一处理，不在源头预脱敏。
  */
-internal enum class WifiMacTrustTier(val weight: Int, val code: String) {
+enum class WifiMacTrustTier(val weight: Int, val code: String) {
     T0(100, "T0"),
     T0_PRIVILEGED(100, "T0'"),
     T1(60, "T1"),
 }
 
-internal enum class WifiMacEvidence(val tier: WifiMacTrustTier, val route: Int) {
+enum class WifiMacEvidence(val tier: WifiMacTrustTier, val route: Int) {
     CONTROLLER(WifiMacTrustTier.T1, 1),
     NETWORK_INTERFACE(WifiMacTrustTier.T1, 2),
     SYSFS(WifiMacTrustTier.T1, 3),
@@ -37,13 +37,13 @@ internal enum class WifiMacEvidence(val tier: WifiMacTrustTier, val route: Int) 
     ADB(WifiMacTrustTier.T0_PRIVILEGED, 5),
 }
 
-internal enum class WifiMacProbeStatus {
+enum class WifiMacProbeStatus {
     VERIFIED,
     CONFLICT,
     EMPTY,
 }
 
-internal data class WifiMacSnapshot(
+data class WifiMacSnapshot(
     val address: String? = null,
     val status: WifiMacProbeStatus = WifiMacProbeStatus.EMPTY,
     val score: Int = 0,
@@ -55,21 +55,21 @@ internal data class WifiMacSnapshot(
     val isVerified: Boolean get() = status == WifiMacProbeStatus.VERIFIED && address != null
 }
 
-internal data class WifiMacReading(
+data class WifiMacReading(
     val source: String,
     val evidence: WifiMacEvidence,
     val raw: String?,
 )
 
-internal data class WifiMacPath(
+data class WifiMacPath(
     val source: String,
     val evidence: WifiMacEvidence,
     val read: () -> String?,
 )
 
-internal class WifiMacSkip(val reason: String) : Exception(reason)
+class WifiMacSkip(val reason: String) : Exception(reason)
 
-internal object WifiMacPolicy {
+object WifiMacPolicy {
     private const val WIN_THRESHOLD = 60
 
     private val PLACEHOLDERS = setOf(
@@ -200,7 +200,7 @@ internal object WifiMacPolicy {
     )
 }
 
-internal class WifiMacProbe(
+class WifiMacProbe(
     private val now: () -> Long,
     private val retryMillis: Long,
     private val verifiedTtlMillis: Long = DEFAULT_VERIFIED_TTL_MS,
@@ -223,7 +223,7 @@ internal class WifiMacProbe(
         return snapshot.address
     }
 
-    internal fun probe(paths: () -> Sequence<WifiMacPath>): WifiMacSnapshot {
+    fun probe(paths: () -> Sequence<WifiMacPath>): WifiMacSnapshot {
         val readings = paths().mapIndexed { index, path ->
             var failure: String? = null
             val raw = try {
@@ -266,7 +266,7 @@ internal class WifiMacProbe(
 }
 
 /** 只读本机 WiFi MAC。每路独立失败，单路合法真值即可显示；诊断日志记录每路结果与定案依据。 */
-internal object HostWifiMac {
+object HostWifiMac {
     private const val TAG = "CarO-WifiMac"
     private const val MAX_FILE_BYTES = 128
     private const val ADB_TIMEOUT_MS = 1_500
