@@ -1,8 +1,6 @@
 package org.caro.receiver.vehicle
 
 import android.content.Context
-import org.caro.receiver.core.dmsdp.ModemProbe
-import org.caro.receiver.protocolhost.ProtocolCapabilityRegistry
 import org.caro.receiver.vehicle.api.AccessibilityKeepAlive
 import org.caro.receiver.vehicle.api.DefaultMirrorFrameSpec
 import org.caro.receiver.vehicle.api.MediaCard
@@ -72,7 +70,7 @@ internal object VehicleBridge {
 
     /** 应用启动及手动切换车型时调用：把协议侧的状态变化接到当前车型的输出上（先摘掉旧车型监听）。 */
     fun attach(context: Context) {
-        plugListener?.let { old -> runCatching { ProtocolCapabilityRegistry.removePlugListener(old) } }
+        plugListener?.let { old -> runCatching { org.caro.receiver.platform.host.HostRuntimeCallbacks.removeCapabilityPlugListener?.invoke(old) } }
         plugListener = null
         val shield = outputs(context)?.callPopupShield ?: return
         shield.setCallLinkModeQuery { callLinkVirtualModem() }
@@ -81,12 +79,12 @@ internal object VehicleBridge {
             if (type == 523) shield.onCallLinkModeChanged(plugged && callLinkVirtualModem())
         }
         plugListener = listener
-        ProtocolCapabilityRegistry.addPlugListener(listener)
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.addCapabilityPlugListener?.invoke(listener)
     }
 
     /** 手机的虚拟调制解调器通道现在通不通：523 插着且通话探针选的是虚拟通话。 */
     private fun callLinkVirtualModem(): Boolean =
-        ProtocolCapabilityRegistry.isPlugged(523) && ProtocolCapabilityRegistry.modemProbe == ModemProbe.VIRTUAL
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.isCapabilityPlugged?.invoke(523) == true && org.caro.receiver.platform.host.HostRuntimeCallbacks.isVirtualModemProbe?.invoke() == true
 
     /** 协议收到曲目信息（例如 HiCar 515）：交给车型写仪表。 */
     fun showClusterSong(

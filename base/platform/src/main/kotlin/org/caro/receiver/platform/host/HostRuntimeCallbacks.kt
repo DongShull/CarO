@@ -9,4 +9,8 @@ object HostRuntimeCallbacks {
     @Volatile var onBluetoothSilentModeChanged: (() -> Unit)? = null
     @Volatile var isAnyProjectionActive: (() -> Boolean)? = null
     @Volatile var onCallStateChanged: ((Boolean, String) -> Unit)? = null
+    @Volatile var addCapabilityPlugListener: (((Int, Boolean) -> Unit) -> Unit)? = null
+    @Volatile var removeCapabilityPlugListener: (((Int, Boolean) -> Unit) -> Unit)? = null
+    @Volatile var isCapabilityPlugged: ((Int) -> Boolean)? = null
+    @Volatile var isVirtualModemProbe: (() -> Boolean)? = null
 }

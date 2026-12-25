@@ -9,6 +9,7 @@ import org.caro.receiver.core.session.MirrorWindow
 import org.caro.receiver.core.session.SessionAction
 import org.caro.receiver.core.session.SessionOutput
 import org.caro.receiver.platform.media.VideoStats
+import org.caro.receiver.projection.api.MirrorPresentation
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.caro.receiver.platform.display.MirrorBoundsComputation
 import org.caro.receiver.platform.display.MirrorFrameGeometry
@@ -17,15 +18,6 @@ import org.caro.receiver.platform.display.MirrorSurfaceBridge
 import org.caro.receiver.platform.display.MirrorSurfaceSizing
 import org.caro.receiver.vehicle.api.DefaultMirrorFrameSpec
 
-data class MirrorPresentation(
-    val attempt: Int,
-    val display: MirrorSize,
-    val fullscreen: Boolean,
-    val canToggle: Boolean,
-    val secure: Boolean,
-    val needsResolution: Boolean,
-    val targetSurface: MirrorSize = display,
-)
 
 /** 每次连接独立创建，在连接调度线程处理状态，发送时在协议线程再次检查插头。 */
 class MirrorController(

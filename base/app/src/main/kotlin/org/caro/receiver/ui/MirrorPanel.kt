@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import org.caro.receiver.platform.display.MirrorOverlayPhysics
 import org.caro.receiver.vehicle.VehicleBridge
-import org.caro.receiver.protocolhost.MirrorPresentation
+import org.caro.receiver.projection.api.MirrorPresentation
 import org.caro.receiver.projection.api.MirrorSize
 import org.caro.receiver.platform.log.Log
 import kotlinx.coroutines.delay

@@ -1,5 +1,7 @@
 package org.caro.receiver.protocolhost
 
+import org.caro.receiver.projection.api.MirrorPresentation
+
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context

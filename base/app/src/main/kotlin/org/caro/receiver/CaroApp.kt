@@ -245,6 +245,18 @@ class CaroApp : Application() {
         org.caro.receiver.platform.host.HostRuntimeCallbacks.onCallStateChanged = { active, source ->
             org.caro.receiver.vehicle.VehicleBridge.callStateChanged(this, active, source)
         }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.addCapabilityPlugListener = {
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.addPlugListener(it)
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.removeCapabilityPlugListener = {
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.removePlugListener(it)
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.isCapabilityPlugged = {
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(it)
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.isVirtualModemProbe = {
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.modemProbe == org.caro.receiver.core.dmsdp.ModemProbe.VIRTUAL
+        }
         val onCreateStart = SystemClock.elapsedRealtime()
         org.caro.receiver.update.AppUpdater.restoreChannel(this)
         org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.init(this)

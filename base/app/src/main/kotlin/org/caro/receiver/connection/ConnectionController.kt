@@ -40,7 +40,7 @@ import org.caro.receiver.protocolhost.FusionPresentation
 import org.caro.receiver.protocolhost.FusionProbeLogger
 import org.caro.receiver.protocolhost.FusionListRequests
 import org.caro.receiver.protocolhost.MirrorController
-import org.caro.receiver.protocolhost.MirrorPresentation
+import org.caro.receiver.projection.api.MirrorPresentation
 import org.caro.receiver.core.session.DesktopMode
 import org.caro.receiver.projection.api.MirrorSize
 import org.caro.receiver.projection.api.ProjectionInput
