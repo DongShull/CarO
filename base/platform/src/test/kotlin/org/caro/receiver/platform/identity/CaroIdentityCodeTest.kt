@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -314,6 +315,92 @@ class CaroIdentityCodeTest {
         assertEquals(CaroIdentityCode.compute(CaroIdentityCode.Materials(), persistedFallback), buildOnly)
         for (layer in CaroIdentityCode.Layer.entries) {
             assertFalse(layer.label.contains("主板"), "Build 字段不该再有对应的身份层级：${layer.label}")
+        }
+    }
+
+    // ---- 层级记忆：记住的层优先沿用；读不到才回到默认优先级 ----
+
+    @Test
+    fun rememberedLayerWinsEvenWhenAHigherLayerBecomesReadable() {
+        // 回归：首启时序列号读不到、选中 Widevine 并记住；后来系统升级后序列号读得到了，也不该换层。
+        val result = CaroIdentityCode.resolve(everyLayer, persistedFallback, CaroIdentityCode.Layer.WIDEVINE)
+        assertEquals(listOf(CaroIdentityCode.Layer.WIDEVINE), result.code.layers)
+        assertEquals(CaroIdentityCode.compute(CaroIdentityCode.Materials(widevineId = syntheticWidevineId)), result.code)
+        assertFalse(result.rememberedMissed)
+        assertEquals(CaroIdentityCode.Layer.WIDEVINE, result.selected)
+    }
+
+    @Test
+    fun rememberedLayerKeepsTheIdWhenOtherLayersDisappear() {
+        // 回归：记住 Widevine 后，Android ID 这次读得到、下次读不到，都不该动 ID。
+        val result = CaroIdentityCode.resolve(everyLayer, persistedFallback, CaroIdentityCode.Layer.WIDEVINE)
+        assertEquals(result.code, CaroIdentityCode.resolve(everyLayer.copy(androidId = null), persistedFallback, CaroIdentityCode.Layer.WIDEVINE).code)
+        assertEquals(result.code, CaroIdentityCode.resolve(everyLayer.copy(serial = null), persistedFallback, CaroIdentityCode.Layer.WIDEVINE).code)
+        assertEquals(result.code, CaroIdentityCode.resolve(everyLayer.copy(widevineId = syntheticWidevineId.uppercase()), persistedFallback, CaroIdentityCode.Layer.WIDEVINE).code)
+    }
+
+    @Test
+    fun unreadableRememberedLayerFallsBackToTheHighestReadableLayerAndIsMarked() {
+        // 记住 Widevine，这次读不到：回到默认优先级，从最高的可用层重新选，并标出来让上层记日志、更新记忆。
+        val serialStillThere = CaroIdentityCode.resolve(everyLayer.copy(widevineId = null), persistedFallback, CaroIdentityCode.Layer.WIDEVINE)
+        assertTrue(serialStillThere.rememberedMissed)
+        assertEquals(listOf(CaroIdentityCode.Layer.SERIAL), serialStillThere.code.layers)
+        assertEquals(CaroIdentityCode.Layer.SERIAL, serialStillThere.selected)
+
+        val onlyAndroidLeft = CaroIdentityCode.resolve(
+            CaroIdentityCode.Materials(widevineId = "f".repeat(64), androidId = syntheticAndroidId),
+            persistedFallback,
+            CaroIdentityCode.Layer.WIDEVINE,
+        )
+        assertTrue(onlyAndroidLeft.rememberedMissed)
+        assertEquals(listOf(CaroIdentityCode.Layer.ANDROID_ID), onlyAndroidLeft.code.layers)
+        assertEquals(CaroIdentityCode.Layer.ANDROID_ID, onlyAndroidLeft.selected)
+    }
+
+    @Test
+    fun unreadableRememberedLayerWithNothingLeftDegradesAndIsMarked() {
+        val result = CaroIdentityCode.resolve(CaroIdentityCode.Materials(), persistedFallback, CaroIdentityCode.Layer.ANDROID_ID)
+        assertTrue(result.code.degraded)
+        assertTrue(result.rememberedMissed)
+        assertEquals(CaroIdentityCode.Layer.RANDOM_FALLBACK, result.selected)
+        assertEquals(CaroIdentityCode.compute(CaroIdentityCode.Materials(), persistedFallback), result.code)
+    }
+
+    @Test
+    fun withoutMemoryResolveIsExactlyTheDefaultChoice() {
+        val cases = listOf(
+            everyLayer,
+            everyLayer.copy(serial = null),
+            CaroIdentityCode.Materials(androidId = syntheticAndroidId),
+            CaroIdentityCode.Materials(),
+        )
+        for (materials in cases) {
+            val expected = CaroIdentityCode.compute(materials, persistedFallback)
+            assertEquals(expected, CaroIdentityCode.resolve(materials, persistedFallback).code)
+            assertEquals(expected, CaroIdentityCode.resolve(materials, persistedFallback, null).code)
+            // 随机降级不是主原料层，拿它当记忆等于没有记忆。
+            assertEquals(expected, CaroIdentityCode.compute(materials, persistedFallback, CaroIdentityCode.Layer.RANDOM_FALLBACK))
+            assertFalse(CaroIdentityCode.resolve(materials, persistedFallback, CaroIdentityCode.Layer.RANDOM_FALLBACK).rememberedMissed)
+        }
+    }
+
+    @Test
+    fun memoryNeverChangesTheIdOfAnUnchangedDevice() {
+        // 同一台车、各层都读得到：首启选中序列号，之后每次带着记忆算，ID 都与首启相同。
+        val first = CaroIdentityCode.compute(everyLayer)
+        val remembered = CaroIdentityCode.resolve(everyLayer).selected
+        assertEquals(CaroIdentityCode.Layer.SERIAL, remembered)
+        repeat(5) { assertEquals(first, CaroIdentityCode.resolve(everyLayer, remembered = remembered).code) }
+    }
+
+    @Test
+    fun layerNameRoundTripsAndUnknownNamesMeanNoMemory() {
+        val primaries = listOf(CaroIdentityCode.Layer.SERIAL, CaroIdentityCode.Layer.WIDEVINE, CaroIdentityCode.Layer.ANDROID_ID)
+        for (layer in primaries) assertEquals(layer, CaroIdentityCode.layerOf(layer.name))
+        assertEquals(CaroIdentityCode.Layer.SERIAL, CaroIdentityCode.layerOf(" SERIAL "))
+        // 存了个不认识的名字（比如以后删了某个层）：当作没有记忆，不抛异常。
+        for (name in listOf(null, "", "  ", "BOARD_HARDWARE_MODEL", "serial", "Widevine", "随机降级")) {
+            assertNull(CaroIdentityCode.layerOf(name), "不认识的层级名应视为没有记忆：'$name'")
         }
     }
 

@@ -1,6 +1,7 @@
 package org.caro.receiver.platform.identity
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.media.MediaDrm
 import android.os.Build
 import android.provider.Settings
@@ -15,7 +16,9 @@ import java.util.UUID
  * - 原始序列号 / Android ID / Widevine ID 只在本机内存里交给 [CaroIdentityCode.compute] 做哈希，
  *   **不写日志、不上传、不落盘**；
  * - 随机降级 ID 在首次启动生成，双份存储（应用 files 与 noBackupFiles 各一份），
- *   覆盖升级不变、清数据/重装会变；只有主标识原料全缺时才进入哈希。
+ *   覆盖升级不变、清数据/重装会变；只有主标识原料全缺时才进入哈希；
+ * - 上次选中的主原料层也记在同一份偏好文件里，下次启动优先沿用（[rememberedLayer] / [rememberLayer]），
+ *   记不住只是按默认优先级重选，不影响本次身份码。
  */
 data class ResolvedIdentityMaterials(
     val materials: CaroIdentityCode.Materials,
@@ -30,6 +33,9 @@ object AndroidIdentityMaterials {
     private const val FALLBACK_FILE_NAME = "fallback-id.txt"
     private const val FALLBACK_PREFS = "caro-device-identity"
     private const val FALLBACK_PREF_KEY = "fallback_id"
+
+    /** 层级记忆：上次选中的主原料层名，与降级 ID 存在同一份偏好文件里。 */
+    private const val REMEMBERED_PREF_KEY = "primary_layer"
     private val FALLBACK_PATTERN = Regex("^[A-Za-z0-9-]{8,80}$")
     private val WIDEVINE_UUID: UUID = UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed")
 
@@ -43,7 +49,16 @@ object AndroidIdentityMaterials {
             hardware = runCatching { Build.HARDWARE }.getOrNull(),
             model = runCatching { Build.MODEL }.getOrNull(),
         )
-        return ResolvedIdentityMaterials(materials, ensureFallbackId(app))
+        // 降级 ID 的存储出问题不能连累已经读到的主原料：这里失败只把降级 ID 留空并记一条日志，
+        // 主原料有效时身份码照常算得出；主原料也全缺时由上层再取一次，还取不到才现生成。
+        val fallbackId = runCatching { ensureFallbackId(app) }.getOrElse { e ->
+            Log.w(
+                LOG_TAG,
+                "读取已持久化的随机降级 ID 失败（${e.javaClass.simpleName}），本次降级 ID 留空；主原料可用时身份码不受影响",
+            )
+            ""
+        }
+        return ResolvedIdentityMaterials(materials, fallbackId)
     }
 
     /** 读取硬件序列号：安卓 10+ 多数无权限拿不到，拿不到返回 null；不申请新权限。 */
@@ -120,6 +135,43 @@ object AndroidIdentityMaterials {
             Log.w(LOG_TAG, "随机降级 ID 首次生成但两份存储都没有写入成功：本次的降级身份不保证跨启动一致")
         }
         return chosen
+    }
+
+    /**
+     * 上次选中的主原料层（交给 [CaroIdentityCode.resolve] 优先沿用）。没有、读不出来、或存的是不认识的名字
+     * 都返回 null。存储出问题只记一条日志、不抛异常：读不到记忆无非是按默认优先级重新选一次。
+     */
+    fun rememberedLayer(context: Context): CaroIdentityCode.Layer? {
+        val name = runCatching { identityPrefs(context)?.getString(REMEMBERED_PREF_KEY, null) }
+            .onFailure { Log.w(LOG_TAG, "读取身份码层级记忆失败（${it.javaClass.simpleName}），按首次启动处理") }
+            .getOrNull()
+        return CaroIdentityCode.layerOf(name)
+    }
+
+    /**
+     * 记下这次选中的主原料层，下次启动优先沿用。写不进去只记一条日志、不抛异常：
+     * 没记上无非是下次按默认优先级再选一次，不该影响本次身份码。日志只带层级名，不带任何原始值。
+     */
+    fun rememberLayer(context: Context, layer: CaroIdentityCode.Layer) {
+        var failure: String? = null
+        val written = runCatching {
+            identityPrefs(context)?.edit()?.putString(REMEMBERED_PREF_KEY, layer.name)?.commit() == true
+        }.getOrElse {
+            failure = it.javaClass.simpleName
+            false
+        }
+        if (!written) {
+            Log.w(
+                LOG_TAG,
+                "写入身份码层级记忆失败（${failure ?: "存储不可用"}；本次选中层级=${layer.label}），下次启动按默认优先级重新选层",
+            )
+        }
+    }
+
+    /** 身份码自己的偏好文件（与降级 ID 同一份）。拿不到返回 null，由调用方决定怎么降级。 */
+    private fun identityPrefs(context: Context): SharedPreferences? {
+        val app = context.applicationContext ?: context
+        return runCatching { app.getSharedPreferences(FALLBACK_PREFS, Context.MODE_PRIVATE) }.getOrNull()
     }
 
     private fun fallbackFile(context: Context): File =

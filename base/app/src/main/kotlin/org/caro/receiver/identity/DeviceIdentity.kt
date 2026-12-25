@@ -43,29 +43,51 @@ internal data class DeviceIdentityResolution(
     val usedEphemeralFallback: Boolean,
     /** 解析途中失败过的环节：环节名 + 异常类名，不含原始值，由调用方逐条写日志。 */
     val failures: List<String>,
+    /** 上次记住的主原料层；没有记忆时为 null。 */
+    val rememberedLayer: CaroIdentityCode.Layer?,
+    /** 记住的层这次读不到，没沿用上（改用了哪一层看 [code]）。 */
+    val rememberedMissed: Boolean,
 )
 
 /**
  * 身份码兜底决策。纯函数，不碰安卓类：三个读取动作由调用方注入，都可能抛异常。
- * - 正常：用读到的原料算；
+ * - 正常：用读到的原料算，[rememberedLayer] 读得到就优先沿用；
  * - 读原料失败或计算失败：一律改用**已持久化**的随机降级 ID，按空原料重算；
  * - 连已持久化的降级 ID 都拿不到（抛异常、为空或是坏值）：才现生成一个临时随机 ID 顶上，
  *   并标记 [DeviceIdentityResolution.usedEphemeralFallback]，由调用方打日志说明本次 ID 不保证跨启动一致。
  *
  * 回归的问题：旧实现在「读取原料失败」「计算失败」两条异常路径上各自 `UUID.randomUUID()` 现生成，
- * 每次启动身份码都不一样。
+ * 每次启动身份码都不一样；降级 ID 的存储一出错，还会连累已经读到的有效主原料一起丢掉。
  */
 internal fun resolveIdentityCode(
     readMaterials: () -> ResolvedIdentityMaterials,
     readPersistedFallbackId: () -> String,
     ephemeralFallbackId: () -> String,
+    rememberedLayer: CaroIdentityCode.Layer? = null,
 ): DeviceIdentityResolution {
     val failures = mutableListOf<String>()
+    // 记忆只对主原料层有意义：传进来别的（比如随机降级）一律当作没有记忆。
+    val remembered = rememberedLayer?.takeIf { it != CaroIdentityCode.Layer.RANDOM_FALLBACK }
 
     val resolved = runCatching(readMaterials)
         .onFailure { failures += "读取安卓身份原料失败（${it.javaClass.simpleName}），改用随机降级身份" }
         .getOrNull()
-    var code = resolved?.let { computeOrNull(it.materials, it.fallbackId, failures) }
+    var rememberedMissed = false
+    var code = resolved?.let {
+        runCatching { CaroIdentityCode.resolve(it.materials, it.fallbackId, remembered) }
+            .onFailure { e ->
+                // 降级 ID 本来就留空（读取层的存储出了问题）：这不算计算失败，读取层已经记过日志，
+                // 这里不重复记，往下走「取已持久化的降级 ID」即可。
+                if (it.fallbackId.isNotBlank()) {
+                    failures += "身份码计算失败（${e.javaClass.simpleName}），退回随机降级身份"
+                }
+            }
+            .getOrNull()
+            ?.also { resolution -> rememberedMissed = resolution.rememberedMissed }
+            ?.code
+    }
+    // 原料读到了却没算出来，只可能是主原料全缺（降级 ID 又不可用）：记住的层自然也没读到。
+    if (code == null && resolved != null && remembered != null) rememberedMissed = true
 
     // 读原料失败或计算失败：改用已持久化的随机降级 ID。计算是纯函数，会失败只可能是降级 ID 是坏值。
     if (code == null) {
@@ -82,7 +104,13 @@ internal fun resolveIdentityCode(
         usedEphemeralFallback = true
         code = CaroIdentityCode.compute(CaroIdentityCode.Materials(), ephemeralFallbackId())
     }
-    return DeviceIdentityResolution(checkNotNull(code), usedEphemeralFallback, failures.toList())
+    return DeviceIdentityResolution(
+        checkNotNull(code),
+        usedEphemeralFallback,
+        failures.toList(),
+        remembered,
+        rememberedMissed,
+    )
 }
 
 private fun computeOrNull(
@@ -143,6 +171,7 @@ internal object DeviceIdentity {
             readMaterials = { AndroidIdentityMaterials.read(app) },
             readPersistedFallbackId = { AndroidIdentityMaterials.ensureFallbackId(app) },
             ephemeralFallbackId = { UUID.randomUUID().toString() },
+            rememberedLayer = AndroidIdentityMaterials.rememberedLayer(app),
         )
         // 失败原因逐条留日志：只记环节、异常类名和实际选中的层级（改后只有一层），不记任何原始值。
         for (failure in resolution.failures) {
@@ -155,8 +184,32 @@ internal object DeviceIdentity {
                     "实际选中层级=${resolution.code.layersSummary}",
             )
         }
+        rememberIdentityLayer(app, resolution)
         val labels = resolveLabels(app)
         return DeviceIdentitySnapshot(resolution.code, labels.first, labels.second)
+    }
+
+    /**
+     * 层级记忆：记住的层优先沿用，所以平时这里不出声。只在两种时候留日志并更新记忆——
+     * 第一次选定某一层、记住的层读不到换了层。日志只记层级名，不记任何原料值。
+     * 落到随机降级时不动记忆：下次启动仍然先试记住的层，它恢复了身份码就回来。
+     */
+    private fun rememberIdentityLayer(app: Context, resolution: DeviceIdentityResolution) {
+        val selected = resolution.code.layers.single()
+        val remembered = resolution.rememberedLayer
+        if (resolution.rememberedMissed) {
+            Log.w(TAG, "身份码记住的原料层级=${remembered?.label} 本次读不到，改用层级=${selected.label}")
+        }
+        when {
+            selected == CaroIdentityCode.Layer.RANDOM_FALLBACK -> Unit
+            remembered == null ->
+                Log.i(TAG, "身份码首次选定原料层级=${selected.label}，记入层级记忆，下次启动优先沿用")
+            selected != remembered ->
+                Log.i(TAG, "身份码原料层级由 ${remembered?.label} 改为 ${selected.label}，层级记忆同步更新")
+        }
+        if (selected != CaroIdentityCode.Layer.RANDOM_FALLBACK && selected != remembered) {
+            AndroidIdentityMaterials.rememberLayer(app, selected)
+        }
     }
 
     /** 车型层只提供分类标签；缺失或异常时退回 generic + 通用安卓 Build 归类，不影响身份码。 */

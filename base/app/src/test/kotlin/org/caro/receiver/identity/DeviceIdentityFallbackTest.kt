@@ -29,6 +29,7 @@ class DeviceIdentityFallbackTest {
     private class Startup(
         private val readMaterials: () -> ResolvedIdentityMaterials,
         private val readPersistedFallbackId: () -> String = { PERSISTED_FALLBACK },
+        private val rememberedLayer: CaroIdentityCode.Layer? = null,
     ) {
         var persistedReads = 0
             private set
@@ -51,6 +52,7 @@ class DeviceIdentityFallbackTest {
                 ephemeralId = generated
                 generated
             },
+            rememberedLayer = rememberedLayer,
         )
     }
 
@@ -212,5 +214,124 @@ class DeviceIdentityFallbackTest {
             assertFalse(visible.contains(marker.lowercase()))
             assertFalse(visible.contains(PERSISTED_FALLBACK))
         }
+    }
+
+    // ---- 层级记忆：记住的层优先；读不到才降级；降级存储出问题不丢主原料 ----
+
+    private val everyLayer = CaroIdentityCode.Materials(
+        serial = "SN-ABC-123",
+        androidId = "abcdef0123456789",
+        widevineId = "widevine-device-id",
+    )
+
+    @Test
+    fun rememberedLayerIsPreferredOnLaterStartups() {
+        // 回归：首启时序列号读不到、选中 Widevine 并记住；后来序列号读得到了，也不该换层、不该换 ID。
+        val startup = Startup(
+            readMaterials = { ResolvedIdentityMaterials(everyLayer, PERSISTED_FALLBACK) },
+            rememberedLayer = CaroIdentityCode.Layer.WIDEVINE,
+        )
+        val result = startup.run()
+        assertEquals(listOf(CaroIdentityCode.Layer.WIDEVINE), result.code.layers)
+        assertEquals(CaroIdentityCode.Layer.WIDEVINE, result.rememberedLayer)
+        assertFalse(result.rememberedMissed)
+        assertFalse(result.code.degraded)
+        assertEquals(CaroIdentityCode.compute(CaroIdentityCode.Materials(widevineId = "widevine-device-id")), result.code)
+    }
+
+    @Test
+    fun rememberedLayerThatWentUnreadableFallsBackToTheNextLayerAndSaysSo() {
+        val startup = Startup(
+            readMaterials = { ResolvedIdentityMaterials(CaroIdentityCode.Materials(androidId = "abcdef0123456789"), PERSISTED_FALLBACK) },
+            rememberedLayer = CaroIdentityCode.Layer.WIDEVINE,
+        )
+        val result = startup.run()
+        assertTrue(result.rememberedMissed)
+        assertEquals(listOf(CaroIdentityCode.Layer.ANDROID_ID), result.code.layers)
+        assertFalse(result.code.degraded)
+        // 下次启动带着新层当记忆：沿用，不再报失效。
+        val next = Startup(
+            readMaterials = { ResolvedIdentityMaterials(CaroIdentityCode.Materials(androidId = "abcdef0123456789"), PERSISTED_FALLBACK) },
+            rememberedLayer = CaroIdentityCode.Layer.ANDROID_ID,
+        ).run()
+        assertFalse(next.rememberedMissed)
+        assertEquals(result.code, next.code)
+    }
+
+    @Test
+    fun unreadableRememberedLayerDegradesWhenNothingElseIsReadable() {
+        val startup = Startup(
+            readMaterials = { ResolvedIdentityMaterials(CaroIdentityCode.Materials(), PERSISTED_FALLBACK) },
+            rememberedLayer = CaroIdentityCode.Layer.WIDEVINE,
+        )
+        val result = startup.run()
+        assertTrue(result.rememberedMissed)
+        assertDegradedOn(result, PERSISTED_FALLBACK)
+        assertEquals(0, startup.ephemeralGenerations)
+    }
+
+    @Test
+    fun materialReadFailureNeverClaimsTheRememberedLayerWasMissed() {
+        // 原料根本没读到，无从判断记住的层还在不在：不能谎报「记住的层失效」。
+        val result = Startup(
+            readMaterials = failingRead(IllegalStateException("合成故障：原料读取失败")),
+            rememberedLayer = CaroIdentityCode.Layer.WIDEVINE,
+        ).run()
+        assertFalse(result.rememberedMissed)
+        assertEquals(CaroIdentityCode.Layer.WIDEVINE, result.rememberedLayer)
+        assertDegradedOn(result, PERSISTED_FALLBACK)
+    }
+
+    @Test
+    fun randomFallbackIsNeverTreatedAsARememberedLayer() {
+        val result = Startup(
+            readMaterials = { ResolvedIdentityMaterials(everyLayer, PERSISTED_FALLBACK) },
+            rememberedLayer = CaroIdentityCode.Layer.RANDOM_FALLBACK,
+        ).run()
+        assertEquals(null, result.rememberedLayer)
+        assertFalse(result.rememberedMissed)
+        assertEquals(listOf(CaroIdentityCode.Layer.SERIAL), result.code.layers)
+    }
+
+    @Test
+    fun fallbackIdStorageFailureDoesNotDiscardGoodMaterials() {
+        // 回归：降级 ID 的存储出问题时，读取层把降级 ID 留空交上来；已经读到的有效主原料必须照常生效，
+        // 不能因为降级 ID 没拿到就整份原料作废、变成降级身份。
+        val materials = CaroIdentityCode.Materials(serial = "SN-ABC-123", androidId = "abcdef0123456789")
+        val startup = Startup(readMaterials = { ResolvedIdentityMaterials(materials, "") })
+        val result = startup.run()
+
+        assertEquals(CaroIdentityCode.compute(materials), result.code)
+        assertEquals(listOf(CaroIdentityCode.Layer.SERIAL), result.code.layers)
+        assertFalse(result.code.degraded)
+        assertFalse(result.usedEphemeralFallback)
+        assertEquals(emptyList<String>(), result.failures)
+        assertEquals(0, startup.persistedReads)
+        assertEquals(0, startup.ephemeralGenerations)
+    }
+
+    @Test
+    fun blankFallbackIdWithNoGoodMaterialsStillDegradesOnThePersistedId() {
+        val startup = Startup(readMaterials = { ResolvedIdentityMaterials(CaroIdentityCode.Materials(), "") })
+        val result = startup.run()
+        assertDegradedOn(result, PERSISTED_FALLBACK)
+        assertFalse(result.usedEphemeralFallback)
+        assertEquals(1, startup.persistedReads)
+        assertEquals(0, startup.ephemeralGenerations)
+        // 降级 ID 留空不是「计算失败」，不该多出一条计算失败的记录。
+        assertEquals(emptyList<String>(), result.failures)
+    }
+
+    @Test
+    fun rememberedLayerCountsAsMissedWhenMaterialsWereReadButNothingWasUsable() {
+        // 原料读到了、主原料全缺、降级 ID 又留空：算法这一步抛了异常，拿不到它的判定，
+        // 但「主原料全缺」本身就说明记住的层没读到，必须如实标成失效。
+        val result = Startup(
+            readMaterials = { ResolvedIdentityMaterials(CaroIdentityCode.Materials(), "") },
+            rememberedLayer = CaroIdentityCode.Layer.WIDEVINE,
+        ).run()
+        assertTrue(result.rememberedMissed)
+        assertEquals(CaroIdentityCode.Layer.WIDEVINE, result.rememberedLayer)
+        assertDegradedOn(result, PERSISTED_FALLBACK)
     }
 }
