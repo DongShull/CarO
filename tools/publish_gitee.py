@@ -158,7 +158,7 @@ def main():
             ask = Path(tmp) / "askpass"
             ask.write_text("""#!/bin/sh
 case "$1" in
-  *Username*) echo Car_O ;;
+  *Username*) echo "${GITEE_USER:-Car_O}" ;;
   *) printf '%s' "$GITEE_TOKEN" ;;
 esac
 """)
