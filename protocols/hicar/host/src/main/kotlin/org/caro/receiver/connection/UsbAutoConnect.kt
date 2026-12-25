@@ -3,7 +3,6 @@ package org.caro.receiver.connection
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
-import org.caro.receiver.MainActivity
 import org.caro.receiver.platform.log.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +23,7 @@ import kotlinx.coroutines.flow.update
  * - 系统先发设备接入广播、再按「默认使用」授权，前后差几十到一百多毫秒：开着时有线会话先等一会儿再自己弹授权框，
  *   见 [UsbAutoConnectPolicy]。
  */
-internal object UsbAutoConnect {
+object UsbAutoConnect {
 
     private val mutableChanges = MutableStateFlow(0)
 
@@ -56,7 +55,7 @@ internal object UsbAutoConnect {
 
     /** 清单里挂 USB 过滤器的别名，指向 [MainActivity]。别名的类名按命名空间解析，和 MainActivity 同包。 */
     private fun component(context: Context) =
-        ComponentName(context.packageName, MainActivity::class.java.name.substringBeforeLast('.') + ALIAS_SIMPLE_NAME)
+        ComponentName(context.packageName, "org.caro.receiver" + ALIAS_SIMPLE_NAME)
 
     private const val ALIAS_SIMPLE_NAME = ".UsbAttachAlias"
     private const val TAG = "CarO-Connection"

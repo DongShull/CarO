@@ -237,6 +237,11 @@ class CaroApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.onVehicleSwitched = { onVehicleSwitched() }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.onBluetoothSilentModeChanged = {
+            wirelessIfCreated?.onBluetoothSilentModeChanged()
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.isAnyProjectionActive = { hasAnyProjectionActive() }
         val onCreateStart = SystemClock.elapsedRealtime()
         org.caro.receiver.update.AppUpdater.restoreChannel(this)
         org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.init(this)
