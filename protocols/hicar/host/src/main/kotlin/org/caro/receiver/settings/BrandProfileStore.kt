@@ -9,7 +9,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.net.Uri
 import androidx.core.content.ContextCompat
-import org.caro.receiver.R
+import org.caro.receiver.protocol.hicar.host.R
 import org.caro.receiver.core.common.identity.HostIdentity
 import org.caro.receiver.core.common.identity.IdentityAssets
 import org.caro.receiver.platform.log.Log
@@ -104,7 +104,7 @@ object BrandProfileStore {
 
     /** 当前车型实际应显示的预设（按当前识别到的车型插件过滤，避免非该车型出现别家品牌入口）。 */
     fun builtInPresets(context: Context): List<BuiltInPreset> {
-        val plugin = org.caro.receiver.vehicle.VehicleUi.plugin(context)
+        val plugin = org.caro.receiver.platform.vehicleui.VehicleUiPlugins.activePlugin()
         return listOf(DEFAULT_PRESET) + plugin?.brandPresets.orEmpty().map { BuiltInPreset(it.id, it.label, it.rawRes) }
     }
 
@@ -203,7 +203,7 @@ object BrandProfileStore {
         return true
     }
 
-    internal fun isUsableIcon(bytes: ByteArray): Boolean {
+    fun isUsableIcon(bytes: ByteArray): Boolean {
         if (!isValidPng(bytes) || bytes.size < 24) return false
         val header = java.nio.ByteBuffer.wrap(bytes, 16, 8)
         val width = header.int
@@ -561,7 +561,7 @@ object BrandProfileStore {
      * 对 ARGB 像素做 4-bit/通道直方图流行度量化，选出最多 [maxColors] 种代表色并映射到最近调色板项，
      * 使用 Deflater 最高压缩比输出标准非交错 8-bit colormap PNG，保证用户导入复杂图标也能落入 ≤4,000 B 安全区。
      */
-    internal fun encodeIndexedPng(argbPixels: IntArray, width: Int, height: Int, maxColors: Int): ByteArray {
+    fun encodeIndexedPng(argbPixels: IntArray, width: Int, height: Int, maxColors: Int): ByteArray {
         require(width > 0 && height > 0 && argbPixels.size == width * height) { "非法像素缓冲区尺寸" }
         val limit = maxColors.coerceIn(2, 256)
 

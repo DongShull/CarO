@@ -7,7 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import org.caro.receiver.R
+import org.caro.receiver.protocol.hicar.host.R
 import org.caro.receiver.connection.VideoClarity
 import org.caro.receiver.diagnostics.DiagnosticDecisionLog
 import org.caro.receiver.settings.ClarityPreferences
@@ -16,7 +16,7 @@ import org.caro.receiver.settings.ClarityPreferences
  * 「画面」组里的「清晰度」：标准 / 高 / 最高，以可视化卡片呈现档位特点与目标码率（见 [VideoClarity]）。下次连接生效。
  */
 @Composable
-internal fun ClaritySettingsSection() {
+fun ClaritySettingsSection() {
     val context = LocalContext.current
     val prefs = remember(context) { ClarityPreferences(context) }
     var clarity by remember { mutableStateOf(prefs.clarity) }
