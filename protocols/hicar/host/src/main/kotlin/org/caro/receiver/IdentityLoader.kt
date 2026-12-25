@@ -1,6 +1,7 @@
 package org.caro.receiver
 
 import android.content.Context
+import org.caro.receiver.protocol.hicar.host.BuildConfig
 import androidx.compose.runtime.Immutable
 import org.caro.receiver.core.common.identity.IdentityAssets
 import org.caro.receiver.identity.IdentityJson

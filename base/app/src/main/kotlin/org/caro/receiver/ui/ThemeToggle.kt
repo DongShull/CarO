@@ -68,11 +68,13 @@ internal fun ThemeToggle(modifier: Modifier = Modifier) {
                         SolarThemeCalculator.GeoSource.TIMEZONE -> R.string.theme_auto_source_timezone
                     },
                 )
-                if (solar.sunriseMinutes != null && solar.sunsetMinutes != null) {
+                val sunrise = solar.sunriseMinutes
+                val sunset = solar.sunsetMinutes
+                if (sunrise != null && sunset != null) {
                     context.getString(
                         R.string.theme_auto_toast_solar,
-                        SolarThemeCalculator.formatClockMinutes(solar.sunriseMinutes),
-                        SolarThemeCalculator.formatClockMinutes(solar.sunsetMinutes),
+                        SolarThemeCalculator.formatClockMinutes(sunrise),
+                        SolarThemeCalculator.formatClockMinutes(sunset),
                         sourceLabel,
                     )
                 } else {

@@ -45,7 +45,7 @@ object IdentityResolution {
 }
 
 /** A valid manual selection wins for this process. A failed import never replaces a usable identity. */
-internal class IdentitySession(
+class IdentitySession(
     private val debug: Boolean,
     private val log: (String) -> Unit,
 ) {

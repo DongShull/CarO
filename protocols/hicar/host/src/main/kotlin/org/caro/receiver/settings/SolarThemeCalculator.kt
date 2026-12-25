@@ -17,7 +17,7 @@ import kotlin.math.tan
  * 用于「自动」主题：不再依赖常年卡在白天的车机系统 `UI_MODE_NIGHT`，而是按设备定位（优先）或时区推算当地日出日落时间，
  * 太阳落到地平线以下（官方日出日落角 -0.833°，已含大气折射与太阳视半径）自动切深色，日出后自动切浅色。
  */
-internal object SolarThemeCalculator {
+object SolarThemeCalculator {
 
     /** 官方日出日落太阳高度角阈值（度）：-0.833° 对应天顶角 90.833°。 */
     const val SUNRISE_ELEVATION_DEG = -0.833

@@ -99,7 +99,7 @@ class FileTrustStore private constructor(
         }, { bytes -> ProtectedRecord.open(FILE_NAME, bytes) })
 
         @Synchronized
-        internal fun openWith(dir: File, protect: (ByteArray) -> ByteArray, decrypt: (ByteArray) -> ByteArray): FileTrustStore {
+        fun openWith(dir: File, protect: (ByteArray) -> ByteArray, decrypt: (ByteArray) -> ByteArray): FileTrustStore {
             if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("建不了信任库目录 ${dir.path}")
             val file = File(dir, FILE_NAME).canonicalFile
             openStores.entries.removeAll { it.value.get() == null }
@@ -147,7 +147,7 @@ class FileTrustStore private constructor(
          * 中途失败时目标文件保持原样，临时文件删掉。java.io 打不开目录，改名后没法再刷目录项，这一步省掉。
          */
         @Throws(IOException::class)
-        internal fun writeAtomically(target: File, bytes: ByteArray) {
+        fun writeAtomically(target: File, bytes: ByteArray) {
             val dir = target.absoluteFile.parentFile ?: throw IOException("没有上级目录: ${target.path}")
             val temp = File(dir, ".${target.name}.tmp")
             try {

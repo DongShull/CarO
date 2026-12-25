@@ -22,7 +22,7 @@ import org.caro.receiver.platform.wifi.MacText
 import java.util.UUID
 
 /** 平台结果交回无线会话的入口（生产实现见 [RunnerResults]：一律经执行器的协议线程）。 */
-internal interface WirelessResults {
+interface WirelessResults {
     fun onListening(id: Int, port: Int)
     fun onAccepted(id: Int, remote: String)
 
@@ -35,7 +35,7 @@ internal interface WirelessResults {
 }
 
 /** 把结果排到执行器的协议线程上交给桥接（数据已经是新数组，不再复制）。 */
-internal class RunnerResults : WirelessResults {
+class RunnerResults : WirelessResults {
     lateinit var runner: SocketRunner
     lateinit var bridge: WirelessRunnerBridge
 
@@ -66,7 +66,7 @@ internal class RunnerResults : WirelessResults {
  *
  * 线程安全：表的读写都加锁（平台线程查表、协议线程登记和关闭、调度线程兜底关闭）。
  */
-internal class WirelessPlatformExecutor(
+class WirelessPlatformExecutor(
     private val openRfcomm: (serviceName: String, uuid: UUID, events: RfcommEvents) -> RfcommEndpoint,
     /** 车机主动连手机（车机主动回连）：[channel] 不为 null 时先按通道号直连，否则按 [uuid] 查 SDP；[secure] 为 true 时走加密链路。 */
     private val dialRfcomm: (address: String, uuid: UUID, channel: Int?, secure: Boolean, events: RfcommClient.Events) -> RfcommEndpoint,

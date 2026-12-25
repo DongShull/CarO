@@ -6,7 +6,7 @@ import org.caro.receiver.core.auth.TrustStore
 import org.caro.receiver.core.auth.TrustedPeer
 
 /** 每次连接独立记录本次认证的对端。有线、无线共享的持久化信任库不保存当前手机。 */
-internal class SessionTrustStore(
+class SessionTrustStore(
     private val store: TrustStore,
     private val onNewPairing: (TrustedPeer) -> Unit,
 ) : TrustStore by store {

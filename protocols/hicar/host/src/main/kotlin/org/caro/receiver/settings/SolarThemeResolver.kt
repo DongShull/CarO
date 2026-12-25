@@ -15,7 +15,7 @@ import java.util.TimeZone
  * 2. 若本次未拿到实时定位但有上次缓存定位，沿用缓存坐标；
  * 3. 无定位权限或无定位硬件（如电视、未授权车机）时，按当前系统时区推算当地太阳起落。
  */
-internal object SolarThemeResolver {
+object SolarThemeResolver {
 
     fun resolve(
         context: Context,
