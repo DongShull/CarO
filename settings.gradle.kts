@@ -71,6 +71,8 @@ include(":protocols:hicar:hisight")
 include(":protocols:hicar:session")
 // HiCar 安卓适配层（融合桌面/镜像/能力注册表等），org.caro.receiver.hicar 包落点。
 include(":protocols:hicar:android")
+// HiCar 宿主模块：承接原 base/app 内 HiCar 专属状态机/控制器/UI，经 ServiceLoader 装配。
+include(":protocols:hicar:host")
 
 // 安卓适配层（USB、网络、解码、蓝牙、WiFi）。
 include(":base:platform")
