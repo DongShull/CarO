@@ -3,7 +3,7 @@ package org.caro.receiver.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import org.caro.receiver.R
+import org.caro.receiver.protocol.hicar.host.R
 import org.caro.receiver.connection.ConnectionUiState
 import org.caro.receiver.connection.EndCause
 import org.caro.receiver.connection.Notice
@@ -19,7 +19,7 @@ import org.caro.receiver.settings.WiredNetworkPreferences
 // 连接状态 → 界面文字。
 
 @Composable
-internal fun phaseTitle(phase: Phase): String = stringResource(
+fun phaseTitle(phase: Phase): String = stringResource(
     when (phase) {
         Phase.IDLE -> R.string.phase_idle
         Phase.PREPARING -> R.string.phase_preparing
@@ -36,7 +36,7 @@ internal fun phaseTitle(phase: Phase): String = stringResource(
 )
 
 @Composable
-internal fun phaseHint(state: ConnectionUiState): String {
+fun phaseHint(state: ConnectionUiState): String {
     state.step?.let { return stringResource(stepHint(it)) }
     return when (state.phase) {
         Phase.IDLE -> stringResource(R.string.hint_idle)
@@ -81,7 +81,7 @@ private fun stepHint(step: Step): Int = when (step) {
 }
 
 @Composable
-internal fun noticeText(notice: Notice): String = when (notice) {
+fun noticeText(notice: Notice): String = when (notice) {
     Notice.IdentityMissing -> stringResource(R.string.notice_identity_missing)
     is Notice.IdentityInvalid -> stringResource(R.string.notice_identity_invalid, notice.reason)
     Notice.VpnConsentRequired -> stringResource(

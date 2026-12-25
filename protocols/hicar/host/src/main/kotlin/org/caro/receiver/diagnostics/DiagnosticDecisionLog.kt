@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
  * - 按 [key] 缓存上一次记录的摘要；相同摘要重复命中时静默跳过，避免界面重组/轮询刷屏；
  * - 变化时立即放行并记入日志，确保连接/热点/MAC/权限/档位等所有关键决策点均有完整留痕。
  */
-internal class DiagnosticDeduplicator {
+class DiagnosticDeduplicator {
     private val lastByKey = ConcurrentHashMap<String, String>()
 
     /** 若 [summary] 与同 [key] 上一次不同则返回 true 并更新缓存；相同返回 false。 */
@@ -24,7 +24,7 @@ internal class DiagnosticDeduplicator {
 }
 
 /** 进程级统一诊断决策留痕入口（只记日志，不改变任何业务行为，所有敏感信息脱敏）。 */
-internal object DiagnosticDecisionLog {
+object DiagnosticDecisionLog {
     const val TAG = "CarO-Diag"
     const val PREFIX_STATE = "运行诊断："
     const val PREFIX_DECISION = "决策记录："

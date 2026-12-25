@@ -30,7 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import org.caro.receiver.R
+import org.caro.receiver.protocol.hicar.host.R
 import org.caro.receiver.core.auth.TrustedPeer
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.trust.FileTrustStore
@@ -41,7 +41,7 @@ import java.io.File
 import java.io.IOException
 
 @Composable
-internal fun PairingRecordsSetting() {
+fun PairingRecordsSetting() {
     val context = LocalContext.current
     val compact = LocalCompact.current
     val grants = remember(context) { ProtocolDataGrants(context.applicationContext) }

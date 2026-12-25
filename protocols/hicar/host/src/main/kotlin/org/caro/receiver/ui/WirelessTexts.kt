@@ -2,7 +2,7 @@ package org.caro.receiver.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
-import org.caro.receiver.R
+import org.caro.receiver.protocol.hicar.host.R
 import org.caro.receiver.connection.EndCause
 import org.caro.receiver.connection.Notice
 import org.caro.receiver.core.auth.AuthFailure
@@ -20,7 +20,7 @@ import org.caro.receiver.wireless.WirelessUiState
 // 无线连接状态 → 界面文字。
 
 @Composable
-internal fun wirelessPhaseTitle(state: WirelessUiState): String = stringResource(
+fun wirelessPhaseTitle(state: WirelessUiState): String = stringResource(
     when (state.phase) {
         WirelessPhase.IDLE -> R.string.wireless_phase_idle
         // 自动进入的等待：标题说清是在等配对过的手机（二维码也照样显示，新手机能扫）。
@@ -33,7 +33,7 @@ internal fun wirelessPhaseTitle(state: WirelessUiState): String = stringResource
 )
 
 @Composable
-internal fun wirelessHint(state: WirelessUiState): String {
+fun wirelessHint(state: WirelessUiState): String {
     state.step?.let { return stringResource(stepHint(it, state.direct)) }
     return when (state.phase) {
         WirelessPhase.IDLE -> stringResource(R.string.wireless_hint_idle)
@@ -73,7 +73,7 @@ private fun stepHint(step: WirelessStep, direct: Boolean): Int = when (step) {
 }
 
 @Composable
-internal fun wirelessNoticeText(notice: WirelessNotice): String = when (notice) {
+fun wirelessNoticeText(notice: WirelessNotice): String = when (notice) {
     WirelessNotice.IdentityMissing -> stringResource(R.string.notice_identity_missing)
     is WirelessNotice.IdentityInvalid -> stringResource(R.string.notice_identity_invalid, notice.reason)
     WirelessNotice.BluetoothAddressMissing -> stringResource(R.string.wireless_notice_bt_address)
@@ -147,7 +147,7 @@ private fun wirelessEndText(reason: WirelessEndReason, direct: Boolean): String 
 
 /** 这次连接里 BLE 广播的情况；停了不显示。 */
 @Composable
-internal fun wirelessBeaconText(status: BeaconStatus): String? = when (status) {
+fun wirelessBeaconText(status: BeaconStatus): String? = when (status) {
     BeaconStatus.Starting -> stringResource(R.string.wireless_beacon_starting)
     is BeaconStatus.Advertising -> stringResource(R.string.wireless_beacon_advertising, status.publishes)
     is BeaconStatus.Retrying -> stringResource(R.string.wireless_beacon_retrying, status.reason, (status.retryInMillis / 1000).toInt())
@@ -157,7 +157,7 @@ internal fun wirelessBeaconText(status: BeaconStatus): String? = when (status) {
 
 /** 「自动连接手机」现在能不能起作用（无线页空闲时一行说明）；开关关着不说。 */
 @Composable
-internal fun wirelessAutoHoldText(hold: AutoHold): String? = when (hold) {
+fun wirelessAutoHoldText(hold: AutoHold): String? = when (hold) {
     AutoHold.READY -> stringResource(R.string.wireless_auto_hold_ready)
     AutoHold.NO_KNOWN_PHONE -> stringResource(R.string.wireless_auto_hold_no_known)
     AutoHold.OVERLAY_MISSING -> stringResource(R.string.wireless_auto_hold_overlay)

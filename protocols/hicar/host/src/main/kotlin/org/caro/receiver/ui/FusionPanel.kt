@@ -96,7 +96,7 @@ import kotlinx.coroutines.withContext
 
 /** 融合主页。投屏 Surface 由 AppRoot 独立持有。 */
 @Composable
-internal fun FusionHomeScreen(
+fun FusionHomeScreen(
     state: FusionPresentation,
     columns: Int,
     iconDp: Int,
@@ -798,7 +798,7 @@ private fun FusionMediaCard(
     }
 }
 
-internal fun mediaProgressFraction(elapsedSec: Int?, totalSec: Int?): Float? {
+fun mediaProgressFraction(elapsedSec: Int?, totalSec: Int?): Float? {
     if (elapsedSec == null || totalSec == null || totalSec <= 0) return null
     return (elapsedSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
 }
@@ -1170,7 +1170,7 @@ private fun tileColorFor(pkg: String): Color {
 }
 
 /** 按原始内容验证命中，防止同包换图或换手机后使用旧图。内存限额包括压缩数据。 */
-internal object FusionIcons {
+object FusionIcons {
     private data class Icon(val bytes: ByteArray, val bitmap: Bitmap, val image: ImageBitmap)
     private val icons = object : LruCache<String, Icon>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Icon) = value.bytes.size + value.bitmap.allocationByteCount
