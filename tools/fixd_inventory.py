@@ -54,13 +54,17 @@ def main() -> None:
     for p in exact_files:
         direct_types.update(TYPE_DECL.findall(text_by_file[p]))
 
+    adapter_files: list[Path] = []
     reverse_files = []
     for p, s in text_by_file.items():
         if p in exact_files:
             continue
         referenced = sorted(t for t in direct_types if re.search(r"\b" + re.escape(t) + r"\b", s))
         if referenced:
-            reverse_files.append((p, referenced))
+            if "hostadapter" in p.parts:
+                adapter_files.append(p)
+            else:
+                reverse_files.append((p, referenced))
 
     print("== BYD10 批D 真拆分盘点 ==")
     print(f"base/app 源码文件数: {len(files)}")
@@ -70,6 +74,7 @@ def main() -> None:
     print(f"精确直引处数(protocolhost+core): {exact_hits}")
     print(f"精确直引文件数: {len(exact_files)}")
     print(f"反向引用文件数: {len(reverse_files)}")
+    print(f"适配器文件数(单列): {len(adapter_files)}")
     print("\n-- 精确直引文件 --")
     for p in sorted(exact_files):
         print(f"  {p.relative_to(ROOT)}")

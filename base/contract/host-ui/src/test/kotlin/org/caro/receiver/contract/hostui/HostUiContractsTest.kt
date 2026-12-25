@@ -31,8 +31,6 @@ class HostUiContractsTest {
         override fun capabilities(): Set<HostCapability> = emptySet()
         override fun create(hostServices: HostServices): HostSessionController =
             object : HostSessionController {
-                override val protocolId: String = "demo"
-                override val displayName: String = "演示协议"
                 override fun state(): HostConnectionState = HostConnectionState()
                 override fun addStateListener(listener: org.caro.receiver.contract.host.HostStateListener) {}
                 override fun removeStateListener(listener: org.caro.receiver.contract.host.HostStateListener) {}

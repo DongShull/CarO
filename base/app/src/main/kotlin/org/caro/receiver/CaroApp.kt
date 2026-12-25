@@ -93,6 +93,11 @@ class CaroApp : Application() {
     /** 无线调度已经建了才返回它：只想看一眼状态时不为此去建。 */
     internal val wirelessIfCreated: WirelessController? get() = if (wirelessLazy.isInitialized()) wireless else null
 
+    /** 批D真拆分适配器：先包住现有 HiCar 宿主实现，后续批次逐步翻引用。 */
+    internal val host: org.caro.receiver.contract.host.HostSessionController by lazy {
+        org.caro.receiver.hostadapter.HiCarHostAdapter(this)
+    }
+
     private val projectionRegistryLazy = lazy { ProjectionRegistry(this) }
 
     /** 多协议投屏注册中心（核心 HiCar + 按需编入的可选扩展协议）。 */

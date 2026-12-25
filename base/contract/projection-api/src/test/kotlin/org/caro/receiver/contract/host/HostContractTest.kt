@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 
 /** 宿主通用契约单测：假实现可实例化，状态流转/能力位/桥接回调可用。 */
 class HostContractTest {
-    private class FakeSession(override val protocolId: String, override val displayName: String) : HostSessionController {
+    private class FakeSession : HostSessionController {
         private val listeners = LinkedHashSet<HostStateListener>()
         private var state = HostConnectionState()
         val keys = mutableListOf<HostKeyEvent>()
@@ -67,7 +67,7 @@ class HostContractTest {
 
     @Test
     fun sessionControllerStateFlowAndInputs() {
-        val session = FakeSession("demo", "演示协议")
+        val session = FakeSession()
         val seen = mutableListOf<HostConnectionPhase>()
         val listener = HostStateListener { seen += it.phase }
         session.addStateListener(listener)
@@ -137,11 +137,11 @@ class HostContractTest {
             override fun protocolId(): String = "demo"
             override fun displayName(): String = "演示协议"
             override fun capabilities(): Set<HostCapability> = setOf(HostCapability.DESKTOP_CLASSIC, HostCapability.NAVIGATION_MEDIA)
-            override fun create(hostServices: HostServices): HostSessionController = FakeSession(protocolId(), displayName())
+            override fun create(hostServices: HostServices): HostSessionController = FakeSession()
         }
         val session = factory.create(services)
-        assertEquals("demo", session.protocolId)
-        assertEquals("演示协议", session.displayName)
+        assertEquals("demo", factory.protocolId())
+        assertEquals("演示协议", factory.displayName())
         assertTrue(factory.capabilities().contains(HostCapability.NAVIGATION_MEDIA))
         assertFalse(session.capabilities().contains(HostCapability.DESKTOP_FUSION))
         assertTrue(services.settings.getBoolean("missing", true))

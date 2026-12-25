@@ -336,6 +336,7 @@ if (!includeUpdater) {
 dependencies {
     implementation(project(":protocols:hicar:common"))
     implementation(project(":base:contract:projection-api"))
+    implementation(project(":base:contract:host-ui"))
     // 车型插槽契约（纯 JVM）：底座只经它认车型，不直接引用任何车型模块的类。
     implementation(project(":base:contract:vehicle"))
     implementation(project(":vehicles:generic"))

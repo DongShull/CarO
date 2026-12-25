@@ -59,8 +59,6 @@ fun interface HostStateListener {
 
 /** 协议宿主会话控制器（连接/桌面模式/通用输入/能力位）。 */
 interface HostSessionController {
-    val protocolId: String
-    val displayName: String
     fun state(): HostConnectionState
     fun addStateListener(listener: HostStateListener)
     fun removeStateListener(listener: HostStateListener)
