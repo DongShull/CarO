@@ -36,6 +36,19 @@ internal data class DeviceIdentitySnapshot(
 /** 设置页页脚品牌行后的短 ID 展示格式（不含长 ID、不写「设备编号」）。 */
 internal fun identityFooterLabel(shortId: String): String = "CarO · $shortId"
 
+/**
+ * 车型切换后只替换快照里的车型分类标签，身份码本身（长/短 ID、原料层级、降级标志）原样保留。
+ * 纯函数便于单测固定「切换车型不改长/短 ID」。
+ */
+internal fun DeviceIdentitySnapshot.relabelVehicle(
+    vehicleId: String,
+    vehicleClass: VehicleClassInfo,
+): DeviceIdentitySnapshot = if (this.vehicleId == vehicleId && this.vehicleClass == vehicleClass) {
+    this
+} else {
+    copy(vehicleId = vehicleId, vehicleClass = vehicleClass)
+}
+
 /** 身份码解析结果（不含任何原始原料值）。 */
 internal data class DeviceIdentityResolution(
     val code: CaroIdentityCode.Result,
@@ -140,6 +153,16 @@ internal object DeviceIdentity {
             val snapshot = build(context.applicationContext ?: context)
             cached = snapshot
             return snapshot
+        }
+    }
+
+    /** 手动切换车型后立即刷新身份码快照的车型分类标签，供后续上报目录/日志头即时生效；长/短 ID 不变。 */
+    fun onVehicleChanged(context: Context) {
+        val app = context.applicationContext ?: context
+        synchronized(this) {
+            val current = cached ?: return
+            val (vehicleId, vehicleClass) = resolveLabels(app)
+            cached = current.relabelVehicle(vehicleId, vehicleClass)
         }
     }
 

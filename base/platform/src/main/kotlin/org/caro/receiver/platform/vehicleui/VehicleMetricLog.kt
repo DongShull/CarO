@@ -8,9 +8,9 @@ import android.content.Context
  */
 object VehicleMetricLog {
     fun record(context: Context, feature: String, result: String) {
+        // 只写给当前生效车型的插件：当前是 generic（没有插件）时不落任何车型诊断结果（例如 byd_results）。
+        val plugin = VehicleUiPlugins.activePlugin() ?: return
         val app = context.applicationContext ?: context
-        for (plugin in VehicleUiPlugins.all()) {
-            runCatching { plugin.recordMetric(app, feature, result) }
-        }
+        runCatching { plugin.recordMetric(app, feature, result) }
     }
 }

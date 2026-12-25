@@ -1,5 +1,7 @@
 package org.caro.receiver.byd
 
+import org.caro.receiver.platform.log.BydResults
+
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -58,6 +60,16 @@ class BydAppYieldController(context: Context, private val adb: VehicleAdbChannel
 
     @Volatile
     private var nextRetryAtMs = 0L
+
+    /** 切换离开车型时尽量还原被停用的应用并停止后台队列（已排队任务允许执行完）。 */
+    fun teardown() {
+        val pending = readDisabledByCaro()
+        if (pending.isNotEmpty()) {
+            runCatching { worker.execute { restorePackagesSilent(pending, source = "车型切换", ignoreBackoff = true) } }
+        }
+        worker.shutdown()
+        exitWorker.shutdown()
+    }
 
     /** 车机是否安装了任一目标避让包（如高德车机版）。 */
     fun isAnyTargetInstalled(): Boolean = isAnyTargetInstalled(app)

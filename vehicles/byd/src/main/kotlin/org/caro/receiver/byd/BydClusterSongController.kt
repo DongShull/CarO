@@ -1,5 +1,7 @@
 package org.caro.receiver.byd
 
+import org.caro.receiver.platform.log.BydResults
+
 import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
@@ -153,6 +155,20 @@ class BydClusterSongController(
         if (card == null) {
             Log.d(TAG, "HiCar 515 曲目为空，安排清空仪表")
         }
+    }
+
+    /** 切换离开车型时清空仪表卡片并停止后台调度（排队中的清空先执行完再关线程池）。 */
+    fun teardown() {
+        synchronized(lock) {
+            pendingWrite?.cancel(false)
+            pendingWrite = null
+            wanted = null
+            latest = null
+            latestProgressPercent = null
+        }
+        runCatching { writer.execute { clearOnWorker() } }
+        writer.shutdown()
+        checkWorker.shutdownNow()
     }
 
     /** HiCar 会话结束或关闭开关时清空仪表盘歌名卡片。 */

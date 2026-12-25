@@ -67,14 +67,21 @@ internal object VehicleBridge {
     /** 当前车型给的无障碍开关页入口候选（按优先级）；没有车型适配时为空。 */
     fun accessibilityEntries(context: Context): List<SystemEntry> = accessibility(context)?.settingsEntries.orEmpty()
 
-    /** 应用启动时调用一次：把协议侧的状态变化接到当前车型的输出上。 */
+    @Volatile
+    private var plugListener: ((Int, Boolean) -> Unit)? = null
+
+    /** 应用启动及手动切换车型时调用：把协议侧的状态变化接到当前车型的输出上（先摘掉旧车型监听）。 */
     fun attach(context: Context) {
+        plugListener?.let { old -> runCatching { HiCarCapabilityRegistry.removePlugListener(old) } }
+        plugListener = null
         val shield = outputs(context)?.callPopupShield ?: return
         shield.setCallLinkModeQuery { callLinkVirtualModem() }
         // 规范页插拔 523 这一项：原车蓝牙 HFP 要不要让位跟着变。只转发，不为它创建车型侧的后台资源。
-        HiCarCapabilityRegistry.addPlugListener { type, plugged ->
+        val listener: (Int, Boolean) -> Unit = { type, plugged ->
             if (type == 523) shield.onCallLinkModeChanged(plugged && callLinkVirtualModem())
         }
+        plugListener = listener
+        HiCarCapabilityRegistry.addPlugListener(listener)
     }
 
     /** 手机的虚拟调制解调器通道现在通不通：523 插着且通话探针选的是虚拟通话。 */

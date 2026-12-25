@@ -282,6 +282,12 @@ interface Vehicle {
      * 通用底座不碰车型的键名；返回 `null` 表示当前车型不提供这项设置（按不支持处理）。
      */
     fun currentSetting(setting: VehicleSetting): Boolean? = null
+
+    /**
+     * 手动切换车型或退出当前车型时释放适配自己持有的后台资源（控制器、探针、常驻监听等）。
+     * 默认不做任何事；实现必须幂等、不得阻塞主线程。
+     */
+    fun teardown() {}
 }
 
 /** 通用安卓兜底的车型 id。 */

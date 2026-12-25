@@ -1,5 +1,7 @@
 package org.caro.receiver.ui
 
+import org.caro.receiver.platform.log.BydResults
+
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import org.caro.receiver.byd.BydBootRepairController
-import org.caro.receiver.byd.BydResults
 import org.caro.receiver.platform.log.Log
 
 @Composable

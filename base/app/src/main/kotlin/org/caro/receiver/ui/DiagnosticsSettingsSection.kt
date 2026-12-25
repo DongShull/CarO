@@ -435,6 +435,20 @@ private fun UnifiedLogCard() {
             },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (result.success && result.shortId != null) {
+                    Text(
+                        text = result.shortId,
+                        style = UiType.value(compact).copy(
+                            fontSize = if (compact) 22.sp else 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.5.sp,
+                        ),
+                        color = Palette.Text,
+                    )
+                    result.longId?.let { longId ->
+                        RowDescription(stringResource(R.string.settings_diag_identity_long_label, longId))
+                    }
+                }
                 DialogText(result.message)
                 result.localCopy?.let { DialogText(stringResource(R.string.settings_diag_saved, it), color = Palette.Text2) }
             }

@@ -13,15 +13,31 @@ object BydBroadcastProbe : BroadcastReceiver() {
     private const val TAG = "CarO-BydKeys"
     private val summaries = BroadcastSummary()
     private val registered = mutableSetOf<String>()
+    private var appRef: Context? = null
 
     @Synchronized
     fun register(app: Context, action: String) {
+        val appContext = app.applicationContext ?: app
+        appRef = appContext
         if (action in registered) return
         runCatching {
-            ContextCompat.registerReceiver(app, this, IntentFilter(action), ContextCompat.RECEIVER_EXPORTED)
+            ContextCompat.registerReceiver(appContext, this, IntentFilter(action), ContextCompat.RECEIVER_EXPORTED)
             registered.add(action)
             Log.i(TAG, "只读探针已注册 $action")
         }.onFailure { Log.w(TAG, "注册失败 $action ${it.javaClass.name}") }
+    }
+
+    /** 车型切换/停止时撤销全部探针注册，避免旧车型的广播接收器继续挂在进程上。 */
+    @Synchronized
+    fun unregisterAll() {
+        if (registered.isEmpty()) return
+        val appContext = appRef
+        if (appContext != null) {
+            runCatching { appContext.unregisterReceiver(this) }
+                .onFailure { Log.w(TAG, "撤销探针注册失败 ${it.javaClass.name}") }
+        }
+        registered.clear()
+        appRef = null
     }
 
     override fun onReceive(context: Context, intent: Intent) = trace(intent)

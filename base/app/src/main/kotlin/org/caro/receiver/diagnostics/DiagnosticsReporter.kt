@@ -22,7 +22,13 @@ internal object DiagnosticsReporter {
     private const val RETRY_BASE_DELAY_MS = 1_000L
     private const val RETRY_MAX_DELAY_MS = 4_000L
 
-    data class Result(val message: String, val success: Boolean = false, val localCopy: String? = null)
+    data class Result(
+        val message: String,
+        val success: Boolean = false,
+        val localCopy: String? = null,
+        val shortId: String? = null,
+        val longId: String? = null,
+    )
 
     private val sending = AtomicBoolean()
     val enabled: Boolean get() = BuildConfig.REPORT_ENABLED && BuildConfig.REPORT_TOKEN.isNotBlank()
@@ -87,6 +93,8 @@ internal object DiagnosticsReporter {
                             "上报成功（设备短 ID：${identity.shortId}），已保存同一份脱敏日志副本",
                             success = true,
                             localCopy = localCopy,
+                            shortId = identity.shortId,
+                            longId = identity.longId,
                         )
                     }
                     val retryable = isRetryableStatus(code)

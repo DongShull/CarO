@@ -1,5 +1,7 @@
 package org.caro.receiver.byd
 
+import org.caro.receiver.platform.log.BydResults
+
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -136,6 +138,22 @@ class BydCallPopupController(context: Context, private val adb: VehicleAdbChanne
             Log.i(TAG, "检查「屏蔽比亚迪来电浮窗」结果：$result")
             _status.value = Status(if (leased) Phase.HIDDEN else Phase.IDLE, result)
         }
+    }
+
+    /** 切换离开车型时释放租约、停止弹窗监听并恢复原车蓝牙 HFP。 */
+    fun teardown() {
+        synchronized(gate) {
+            if (owner != null) {
+                owner = null
+                activeCheck = { false }
+                generation++
+                gate.notifyAll()
+                if (!leased) runCatching { activeSocket?.close() }
+            }
+        }
+        scheduleSyncPopupWatcher()
+        onCallStateChanged(false, source = "车型切换")
+        signalWorker.execute { hfpGuard.deactivate(reason = "车型切换") }
     }
 
     /** 设置开关关闭时立即释放租约并恢复原生来电浮窗及原车蓝牙 HFP，并顺手清理可能的历史遗留屏蔽。 */

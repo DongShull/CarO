@@ -242,7 +242,7 @@ class CaroApp : Application() {
         LogRecorder.start(this)
         // 底座中转：协议侧的 523 插拔/通话探针状态接到当前车型的通话浮窗屏蔽（车型侧不认识协议）。
         org.caro.receiver.vehicle.VehicleBridge.attach(this)
-        MediaKeys.installVehicleKeys(org.caro.receiver.vehicle.VehicleBridge.wheelKeys(this)?.keys)
+        refreshVehicleWheelBindings()
         Log.i(
             TAG,
             "应用冷启动：CarO ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +
@@ -250,41 +250,6 @@ class CaroApp : Application() {
                 "机型 ${Build.MANUFACTURER} ${Build.MODEL}，构建：${BuildConfig.BUILD_FEATURES}",
         )
         registerActivityLifecycleCallbacks(uiVisibility)
-        // 进程级注册当前车型声明的方控系统广播（例如比亚迪方向盘挂断/复用键）：按键数据与动作全由车型契约提供。
-        val wheelBroadcasts = org.caro.receiver.vehicle.VehicleBridge.wheelKeys(this)?.broadcasts.orEmpty()
-        for (broadcast in wheelBroadcasts) {
-            val action = broadcast.action
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    if (intent.action != action) return
-                    org.caro.receiver.vehicle.VehicleBridge.wheelKeys(context)?.onRawBroadcast(intent)
-                    val rawKey = broadcast.keycodeExtra?.let { extra ->
-                        runCatching { intent.getIntExtra(extra, -1) }.getOrNull() ?: -1
-                    } ?: -1
-                    if (rawKey <= 0) {
-                        val fixed = broadcast.fixedKey
-                        if (fixed != null) {
-                            MediaKeys.onBroadcastKey(fixed.androidKeyCode, broadcast.label)
-                            return
-                        }
-                        val allowed = broadcast.allowedRawKeys.sorted().joinToString("、")
-                        Log.i(TAG, "挂断广播键码缺失或非 $allowed，仅记录")
-                        return
-                    }
-                    if (rawKey !in broadcast.allowedRawKeys) {
-                        val allowed = broadcast.allowedRawKeys.sorted().joinToString("、")
-                        Log.i(TAG, "挂断广播键码缺失或非 $allowed，仅记录")
-                        return
-                    }
-                    MediaKeys.onBroadcastKey(rawKey, broadcast.label)
-                }
-            }
-            vehicleBroadcastReceivers += receiver
-            runCatching {
-                ContextCompat.registerReceiver(this, receiver, IntentFilter(action), ContextCompat.RECEIVER_EXPORTED)
-            }.onSuccess { Log.i(TAG, "挂断广播已注册 $action") }
-                .onFailure { Log.w(TAG, "挂断广播注册失败 ${it.javaClass.name}") }
-        }
         // 监听蓝牙与 WiFi/热点状态变化：触发异步后台复核/刷新预探测缓存（T2 差异绝不推翻既有 T0 蓝牙缓存）。
         runCatching {
             val radioFilter = IntentFilter().apply {
@@ -526,6 +491,61 @@ class CaroApp : Application() {
 
     /** 车型声明的方控系统广播接收器强引用（系统注册后也留一份，避免被回收）。 */
     private val vehicleBroadcastReceivers = mutableListOf<BroadcastReceiver>()
+
+    /** 手动切换车型后即时刷新：身份码车型分类、方控键码/广播、协议中转监听都切到新车型。 */
+    internal fun onVehicleSwitched() {
+        runCatching { org.caro.receiver.identity.DeviceIdentity.onVehicleChanged(this) }
+            .onFailure { Log.w(TAG, "身份码车型分类刷新失败：${it.javaClass.simpleName}") }
+        refreshVehicleWheelBindings()
+        org.caro.receiver.vehicle.VehicleBridge.attach(this)
+    }
+
+    private fun refreshVehicleWheelBindings() {
+        if (vehicleBroadcastReceivers.isNotEmpty()) {
+            for (receiver in vehicleBroadcastReceivers) runCatching { unregisterReceiver(receiver) }
+            vehicleBroadcastReceivers.clear()
+        }
+        MediaKeys.installVehicleKeys(org.caro.receiver.vehicle.VehicleBridge.wheelKeys(this)?.keys)
+        registerVehicleWheelBroadcasts()
+    }
+
+    /** 进程级注册当前车型声明的方控系统广播（例如比亚迪方向盘挂断/复用键）：按键数据与动作全由车型契约提供。 */
+    private fun registerVehicleWheelBroadcasts() {
+        val wheelBroadcasts = org.caro.receiver.vehicle.VehicleBridge.wheelKeys(this)?.broadcasts.orEmpty()
+        for (broadcast in wheelBroadcasts) {
+            val action = broadcast.action
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (intent.action != action) return
+                    org.caro.receiver.vehicle.VehicleBridge.wheelKeys(context)?.onRawBroadcast(intent)
+                    val rawKey = broadcast.keycodeExtra?.let { extra ->
+                        runCatching { intent.getIntExtra(extra, -1) }.getOrNull() ?: -1
+                    } ?: -1
+                    if (rawKey <= 0) {
+                        val fixed = broadcast.fixedKey
+                        if (fixed != null) {
+                            MediaKeys.onBroadcastKey(fixed.androidKeyCode, broadcast.label)
+                            return
+                        }
+                        val allowed = broadcast.allowedRawKeys.sorted().joinToString("、")
+                        Log.i(TAG, "挂断广播键码缺失或非 $allowed，仅记录")
+                        return
+                    }
+                    if (rawKey !in broadcast.allowedRawKeys) {
+                        val allowed = broadcast.allowedRawKeys.sorted().joinToString("、")
+                        Log.i(TAG, "挂断广播键码缺失或非 $allowed，仅记录")
+                        return
+                    }
+                    MediaKeys.onBroadcastKey(rawKey, broadcast.label)
+                }
+            }
+            vehicleBroadcastReceivers += receiver
+            runCatching {
+                ContextCompat.registerReceiver(this, receiver, IntentFilter(action), ContextCompat.RECEIVER_EXPORTED)
+            }.onSuccess { Log.i(TAG, "挂断广播已注册 $action") }
+                .onFailure { Log.w(TAG, "挂断广播注册失败 ${it.javaClass.name}") }
+        }
+    }
 
     /** 监听蓝牙与 WiFi/热点开关变化：异步复核蓝牙 MAC / 刷新热点缓存。 */
     private val radioStateReceiver = object : BroadcastReceiver() {

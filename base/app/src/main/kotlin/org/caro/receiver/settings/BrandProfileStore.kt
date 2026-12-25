@@ -95,9 +95,12 @@ object BrandProfileStore {
      * 底座不再内置任何车型品牌文案/资源；generic 构建没有车型插件时只剩默认项。
      */
     val BUILT_IN_PRESETS: List<BuiltInPreset>
-        get() = listOf(DEFAULT_PRESET) + org.caro.receiver.platform.vehicleui.VehicleUiPlugins.all()
-            .flatMap { it.brandPresets }
-            .map { BuiltInPreset(it.id, it.label, it.rawRes) }
+        get() {
+            val vehiclePresets = org.caro.receiver.platform.vehicleui.VehicleUiPlugins.activePlugin()
+                ?.brandPresets.orEmpty()
+                .map { BuiltInPreset(it.id, it.label, it.rawRes) }
+            return listOf(DEFAULT_PRESET) + vehiclePresets
+        }
 
     /** 当前车型实际应显示的预设（按当前识别到的车型插件过滤，避免非该车型出现别家品牌入口）。 */
     fun builtInPresets(context: Context): List<BuiltInPreset> {

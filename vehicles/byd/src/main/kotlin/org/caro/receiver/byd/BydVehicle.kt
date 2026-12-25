@@ -98,7 +98,9 @@ class BydVehicle(private val host: VehicleHost) : Vehicle {
 
     override val accessibility: AccessibilityKeepAlive by lazy { BydAccessibilityKeepAlive(context) }
 
-    override val signals: VehicleSignals by lazy { BydGearSignals(context) }
+    private val signalsLazy = lazy { BydGearSignals(context) }
+
+    override val signals: VehicleSignals get() = signalsLazy.value
 
     private val outputsLazy = lazy { BydVehicleOutputs(context, host) }
 
@@ -115,6 +117,12 @@ class BydVehicle(private val host: VehicleHost) : Vehicle {
     private val settings by lazy { BydSettings(context) }
 
     override fun currentSetting(setting: VehicleSetting): Boolean = settings.current(setting)
+
+    /** 手动切换离开比亚迪车型时释放已建出的输出控制器与档位探针，避免旧车型后台线程/租约继续运行。 */
+    override fun teardown() {
+        runCatching { outputsIfCreated?.teardown() }
+        runCatching { if (signalsLazy.isInitialized()) (signalsLazy.value as? BydGearSignals)?.teardown() }
+    }
 }
 
 /**
@@ -296,6 +304,12 @@ class BydVehicleOutputs(private val context: Context, host: VehicleHost) : Vehic
     fun callPopupIfCreated(): BydCallPopupController? = callPopupLazy.takeIf { it.isInitialized() }?.value
     fun clusterSongIfCreated(): BydClusterSongController? = clusterSongLazy.takeIf { it.isInitialized() }?.value
     fun appYieldIfCreated(): BydAppYieldController? = appYieldLazy.takeIf { it.isInitialized() }?.value
+
+    fun teardown() {
+        runCatching { callPopupIfCreated()?.teardown() }
+        runCatching { clusterSongIfCreated()?.teardown() }
+        runCatching { appYieldIfCreated()?.teardown() }
+    }
 
     /** 控制器已经建了、或磁盘上留着待恢复记号时才需要碰应用让位，避免无谓创建 ADB 后台线程。 */
     private fun appYieldCreatedOrPending(): Boolean =

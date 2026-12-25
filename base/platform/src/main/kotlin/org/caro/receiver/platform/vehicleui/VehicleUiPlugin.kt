@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
 import org.caro.receiver.vehicle.api.Vehicle
+import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.media.WheelKeyPreset
 import java.util.ServiceLoader
 
@@ -60,8 +61,11 @@ interface VehicleUiPlugin {
     /** 对应车型 id（与 VehicleProvider.id 一致）；底座按当前车型 id 匹配插件。 */
     val vehicleId: String
 
-    /** 应用启动时车型自己的后台预热/探针注册（如私有广播接收器、设备能力探测）。 */
+    /** 应用启动或切换到该车型时车型自己的后台预热/探针注册（如私有广播接收器、设备能力探测）。 */
     fun onAppStart(context: Context) {}
+
+    /** 切换离开该车型时的停止钩子（撤销 onAppStart 注册的广播/探针等）。 */
+    fun onAppStop(context: Context) {}
 
     /** 仪表歌名联动开关对应的扩展协议开关键；返回 null 时底座用中性键。 */
     val clusterSongToggleKey: String? get() = null
@@ -123,18 +127,57 @@ interface VehicleUiPlugin {
 
 /** 通过 ServiceLoader 发现编入安装包的车型 UI 插件。 */
 object VehicleUiPlugins {
+    private const val TAG = "CarO-App"
+
     private val plugins: List<VehicleUiPlugin> by lazy {
         val out = mutableListOf<VehicleUiPlugin>()
-        runCatching {
-            ServiceLoader.load(VehicleUiPlugin::class.java, VehicleUiPlugin::class.java.classLoader)
-        }.getOrNull()?.forEach { plugin ->
-            if (plugin.vehicleId.isNotBlank()) out += plugin
+        val iterator = runCatching {
+            ServiceLoader.load(VehicleUiPlugin::class.java, VehicleUiPlugin::class.java.classLoader).iterator()
+        }.onFailure {
+            Log.w(TAG, "车型 UI 插件枚举失败，按无车型插件处理：${it.javaClass.simpleName}")
+        }.getOrNull()
+        if (iterator != null) {
+            while (true) {
+                val hasNext = try {
+                    iterator.hasNext()
+                } catch (e: Throwable) {
+                    Log.w(TAG, "车型 UI 插件列表枚举异常，停止继续发现：${e.javaClass.simpleName}")
+                    break
+                }
+                if (!hasNext) break
+                val plugin = try {
+                    iterator.next()
+                } catch (e: Throwable) {
+                    Log.w(TAG, "车型 UI 插件构造失败，已跳过并保持其它插件可用：${e.javaClass.simpleName}")
+                    continue
+                }
+                if (plugin.vehicleId.isNotBlank()) out += plugin
+            }
         }
         out
     }
+
+    /** 当前生效的车型 id；由底座运行时在选出车型/手动切换时写入。 */
+    @Volatile
+    private var activeVehicleId: String? = null
+
+    fun setActiveVehicle(vehicleId: String?) {
+        activeVehicleId = vehicleId?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun activeVehicleId(): String? = activeVehicleId
+
+    /** 当前车型对应的 UI 插件；当前车型是 generic 或还没选定时为 null。 */
+    fun activePlugin(): VehicleUiPlugin? = activePluginOf(activeVehicleId, plugins)
 
     fun forVehicle(vehicleId: String): VehicleUiPlugin? =
         plugins.firstOrNull { it.vehicleId == vehicleId }
 
     fun all(): List<VehicleUiPlugin> = plugins
+}
+
+/** 纯选择规则：只有当前生效车型 id 与插件声明的车型 id 一致时才启用该插件；generic/未选定时为 null。 */
+internal fun activePluginOf(vehicleId: String?, plugins: List<VehicleUiPlugin>): VehicleUiPlugin? {
+    val wanted = vehicleId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return plugins.firstOrNull { it.vehicleId == wanted }
 }

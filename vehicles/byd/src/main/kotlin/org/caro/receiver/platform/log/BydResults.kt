@@ -1,4 +1,4 @@
-package org.caro.receiver.byd
+package org.caro.receiver.platform.log
 
 import org.caro.receiver.platform.log.Log
 

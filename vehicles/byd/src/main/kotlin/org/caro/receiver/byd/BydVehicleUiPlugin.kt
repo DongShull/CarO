@@ -1,5 +1,7 @@
 package org.caro.receiver.byd
 
+import org.caro.receiver.platform.log.BydResults
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -76,6 +78,10 @@ class BydVehicleUiPlugin : VehicleUiPlugin {
         BydDeviceProbe.bluetooth(context)
         BydDeviceProbe.navigation(context)
         BydDeviceProbe.listeners(context)
+    }
+
+    override fun onAppStop(context: Context) {
+        BydBroadcastProbe.unregisterAll()
     }
 
     override fun settingsCategory(host: VehicleUiHost): VehicleSettingsCategoryInfo =

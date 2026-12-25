@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import org.caro.receiver.platform.log.Log
+import org.caro.receiver.platform.vehicleui.VehicleUiPlugins
 import com.shilapi.xcertplay.iap2.body.Iap2BodyReader
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import com.shilapi.xcertplay.telecom.PhoneAudioRoute
@@ -166,6 +167,9 @@ internal object NavigationOutputLog {
     }
 }
 
+/** 当前生效车型是不是比亚迪：不是比亚迪（含 generic）时扩展页不显示比亚迪 HUD/仪表开关。 */
+internal fun bydHudVehicleEligible(activeVehicleId: String?): Boolean = activeVehicleId == "byd"
+
 internal object BydOutputSettings {
     private const val PREFS = "caro_byd_outputs"
     private const val KEY_NAV_ENABLED = "navigation_enabled"
@@ -201,8 +205,9 @@ internal object BydOutputSettings {
         }
     }
 
-    /** 是否为比亚迪车机或检测到比亚迪 HUD/仪表接收服务。 */
+    /** 是否为比亚迪车机或检测到比亚迪 HUD/仪表接收服务；当前车型不是比亚迪时一律不显示/不启用。 */
     fun available(context: Context): Boolean =
+        bydHudVehicleEligible(VehicleUiPlugins.activeVehicleId()) && (
         navigationReceivers(context).isNotEmpty() ||
             installed(context, "com.byd.carsettings") ||
             installed(context, "com.byd.appmgr") ||
@@ -213,6 +218,7 @@ internal object BydOutputSettings {
             Build.MANUFACTURER.contains("BYD", ignoreCase = true) ||
             Build.PRODUCT.contains("BYD", ignoreCase = true) ||
             Build.DEVICE.contains("BYD", ignoreCase = true)
+        )
 
     fun phoneAudioRoute(context: Context): Boolean = prefs(context).getBoolean(KEY_PHONE_AUDIO_ROUTE, false)
 

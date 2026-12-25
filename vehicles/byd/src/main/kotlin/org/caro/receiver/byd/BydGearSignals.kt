@@ -74,6 +74,12 @@ internal class BydGearSignals(private val app: Context) : VehicleSignals {
     override fun onVehicleData(module: Long, type: Int, data: ByteArray, label: String, reply: String?) {
         BydDeviceProbe.deviceData(module, type, data, label, reply)
     }
+
+    fun teardown() {
+        probe?.stop()
+        probe = null
+        latest = VehicleSignalsSnapshot()
+    }
 }
 
 /** 一条档位探针线程：进程内反射直读，失败回落 ADB；探针节奏、退避与授权提示都在这里。 */

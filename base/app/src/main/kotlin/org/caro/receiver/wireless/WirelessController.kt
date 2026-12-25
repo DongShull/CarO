@@ -2848,7 +2848,7 @@ class WirelessController(
                     missingSignal = "无缺失（手机已推送 515 音频元数据）",
                     stepRaw = "RECV 515 ${event.rawPreview.take(140)}",
                     stepTranslated = "歌名=${event.title ?: "-"} 歌手=${event.artist ?: "-"} Status=${event.rawStatus} -> playing=${event.playing}",
-                    stepSend = if (plugged) "已回 MediaDataResp=100000 并推比亚迪仪表" else "已阻断（插头已拔出，未回100000未推仪表）",
+                    stepSend = if (plugged) "已回 MediaDataResp=100000 并推仪表" else "已阻断（插头已拔出，未回100000未推仪表）",
                     stepAck = if (plugged) "已回 100000" else "未应答（插头断开）",
                 )
                 if (plugged) caroApp?.let { VehicleBridge.showClusterSong(it, event.title, event.artist, event.playing) }
@@ -2931,7 +2931,7 @@ class WirelessController(
                         if (trigger != null) sendApps528ListRequest(current, "插头重插补发/$trigger")
                     }
                     515 -> if (!plugged) {
-                        Log.i(TAG, "[${current.id}] [插拔开关] 515 已拔出，清空比亚迪仪表盘残留歌名")
+                        Log.i(TAG, "[${current.id}] [插拔开关] 515 已拔出，清空仪表盘残留歌名")
                         caroApp?.let { VehicleBridge.clearClusterSong(it) }
                     }
                     556 -> if (plugged) {

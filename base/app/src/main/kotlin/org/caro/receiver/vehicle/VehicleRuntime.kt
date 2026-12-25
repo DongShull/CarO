@@ -4,13 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import org.caro.receiver.CaroApp
 import org.caro.receiver.platform.log.Log
+import org.caro.receiver.platform.vehicleui.VehicleUiPlugins
 import org.caro.receiver.settings.AppSettings
 import org.caro.receiver.vehicle.api.GenericVehicle
 import org.caro.receiver.vehicle.api.Vehicle
 import org.caro.receiver.vehicle.api.VehicleChoice
 import org.caro.receiver.vehicle.api.GENERIC_VEHICLE_ID
 import org.caro.receiver.vehicle.api.VehicleFingerprint
+import org.caro.receiver.vehicle.api.VehicleHost
 import org.caro.receiver.vehicle.api.VehicleSelector
 import org.caro.receiver.vehicle.api.VehicleProvider
 import org.caro.receiver.vehicle.api.VehicleSetting
@@ -36,10 +39,29 @@ internal object VehicleRuntime {
     private val providers: List<VehicleProvider> = run {
         val list = mutableListOf<VehicleProvider>()
         val seen = mutableSetOf<String>()
-        runCatching {
-            ServiceLoader.load(VehicleProvider::class.java, VehicleRuntime::class.java.classLoader)
-        }.getOrNull()?.forEach { provider ->
-            if (provider.id.isNotBlank() && seen.add(provider.id)) list += provider
+        val iterator = runCatching {
+            ServiceLoader.load(VehicleProvider::class.java, VehicleRuntime::class.java.classLoader).iterator()
+        }.onFailure {
+            Log.w(TAG, "车型适配枚举失败，按通用安卓处理：${it.javaClass.simpleName}")
+        }.getOrNull()
+        if (iterator != null) {
+            while (true) {
+                val hasNext = try {
+                    iterator.hasNext()
+                } catch (e: Throwable) {
+                    Log.w(TAG, "车型适配列表枚举异常，停止继续发现：${e.javaClass.simpleName}")
+                    break
+                }
+                if (!hasNext) break
+                val provider = try {
+                    iterator.next()
+                } catch (e: Throwable) {
+                    Log.w(TAG, "车型适配插件构造失败，已跳过：${e.javaClass.simpleName}")
+                    continue
+                }
+                val id = runCatching { provider.id }.getOrNull().orEmpty()
+                if (id.isNotBlank() && seen.add(id)) list += provider
+            }
         }
         list
     }
@@ -68,8 +90,10 @@ internal object VehicleRuntime {
             resolved?.let { return vehicle }
             val app = context.applicationContext
             val choice = VehicleSelector.pick(providers, fingerprint(app), overrideId(app))
-            vehicle = choice.provider?.create(CaroVehicleHost(app)) ?: GenericVehicle
-            resolved = choice
+            val created = createVehicleFor(choice, CaroVehicleHost(app)) { message -> Log.w(TAG, message) }
+            vehicle = created.vehicle
+            resolved = created.choice
+            VehicleUiPlugins.setActiveVehicle(vehicle.identity.id)
             return vehicle
         }
     }
@@ -77,16 +101,37 @@ internal object VehicleRuntime {
     /** 当前车型，还没选过时返回 `null`（只想看一眼状态时不为此去创建适配实例）。 */
     fun currentIfResolved(): Vehicle? = if (resolved == null) null else vehicle
 
-    /** 手动改车型：写回既有 `vehicle_override` 设置（键名不变），清空选择缓存并通知设置页立即重组。 */
+    /**
+     * 手动改车型：写回既有 `vehicle_override` 设置（键名不变），旧车型先 teardown，再重建新车型并重跑
+     * 新车型插件的 onAppStart；身份码车型分类与方控绑定由 [CaroApp.onVehicleSwitched] 即时刷新，
+     * 最后通知界面重组（长/短身份码本身不变）。
+     */
     fun setOverride(context: Context, vehicleId: String) {
-        AppSettings(context).vehicleOverride = vehicleId.trim()
-        synchronized(this) {
-            resolved = null
-            vehicle = GenericVehicle
-        }
+        val app = context.applicationContext ?: context
+        AppSettings(app).vehicleOverride = vehicleId.trim()
+        val oldVehicle = synchronized(this) { resolved?.let { vehicle } }
+        val next = switchVehicleHooks(
+            oldVehicle = oldVehicle,
+            oldPluginStop = { old -> VehicleUi.pluginFor(old.identity.id)?.onAppStop(app) },
+            resetAndResolve = {
+                synchronized(this) {
+                    resolved = null
+                    vehicle = GenericVehicle
+                }
+                VehicleUiPlugins.setActiveVehicle(null)
+                current(app)
+            },
+            newPluginStart = { next -> VehicleUi.pluginFor(next.identity.id)?.onAppStart(app) },
+            onResolved = { (app as? CaroApp)?.onVehicleSwitched() },
+            logWarning = { message -> Log.w(TAG, message) },
+        )
+        check(next === vehicle) { "车型切换后实例不一致" }
         _version.value += 1
-        logChoice(context)
+        logChoice(app)
     }
+
+    /** 旧的车型适配实例是否已创建（手动切换前记录旧实例用）。 */
+    internal fun currentResolved(): Vehicle? = synchronized(this) { resolved?.let { vehicle } }
 
     /** 选择结果（车型 id 与依据）；还没选过时先选。 */
     fun choice(context: Context): VehicleChoice {
@@ -110,6 +155,55 @@ internal object VehicleRuntime {
      */
     fun setting(context: Context, setting: VehicleSetting, userValue: Boolean?): Boolean =
         VehicleSettingDefaults.resolve(setting, userValue, current(context).identity.defaultOf(setting))
+
+    /** 创建筛选出的车型适配；插件构造抛错时如实降级通用安卓并记日志，不崩。 */
+    internal fun createVehicleFor(
+        choice: VehicleChoice,
+        host: VehicleHost,
+        logWarning: (String) -> Unit,
+    ): CreatedVehicle {
+        val provider = choice.provider ?: return CreatedVehicle(GenericVehicle, choice)
+        return try {
+            val created = provider.create(host)
+            if (created.identity.id.isBlank()) {
+                logWarning("车型适配插件返回空车型标识，已降级通用安卓：id=${choice.id}")
+                CreatedVehicle(GenericVehicle, VehicleChoice(GENERIC_VEHICLE_ID, null, "${VehicleSelector.REASON_GENERIC}（${choice.id} 适配无效）"))
+            } else {
+                CreatedVehicle(created, choice)
+            }
+        } catch (e: Throwable) {
+            logWarning("车型适配插件构造失败，已降级通用安卓：id=${choice.id} 异常=${e.javaClass.simpleName}")
+            CreatedVehicle(
+                GenericVehicle,
+                VehicleChoice(GENERIC_VEHICLE_ID, null, "${VehicleSelector.REASON_GENERIC}（${choice.id} 适配构造失败）"),
+            )
+        }
+    }
+
+    internal data class CreatedVehicle(val vehicle: Vehicle, val choice: VehicleChoice)
+
+    /** 切换车型时的固定顺序：旧插件停止 -> 旧实例 teardown -> 解析新实例 -> 新插件 onAppStart -> 底座重绑。 */
+    internal fun switchVehicleHooks(
+        oldVehicle: Vehicle?,
+        oldPluginStop: (Vehicle) -> Unit,
+        resetAndResolve: () -> Vehicle,
+        newPluginStart: (Vehicle) -> Unit,
+        onResolved: (Vehicle) -> Unit,
+        logWarning: (String) -> Unit,
+    ): Vehicle {
+        if (oldVehicle != null) {
+            runCatching { oldPluginStop(oldVehicle) }
+                .onFailure { logWarning("旧车型插件停止失败：${it.javaClass.simpleName}") }
+            runCatching { oldVehicle.teardown() }
+                .onFailure { logWarning("旧车型 teardown 失败：${it.javaClass.simpleName}") }
+        }
+        val next = resetAndResolve()
+        runCatching { newPluginStart(next) }
+            .onFailure { logWarning("新车型插件启动失败：${it.javaClass.simpleName}") }
+        runCatching { onResolved(next) }
+            .onFailure { logWarning("车型切换绑定刷新失败：${it.javaClass.simpleName}") }
+        return next
+    }
 
     /** 采集本机指纹：Build 字段 + 各车型声明的私有入口里本机实际能解析到的动作。 */
     private fun fingerprint(context: Context): VehicleFingerprint {

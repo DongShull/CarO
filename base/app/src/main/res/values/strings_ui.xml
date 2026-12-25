@@ -117,7 +117,7 @@
     <string name="settings_subtitle_audio">车机扬声器传输编码、声道分流与麦克风</string>
     <string name="settings_subtitle_keys">方向盘按键与媒体控制映射</string>
     <string name="settings_subtitle_diagnostics">导出诊断报告与查看车机实时运行日志</string>
-    <string name="settings_footer_brand">CarO · 开源车载投屏接收端</string>
+    <string name="settings_footer_brand">CarO</string>
     <string name="settings_footer_license">GPL-3.0 开源</string>
     <string name="settings_footer_disclaimer">基于 GGBondLab/OpenHC 社区衍生 · 仅限个人学习与车机使用，与任何车企或手机厂商无关</string>
 

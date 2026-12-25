@@ -817,34 +817,7 @@ private fun DetailFooter(compact: Boolean) {
                 .background(Palette.Divider),
         )
         Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Image(
-                painter = painterResource(caroLogoResource()),
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
-            Text(
-                text = stringResource(R.string.settings_footer_brand),
-                style = UiType.footer(compact).copy(fontWeight = FontWeight.Medium),
-                color = Palette.Text2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = stringResource(R.string.settings_footer_license),
-                style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
-                color = Palette.Positive,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Palette.PositiveBackground)
-                    .padding(horizontal = 8.dp, vertical = 1.dp),
-            )
-        }
-        FooterIdentityCode(compact = compact)
+        FooterBrandLine(compact = compact)
         Text(
             text = stringResource(R.string.settings_footer_disclaimer),
             style = UiType.footer(true),
@@ -855,9 +828,12 @@ private fun DetailFooter(compact: Boolean) {
     }
 }
 
-/** 设置页页脚品牌行后的短 ID：格式 CarO · XXXX-XXXX，点按复制；长 ID 不进页脚。 */
+/**
+ * 页脚品牌与短 ID 合并为一行「CarO · XXXX-XXXX」，点按复制短 ID；长 ID 不进页脚。
+ * 不再单独重复一行「CarO · 开源车载投屏接收端」，避免页脚出现两个 CarO。
+ */
 @Composable
-private fun FooterIdentityCode(compact: Boolean) {
+private fun FooterBrandLine(compact: Boolean) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var identity by remember { mutableStateOf(org.caro.receiver.identity.DeviceIdentity.peek()) }
     LaunchedEffect(context) {
@@ -867,27 +843,61 @@ private fun FooterIdentityCode(compact: Boolean) {
             }
         }
     }
-    val snapshot = identity ?: return
+    val snapshot = identity
     val interaction = remember { MutableInteractionSource() }
-    Text(
-        text = org.caro.receiver.identity.identityFooterLabel(snapshot.shortId),
-        style = UiType.footer(compact).copy(fontWeight = FontWeight.Medium),
-        color = Palette.Text2,
-        maxLines = 1,
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .pressScale(interaction, pressedScale = 0.97f)
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                role = Role.Button,
-            ) {
-                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                cm?.setPrimaryClip(android.content.ClipData.newPlainText("identity_short", snapshot.shortId))
-                android.widget.Toast.makeText(context, context.getString(org.caro.receiver.R.string.settings_diag_identity_copied_short, snapshot.shortId), android.widget.Toast.LENGTH_SHORT).show()
-            }
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Image(
+            painter = painterResource(caroLogoResource()),
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = if (snapshot != null) {
+                org.caro.receiver.identity.identityFooterLabel(snapshot.shortId)
+            } else {
+                stringResource(R.string.settings_footer_brand)
+            },
+            style = UiType.footer(compact).copy(fontWeight = FontWeight.Medium),
+            color = Palette.Text2,
+            maxLines = 1,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .pressScale(interaction, pressedScale = 0.97f)
+                .then(
+                    if (snapshot != null) {
+                        Modifier.clickable(
+                            interactionSource = interaction,
+                            indication = LocalIndication.current,
+                            role = Role.Button,
+                        ) {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("identity_short", snapshot.shortId))
+                            android.widget.Toast.makeText(
+                                context,
+                                context.getString(org.caro.receiver.R.string.settings_diag_identity_copied_short, snapshot.shortId),
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+        Text(
+            text = stringResource(R.string.settings_footer_license),
+            style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
+            color = Palette.Positive,
+            maxLines = 1,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(Palette.PositiveBackground)
+                .padding(horizontal = 8.dp, vertical = 1.dp),
+        )
+    }
 }
 
 @Composable

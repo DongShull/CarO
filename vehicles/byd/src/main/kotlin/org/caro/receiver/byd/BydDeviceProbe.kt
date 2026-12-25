@@ -1,5 +1,7 @@
 package org.caro.receiver.byd
 
+import org.caro.receiver.platform.log.BydResults
+
 import android.content.Context
 import android.net.Uri
 import org.caro.receiver.platform.log.Log

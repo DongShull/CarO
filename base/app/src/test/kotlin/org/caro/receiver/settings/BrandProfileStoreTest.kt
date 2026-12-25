@@ -95,6 +95,22 @@ class BrandProfileStoreTest {
     }
 
     @Test
+    fun genericVehicleDoesNotRecognizeBydBrandPresets() {
+        // 回归：当前车型=generic 时品牌预设表不得再认比亚迪预设（只剩 CarO 默认）。
+        val plugins = org.caro.receiver.platform.vehicleui.VehicleUiPlugins
+        val previous = plugins.activeVehicleId()
+        try {
+            plugins.setActiveVehicle("generic")
+            val presets = BrandProfileStore.BUILT_IN_PRESETS
+            assertEquals(listOf(BrandProfileStore.DEFAULT_PRESET_ID), presets.map { it.id })
+            assertEquals(null, BrandProfileStore.normalizePresetId("byd_dynasty"))
+            assertEquals(null, BrandProfileStore.findPreset("byd_dynasty"))
+        } finally {
+            plugins.setActiveVehicle(previous)
+        }
+    }
+
+    @Test
     fun iconSourcePrefersUserThenPresetThenDefault() {
         val defaultState = BrandProfileStore.State()
         assertEquals(BrandProfileStore.SOURCE_DEFAULT, defaultState.iconSource)

@@ -711,7 +711,8 @@ internal object DiagnosticsLogPipeline {
         """((?<![A-Za-z])(?:deviceName|btName)\s*[:=：]\s*)([^"\s,;&，；。、）】\r\n][^";&，；。、）】\r\n]*?)(?=\s*(?:[,;&，；。、）】\r\n]|$|\s+[A-Za-z_][\w.-]*\s*[:=：]))""",
         RegexOption.IGNORE_CASE,
     )
-    private val CN_MOBILE = Regex("""(?<!\d)(?:\+?86[\s-]?)?1[3-9]\d[\s-]?\d{4}[\s-]?\d{4}(?!\d)""")
+    // 手机号必须独立成词：前后不能紧挨数字或字母，避免把 32 位十六进制长 ID 中恰好出现的 11 位数字段误伤成手机号。
+    private val CN_MOBILE = Regex("""(?<![0-9A-Za-z])(?:\+?86[\s-]?)?1[3-9]\d[\s-]?\d{4}[\s-]?\d{4}(?![0-9A-Za-z])""")
     private val CN_LANDLINE = Regex("""(?<!\d)(0\d{2,3})-(\d{7,8})(?!\d)""")
     private val BENIGN_ANOMALY_PHRASES = listOf(
         "未发现异常",
