@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import org.caro.receiver.core.common.Base64
 import org.caro.receiver.core.dmsdp.FusionAppSocketProbe
@@ -11,7 +11,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.caro.receiver.hicar.HiCarDrivingMode
+import org.caro.receiver.protocolhost.ProjectionDrivingMode
 
 class FusionDesktopControllerTest {
 
@@ -523,19 +523,19 @@ class FusionDesktopControllerTest {
     }
 
     @Test fun policy533MatchesHiCarDesktopSdkBranches() {
-        val mapsInstalled = HiCar533Policy.evaluate(status = 1, appType = "video", huaweiCarMapsInstalled = true)
+        val mapsInstalled = Protocol533Policy.evaluate(status = 1, appType = "video", huaweiCarMapsInstalled = true)
         assertEquals(30, mapsInstalled.delayBuffer)
         assertTrue(mapsInstalled.huaweiCarMapsInstalled)
 
-        val videoFg = HiCar533Policy.evaluate(status = 1, appType = "video", huaweiCarMapsInstalled = false)
+        val videoFg = Protocol533Policy.evaluate(status = 1, appType = "video", huaweiCarMapsInstalled = false)
         assertEquals(5, videoFg.delayBuffer)
         assertTrue(videoFg.isVideoForeground)
 
-        val nonVideo = HiCar533Policy.evaluate(status = 1, appType = "music", huaweiCarMapsInstalled = false)
+        val nonVideo = Protocol533Policy.evaluate(status = 1, appType = "music", huaweiCarMapsInstalled = false)
         assertEquals(20, nonVideo.delayBuffer)
         assertFalse(nonVideo.isVideoForeground)
 
-        val videoExit = HiCar533Policy.evaluate(status = 0, appType = "video", huaweiCarMapsInstalled = false)
+        val videoExit = Protocol533Policy.evaluate(status = 0, appType = "video", huaweiCarMapsInstalled = false)
         assertEquals(20, videoExit.delayBuffer)
         assertFalse(videoExit.isVideoForeground)
     }
@@ -664,7 +664,7 @@ class FusionDesktopControllerTest {
 
         val sent = mutableListOf<String>()
         // 行车中（506 插通 + D 档）：娱乐类被拦截并提示，导航类正常启动
-        ctrl.onDrivingStateChanged(HiCarDrivingMode.DRIVING, enabled506 = true)
+        ctrl.onDrivingStateChanged(ProjectionDrivingMode.DRIVING, enabled506 = true)
         assertTrue(flow.value!!.isDrivingRestricted)
         ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili" }
         assertTrue(sent.isEmpty())
@@ -676,17 +676,17 @@ class FusionDesktopControllerTest {
         ctrl.requestLaunch("com.amap.hmapp") { sent += "amap" }
         assertEquals(listOf("amap"), sent)
         // 切回 P 档：解锁并放行娱乐类
-        ctrl.onDrivingStateChanged(HiCarDrivingMode.DRIVING, enabled506 = true)
+        ctrl.onDrivingStateChanged(ProjectionDrivingMode.DRIVING, enabled506 = true)
         ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili-blocked" }
         assertEquals(FusionDesktopController.PARK_ONLY_NOTICE, flow.value!!.launchNotice)
-        ctrl.onDrivingStateChanged(HiCarDrivingMode.PARKING, enabled506 = true)
+        ctrl.onDrivingStateChanged(ProjectionDrivingMode.PARKING, enabled506 = true)
         assertFalse(flow.value!!.isDrivingRestricted)
         assertNull(flow.value!!.launchNotice)
         ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili-park" }
         assertEquals(listOf("amap", "bili-park"), sent)
 
         // 拔出 506：即使仍在 D 档也解除限制与 P 标
-        ctrl.onDrivingStateChanged(HiCarDrivingMode.DRIVING, enabled506 = false)
+        ctrl.onDrivingStateChanged(ProjectionDrivingMode.DRIVING, enabled506 = false)
         assertFalse(flow.value!!.drivingRestrictionEnabled)
         assertFalse(flow.value!!.isDrivingRestricted)
         clock += 5_000_000_000L

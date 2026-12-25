@@ -15,8 +15,8 @@ import android.view.Window
 import android.widget.FrameLayout
 import org.caro.receiver.platform.display.MirrorSurfaceBridge
 import org.caro.receiver.platform.display.MirrorVideoHost
-import org.caro.receiver.core.hisight.HiSightInput
-import org.caro.receiver.core.session.MirrorSize
+import org.caro.receiver.projection.api.ProjectionInput
+import org.caro.receiver.projection.api.MirrorSize
 import org.caro.receiver.input.MirrorTouchSmoother
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.media.DisplayRefreshRate
@@ -26,7 +26,7 @@ import org.caro.receiver.platform.media.VideoViewport
 import org.caro.receiver.platform.media.onMotionEvent
 
 /**
- * 投屏视图：按视频宽高比显示解码出来的手机画面（居中、黑边），把触摸换算成发给手机的 [HiSightInput]。
+ * 投屏视图：按视频宽高比显示解码出来的手机画面（居中、黑边），把触摸换算成发给手机的 [ProjectionInput]。
  * 显示期间保持屏幕常亮，挂到窗口上时（[immersive] 为 true）藏起状态栏和底部导航栏。
  *
  * 画面用 [SurfaceView] 显示，不用 TextureView：
@@ -58,7 +58,7 @@ class ProjectionView @JvmOverloads constructor(
     /** 换算好的触摸事件，在主线程上依次回调；没设置时触摸照常跟踪但不发出。 */
     override fun view(): android.view.View = this
 
-    override var onInput: ((HiSightInput) -> Unit)? = null
+    override var onInput: ((ProjectionInput) -> Unit)? = null
 
     /** 挂到窗口上时是否藏起状态栏和导航栏（离开窗口时恢复）。 */
     override var immersive: Boolean = true
@@ -258,7 +258,7 @@ class ProjectionView @JvmOverloads constructor(
             null
         }
 
-    private fun deliver(touches: List<HiSightInput.Touch>) {
+    private fun deliver(touches: List<ProjectionInput.Touch>) {
         val listener = onInput ?: return
         for (touch in touches) listener(touch)
     }

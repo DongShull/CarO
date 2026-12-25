@@ -24,7 +24,7 @@ import org.caro.receiver.R
 import org.caro.receiver.audio.AudioOutput
 import org.caro.receiver.audio.MicInput
 import org.caro.receiver.audio.MicPermission
-import org.caro.receiver.hicar.DrivingReporter
+import org.caro.receiver.protocolhost.DrivingReporter
 import org.caro.receiver.vehicle.VehicleBridge
 import org.caro.receiver.connection.BluetoothAddressPolicy
 import org.caro.receiver.connection.BluetoothSource
@@ -36,7 +36,6 @@ import org.caro.receiver.connection.withClarity
 import org.caro.receiver.core.common.identity.HostIdentity
 import org.caro.receiver.core.hisight.AccessUnit
 import org.caro.receiver.core.hisight.AccessUnitSink
-import org.caro.receiver.core.hisight.HiSightInput
 import org.caro.receiver.core.nearby.BleAdvertisement
 import org.caro.receiver.core.session.SessionEvent
 import org.caro.receiver.core.session.SessionAction
@@ -49,20 +48,22 @@ import org.caro.receiver.core.session.WirelessReceiverConfig
 import org.caro.receiver.core.session.WirelessReceiverSession
 import org.caro.receiver.core.session.WirelessRunnerBridge
 import org.caro.receiver.core.session.WirelessStep
-import org.caro.receiver.hicar.FusionAppCache
-import org.caro.receiver.hicar.FusionMessageItem
-import org.caro.receiver.hicar.HiCarDataGrants
-import org.caro.receiver.hicar.Message531Decision
+import org.caro.receiver.protocolhost.FusionAppCache
+import org.caro.receiver.protocolhost.FusionMessageItem
+import org.caro.receiver.protocolhost.ProtocolDataGrants
+import org.caro.receiver.protocolhost.Message531Decision
 import org.caro.receiver.trust.SessionTrustStore
-import org.caro.receiver.hicar.FusionDesktopController
-import org.caro.receiver.hicar.HiCarNavigationKeys
-import org.caro.receiver.hicar.FusionPresentation
-import org.caro.receiver.hicar.FusionProbeLogger
-import org.caro.receiver.hicar.FusionListRequests
-import org.caro.receiver.hicar.MirrorController
-import org.caro.receiver.hicar.MirrorPresentation
+import org.caro.receiver.protocolhost.FusionDesktopController
+import org.caro.receiver.protocolhost.ProtocolNavigationKeys
+import org.caro.receiver.protocolhost.FusionPresentation
+import org.caro.receiver.protocolhost.FusionProbeLogger
+import org.caro.receiver.protocolhost.FusionListRequests
+import org.caro.receiver.protocolhost.MirrorController
+import org.caro.receiver.protocolhost.MirrorPresentation
 import org.caro.receiver.core.session.DesktopMode
-import org.caro.receiver.core.session.MirrorSize
+import org.caro.receiver.projection.api.MirrorSize
+import org.caro.receiver.projection.api.ProjectionInput
+import org.caro.receiver.projection.toHiSightInput
 import org.caro.receiver.core.session.DesktopSession
 import org.caro.receiver.diagnostics.ConnectStageTracer
 import org.caro.receiver.diagnostics.DiagnosticDecisionLog
@@ -182,7 +183,7 @@ class WirelessController(
     private val hostHotspotProvisioner: HostHotspotProvisioner
         get() = caroApp?.hostHotspotProvisioner ?: fallbackHostHotspotProvisioner
     private val settings = AppSettings(app)
-    private val dataGrants = HiCarDataGrants(app)
+    private val dataGrants = ProtocolDataGrants(app)
     private val worker = HandlerThread("CarO-Wireless").also { it.start() }
     private val handler = Handler(worker.looper)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -273,8 +274,8 @@ class WirelessController(
         buttonLabel: String,
         remembered: Boolean,
     ) {
-        val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(531)
-        val replyJson = org.caro.receiver.hicar.FusionMessage531Parser.buildRespJson(
+        val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(531)
+        val replyJson = org.caro.receiver.protocolhost.FusionMessage531Parser.buildRespJson(
             id = messageId,
             type = messageType,
             clickedButtonIndex = buttonIndex,
@@ -752,12 +753,12 @@ class WirelessController(
         val mode = if (night) "night" else "day"
         val rawDesc = "Palette.dark=$night"
         val translatedDesc = "dayNightMode=$mode"
-        if (!org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(501)) {
+        if (!org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(501)) {
             current.lastNightModeSent = null
             Log.i(TAG, "[${current.id}] BLOCKED(插头已拔出) module=1 type=501 $rawDesc -> $translatedDesc 未发给手机")
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                 501,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                 "插头已拔出：已感知 $rawDesc -> $translatedDesc，未发给手机",
                 stepRaw = rawDesc,
                 stepTranslated = translatedDesc,
@@ -771,9 +772,9 @@ class WirelessController(
         current.runner.submit {
             runCatching { current.bridge.sendDayNightMode(night) }.getOrElse { emptyList() }
         }
-        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
             501,
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
             "SEND dayNightMode=$mode${if (force) " (重插同步)" else ""}",
             stepRaw = rawDesc,
             stepTranslated = translatedDesc,
@@ -796,11 +797,11 @@ class WirelessController(
     }
 
     /** 投屏视图换算好的触摸（主线程）。回控就绪前不发；高频同指 MOVE 经 [TouchInputCoalescer] 合并，发送在协议线程上做。 */
-    fun sendInput(input: HiSightInput) {
+    fun sendInput(input: ProjectionInput) {
         val current = inputTarget ?: return
         if (!current.inputReady) return
         if (!current.touchCoalescer.offer(input)) return
-        val downAt = if (input is HiSightInput.Touch && input.action == HiSightInput.Touch.Action.DOWN &&
+        val downAt = if (input is ProjectionInput.Touch && input.action == ProjectionInput.Touch.Action.DOWN &&
             current.config.desktop?.mirrorActive == true
         ) SystemClock.elapsedRealtime() else null
         current.runner.submit {
@@ -809,7 +810,7 @@ class WirelessController(
             var single: List<SessionOutput>? = null
             current.touchCoalescer.drain { item ->
                 val outputs = try {
-                    current.bridge.sendInput(item)
+                    current.bridge.sendInput(item.toHiSightInput())
                 } catch (e: IllegalStateException) {
                     Log.d(TAG, "触摸状态对不上，清掉重来：${e.message}")
                     mutableTouchResets.update { it + 1 }
@@ -1004,9 +1005,9 @@ class WirelessController(
         val resolvedModel = org.caro.receiver.settings.ModelIdPolicy.resolve(brandIdentity, settings.modelIdOverride)
         val effectiveIdentity = resolvedModel.identity
         Log.i(TAG, "无线连接 ModelId=${resolvedModel.modelId} 来源=${resolvedModel.source}")
-        val plug501Init = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(501)
-        val plug502Init = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(502)
-        val plug506Init = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(506)
+        val plug501Init = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(501)
+        val plug502Init = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(502)
+        val plug506Init = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(506)
         val initDayNight = if (plug501Init) {
             if (org.caro.receiver.ui.Palette.dark) "night" else "day"
         } else {
@@ -1050,12 +1051,12 @@ class WirelessController(
                         else DesktopSession.DEFAULT_FUSION_DPI,
                 ),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
-                modemProbe = org.caro.receiver.hicar.HiCarCapabilityRegistry.modemProbe,
-                isDataTypePlugged = { org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(it) },
+                modemProbe = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.modemProbe,
+                isDataTypePlugged = { org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(it) },
                 onlyParkAllow = plug506Init,
                 initialDayNightMode = initDayNight,
                 brandDisabled = !plug502Init,
-                hardwareProfile = org.caro.receiver.hicar.FusionHardwareInfoProvider.collect(app),
+                hardwareProfile = org.caro.receiver.protocolhost.FusionHardwareInfoProvider.collect(app),
                 manualReconnect = isManualReconnect,
             )
         } catch (e: IllegalArgumentException) {
@@ -1082,9 +1083,9 @@ class WirelessController(
                 "isOnlyParkAllow=${if (plug506Init) "1(仅P档可用娱乐应用)" else "0(506拔出)"} " +
                 "DAY_NIGHT_MODE=$initDayNight",
         )
-        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
             502,
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING,
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING,
             if (plug502Init) "初始化声明 CAR_BRAND source=$brandSource (${brandBytes}B)，等待手机下发 502 请求图标" else "502 已拔出：初始化声明 CAR_BRAND=notsupport",
             stepRaw = "无线连接初始化声明 CAR_BRAND (${if (plug502Init) "source=$brandSource, ${brandBytes}B" else "notsupport"})",
             stepTranslated = if (plug502Init) "品牌文字已随认证初始化声明，待 502 请求回传 PNG 图标" else "插头已拔出，未声明品牌文字",
@@ -1768,7 +1769,7 @@ class WirelessController(
                 },
                 requireVideoReady = true,
                 hasPhoneDataGrant = {
-                    !tearingDown && !finished && org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(531) &&
+                    !tearingDown && !finished && org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(531) &&
                         dataGrants.has(sessionTrust.sessionPeer)
                 },
             )
@@ -1797,19 +1798,19 @@ class WirelessController(
         /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到协议线程上经桥接发给手机；语音唤醒走 HiCar 专用指令。 */
         val keyLabel = "无线 #$id"
         val wakeVoice: () -> Unit = {
-            if (!tearingDown) runner.submit { org.caro.receiver.hicar.HiCarKeyChannel.sendVoiceWakeupNow(keyLabel) { bridge.sendVoiceWakeup(true) } }
+            if (!tearingDown) runner.submit { org.caro.receiver.protocolhost.ProtocolKeyChannel.sendVoiceWakeupNow(keyLabel) { bridge.sendVoiceWakeup(true) } }
         }
         val keys = MediaKeys.Target(
             label = keyLabel,
             protocolKeys = object : MediaKeys.ProtocolKeys {
-                override fun voiceWakePlugged(): Boolean = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(2)
+                override fun voiceWakePlugged(): Boolean = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(2)
 
                 override fun onVoiceKeyBlocked(rawKeyCode: Int, sourceLabel: String, eventTime: Long, down: Boolean, repeatCount: Int) {
-                    org.caro.receiver.hicar.HiCarKeyChannel.onVoiceKeyBlocked(rawKeyCode, sourceLabel, eventTime, down, repeatCount)
+                    org.caro.receiver.protocolhost.ProtocolKeyChannel.onVoiceKeyBlocked(rawKeyCode, sourceLabel, eventTime, down, repeatCount)
                 }
 
                 override fun sendDedicatedVoiceWake(keyCode: Int, rawKeyCode: Int, eventTime: Long, sourceLabel: String, doubleTap: Boolean) {
-                    org.caro.receiver.hicar.HiCarKeyChannel.sendDedicatedVoiceWake(
+                    org.caro.receiver.protocolhost.ProtocolKeyChannel.sendDedicatedVoiceWake(
                         label = keyLabel,
                         keyCode = keyCode,
                         rawKeyCode = rawKeyCode,
@@ -1821,13 +1822,20 @@ class WirelessController(
                 }
 
                 override fun navigationAction(keyCode: Int): Int? =
-                    org.caro.receiver.hicar.HiCarMediaChannelHelper.mapKeyCodeTo550Action(keyCode)
+                    org.caro.receiver.protocolhost.ProtocolMediaChannelHelper.mapKeyCodeTo550Action(keyCode)
 
                 override fun shortcutKeyCode(keyCode: Int): String? =
-                    org.caro.receiver.hicar.HiCarMediaChannelHelper.mapExplicitShortcutTo509(keyCode)
+                    org.caro.receiver.protocolhost.ProtocolMediaChannelHelper.mapExplicitShortcutTo509(keyCode)
             },
             send = { key ->
-                if (!tearingDown) runner.submit { MediaKeys.sendNow(keyLabel, key, bridge::sendInput) }
+                if (!tearingDown) runner.submit {
+            MediaKeys.sendNow(
+                label = keyLabel,
+                key = key,
+                send = { k -> bridge.sendInput(k.toHiSightInput()) },
+                bytesWritten = { outputs -> outputs.sumOf { (it as? SessionAction.Write)?.bytes?.size ?: 0 } },
+            ) ?: emptyList()
+        }
             },
             sendNavigationKey = { keyCode ->
                 if (tearingDown) false else sendNavigationKey(keyCode)
@@ -1949,7 +1957,7 @@ class WirelessController(
         @Volatile
         var meta514SentAtMillis: Long = 0L
         @Volatile
-        var last515Snapshot = org.caro.receiver.hicar.HiCarMediaChannelHelper.Last515Snapshot()
+        var last515Snapshot = org.caro.receiver.protocolhost.ProtocolMediaChannelHelper.Last515Snapshot()
         @Volatile
         var last556QueryAtMillis: Long = 0L
         val listRequests = FusionListRequests(
@@ -1972,7 +1980,7 @@ class WirelessController(
         @Volatile
         var codec535BlockingReported: Boolean = false
         var plugListener: ((Int, Boolean) -> Unit)? = null
-        val navigationKeys = HiCarNavigationKeys(
+        val navigationKeys = ProtocolNavigationKeys(
             returnHome = { expectedSource, reason ->
                 Log.i("CarO-Keys", reason)
                 handler.post {
@@ -2048,10 +2056,16 @@ class WirelessController(
     /** 视频回调的转接：解码器要等协商出参数才建，建好前到的帧丢掉（第一帧总在 PLAY 之后）。 */
     private class ForwardingSink : AccessUnitSink {
         @Volatile
-        var target: AccessUnitSink? = null
+        var target: VideoDecoder? = null
 
         override fun onAccessUnit(unit: AccessUnit) {
-            target?.onAccessUnit(unit)
+            target?.queueAccessUnit(
+                data = unit.data,
+                offset = unit.offset,
+                length = unit.length,
+                streamPtsUs = unit.presentationTimeUs,
+                afterGap = unit.gapBefore != null,
+            )
         }
     }
 
@@ -2219,7 +2233,7 @@ class WirelessController(
             }
             is SessionEvent.DeviceSessionReady -> {
                 current.stageTracer.mark(ConnectStageTracer.STAGE_SESSION_READY, detail = "keepAlive=${event.keepAlive}")
-                Log.i(TAG, "[${current.id}] 无线设备会话就绪：plug=[${org.caro.receiver.hicar.HiCarCapabilityRegistry.plugSummary()}]")
+                Log.i(TAG, "[${current.id}] 无线设备会话就绪：plug=[${org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.plugSummary()}]")
                 attachHotPlugListener(current)
                 if (!current.tearingDown) current.driving.start(app) { drivingMode, allowWhenUnplugged ->
                     current.runner.submit { current.bridge.sendDrivingMode(drivingMode, allowWhenUnplugged) }
@@ -2229,8 +2243,8 @@ class WirelessController(
                 caroApp?.let { VehicleBridge.appYieldAuthenticated(it, "无线 HiCar #${current.id}") }
                 val dark = org.caro.receiver.ui.Palette.dark
                 val sysNight = app.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
-                val plug501 = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(501)
-                val plug503 = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(503)
+                val plug501 = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(501)
+                val plug503 = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(503)
                 val mode501 = if (dark) "night" else "day"
                 if (plug501) current.lastNightModeSent = dark
                 if (plug503) current.nav503PolicySent = true
@@ -2250,9 +2264,9 @@ class WirelessController(
                     if (fusionActive) {
                         Log.i(TAG, "[${current.id}] 融合档等待 101，514 延迟 500ms，528 等能力和网络应答入队")
                     }
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                         501,
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING,
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING,
                         if (sent501) "sysUiNight=$sysNight Palette.dark=$dark -> QUEUED dayNightMode=$mode501" else "未接通或未生成报文：未发 dayNightMode=$mode501",
                         missingSignal = if (plug501) "握手已声明 DAY_NIGHT_MODE=$mode501，等待写入" else "501 插头已拔出（握手声明 notsupport）",
                         stepRaw = "sysUiNightMode=$sysNight, Palette.dark=$dark",
@@ -2260,9 +2274,9 @@ class WirelessController(
                         stepSend = if (sent501) "等待写入 {\"dayNightMode\":\"$mode501\"}" else "已阻断（未接通或未生成报文，未发送）",
                         stepAck = if (sent501) "单向通知（官方无 ACK）" else "未发送（未生成报文）",
                     )
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                         503,
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING,
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING,
                         if (sent503) "QUEUED navFocusPolicy=2（连接协商完成）" else "未接通或未生成报文：未发 navFocusPolicy=2",
                         missingSignal = "等待手机导航通知",
                         stepRaw = "连接就绪触发导航策略协商",
@@ -2274,7 +2288,7 @@ class WirelessController(
                         if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                             post {
                                 if (attempt === current && !current.finished && !current.tearingDown) {
-                                    org.caro.receiver.hicar.HiCarCapabilityRegistry.markWritten(type)
+                                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.markWritten(type)
                                 }
                             }
                         }
@@ -2290,16 +2304,16 @@ class WirelessController(
                 } else if (desktop?.mode == DesktopMode.FUSION) {
                     Log.i(TAG, "[${current.id}] 融合档未协商成 currentDesktop=2（active=${desktop.activeDesktop}），跳过主动 528 请求")
                 }
-                if (org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(511)) {
+                if (org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(511)) {
                     sendNet511Negotiation(current, "连接就绪协商", enable = true)
                 }
             }
             is SessionEvent.BrandIconRequested -> {
                 if (!org.caro.receiver.settings.BrandProfileStore.isSupportedRequestFormat(event.format)) {
                     Log.w(TAG, "[${current.id}] 502 未识别请求格式 format=${event.format}，未回图 payload=${event.rawPreview}")
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                         502,
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                         "RECV 502 未识别格式 format=${event.format ?: "-"}",
                         stepRaw = "RECV 502 ${event.rawPreview}",
                         stepTranslated = "不支持的品牌图标格式 format=${event.format ?: "-"}",
@@ -2308,12 +2322,12 @@ class WirelessController(
                     )
                     return
                 }
-                val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(502)
+                val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(502)
                 if (!plugged) {
                     Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=502 rx=${event.rawPreview} plugged=false -> 未回 PNG")
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                         502,
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                         "RECV 502（插头已拔出阻断）",
                         missingSignal = "插头已拔出，未回 PNG",
                         stepRaw = "RECV 502 ${event.rawPreview}",
@@ -2336,9 +2350,9 @@ class WirelessController(
                             "[${current.id}] RECV module=1 type=502 rx=${event.rawPreview} plugged=true " +
                                 "source=${resolved.source} pngBytes=${resolved.bytes.size} wireBytes=$wrote dim=$dim sent=$sent",
                         )
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                             502,
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                             "502 回图 source=${resolved.source} ${resolved.bytes.size}B ($dim) sent=$sent",
                             missingSignal = "无缺失（已按两层优先级回传 PNG 原始字节）",
                             stepRaw = "RECV 502 ${event.rawPreview}",
@@ -2351,7 +2365,7 @@ class WirelessController(
                                 post {
                                     if (attempt === current && !current.finished && !current.tearingDown) {
                                         Log.i(TAG, "[${current.id}] 502 PNG 已写出传输层：source=${resolved.source} dim=$dim pngBytes=${resolved.bytes.size}")
-                                        org.caro.receiver.hicar.HiCarCapabilityRegistry.markWritten(502)
+                                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.markWritten(502)
                                     }
                                 }
                             }
@@ -2360,14 +2374,14 @@ class WirelessController(
                 }
             }
             is SessionEvent.MetaDataAbilityReceived -> {
-                val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(514)
+                val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(514)
                 val rxNow = SystemClock.elapsedRealtime()
                 val txToRxMs = current.meta514SentAtMillis.takeIf { it > 0L }?.let { (rxNow - it).coerceAtLeast(0L) }
                 if (!plugged) {
                     Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=514 payload=${event.rawPreview} -> 已拦截，未更新元数据类型能力表")
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                         514,
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                         "RECV 514（插头已拔出阻断）",
                         stepRaw = "RECV 514 ${event.rawPreview}",
                         stepTranslated = "插头已拔出，未解析开放能力表",
@@ -2376,20 +2390,20 @@ class WirelessController(
                     )
                 } else {
                     current.meta514Acked = true
-                    val abilitiesLine = org.caro.receiver.hicar.HiCarCapabilityRegistry.formatMeta514AbilitiesLine(event.abilities)
+                    val abilitiesLine = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.formatMeta514AbilitiesLine(event.abilities)
                     val rttDesc = txToRxMs?.let { "${it}ms" } ?: "未知"
                     Log.i(TAG, "[${current.id}] 514 RX payload=${event.rawPreview} txToRx=$rttDesc")
                     Log.i(TAG, "[${current.id}] $abilitiesLine txToRx=$rttDesc")
                     org.caro.receiver.platform.vehicleui.VehicleMetricLog.record(app, "HiCar 514", "$abilitiesLine txToRx=$rttDesc")
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.applyMetaDataAbilities(event.abilities, event.rawPreview, txToRxMs)
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.applyMetaDataAbilities(event.abilities, event.rawPreview, txToRxMs)
                 }
             }
             is SessionEvent.UserActiveDisconnect -> {
-                val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(518)
+                val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(518)
                 Log.i(TAG, "[${current.id}] RECV module=1 type=518 payload=${event.rawPreview} -> ${if (plugged) "REPLY {\"isUserDisconnect\":1} -> 执行正常断开" else "BLOCKED(插头断开，不回包不断开)"}")
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                     518,
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                     if (plugged) "RECV 518 ${event.rawPreview} -> REPLY isUserDisconnect=1" else "RECV 518 ${event.rawPreview}（插头已拔出，未响应）",
                     stepRaw = "RECV 518 ${event.rawPreview}",
                     stepTranslated = "手机发起主动断开",
@@ -2427,7 +2441,7 @@ class WirelessController(
             }
             is SessionEvent.ScreenCastBackgroundChanged -> {
                 FusionProbeLogger.record532Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
-                if (org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(532)) {
+                if (org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(532)) {
                     current.fusion.on532BackgroundChanged(
                         background = event.background,
                         rawPayload = event.rawPreview,
@@ -2491,7 +2505,7 @@ class WirelessController(
                 }
             }
             is SessionEvent.MessageMetaDataReceived -> {
-                val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(531)
+                val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(531)
                 val decision = current.fusion.onDmsdp531Message(
                     id = event.id,
                     msgType = event.msgType,
@@ -2531,9 +2545,9 @@ class WirelessController(
                         "title=${event.title ?: "-"} main=${event.mainText ?: "-"} " +
                         "buttons=[1:${event.button1 ?: "-"},2:${event.button2 ?: "-"},3:${event.button3 ?: "-"}] -> $actionDesc",
                 )
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                     531,
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                     "RECV 531 type=${event.msgType} id=${event.id} -> $actionDesc",
                     missingSignal = if (queuedForUser) "等待用户在车机弹框点击确认/拒绝" else "无缺失（手机已推送 531）",
                     stepRaw = "RECV 531 ${event.rawPreview}",
@@ -2553,12 +2567,12 @@ class WirelessController(
                 )
             }
             is SessionEvent.ForegroundAppUpdated -> {
-                val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(533)
+                val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(533)
                 val mapsCarInstalled = runCatching {
                     @Suppress("DEPRECATION")
-                    app.packageManager.getPackageInfo(org.caro.receiver.hicar.HiCar533Policy.HUAWEI_CAR_MAPS_PACKAGE, 0)
+                    app.packageManager.getPackageInfo(org.caro.receiver.protocolhost.Protocol533Policy.HUAWEI_CAR_MAPS_PACKAGE, 0)
                 }.isSuccess
-                val decision = org.caro.receiver.hicar.HiCar533Policy.evaluate(
+                val decision = org.caro.receiver.protocolhost.Protocol533Policy.evaluate(
                     status = event.status,
                     appType = event.appType,
                     huaweiCarMapsInstalled = mapsCarInstalled,
@@ -2571,16 +2585,16 @@ class WirelessController(
                         "mapsCarInstalled=$mapsCarInstalled -> 原厂分支=${decision.branch} targetDelayBuffer=${decision.delayBuffer} -> " +
                         if (plugged) "REPLY $replyDesc" else "BLOCKED(插头断开)",
                 )
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                     533,
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                     "RECV 533 status=${event.status} type=${event.appType} app=${event.appName} buf=${decision.delayBuffer} -> ${if (plugged) "REPLY $replyDesc" else "插头阻断"}",
                     stepRaw = "RECV 533 ${event.rawPreview}",
                     stepTranslated = "status=${event.status} appType=${event.appType} app=${event.appName} | mapsCar=$mapsCarInstalled -> ${decision.branch}",
                     stepSend = if (plugged) "已回 $replyDesc" else "已阻断（插头已拔出，未回 $replyDesc）",
                     stepAck = if (plugged) "已应答 $replyDesc" else "未应答（插头断开）",
                 )
-                if (org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(532)) {
+                if (org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(532)) {
                     current.fusion.onExternalForegroundApp(
                         appPackage = event.appName,
                         source = "533",
@@ -2590,7 +2604,7 @@ class WirelessController(
                 }
             }
             is SessionEvent.NavRelayReceived -> {
-                val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(542)
+                val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(542)
                 val replyDesc = event.replyPayload ?: """{"errorCode":"100000"}"""
                 Log.i(
                     TAG,
@@ -2598,9 +2612,9 @@ class WirelessController(
                         "address=${event.address ?: "-"} lat=${event.latitude} lng=${event.longitude} -> " +
                         if (plugged) "REPLY $replyDesc" else "BLOCKED(插头断开)",
                 )
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                     542,
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                     "RECV 542 addr=${event.address ?: "-"} (${event.latitude},${event.longitude}) -> ${if (plugged) "REPLY $replyDesc" else "插头阻断"}",
                     missingSignal = "无缺失（手机已下发 542 导航接力地址）",
                     stepRaw = "RECV 542 ${event.rawPreview}",
@@ -2616,12 +2630,12 @@ class WirelessController(
                 val supported = event.isSupport == true
                 // 即使 535 当前拔出也缓存手机能力，中途重插可立即生效。
                 current.codec535Supported = supported
-                val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(535)
+                val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(535)
                 if (!plugged) {
                     Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=535 payload=${event.rawPreview} -> 已缓存 isSupport=${event.isSupport}，未启用上报")
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                         535,
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                         "RECV 535（插头已拔出阻断，已缓存 isSupport=${event.isSupport}）",
                         stepRaw = "RECV 535 ${event.rawPreview}",
                         stepTranslated = "插头已拔出（缓存手机能力 isSupport=${event.isSupport}）",
@@ -2635,9 +2649,9 @@ class WirelessController(
                             "${if (supported) "已接拥塞控制，降码率/恢复时自动上报 isBlocking" else "手机不支持动态调帧，不会上报 isBlocking"}）",
                     )
                     org.caro.receiver.platform.vehicleui.VehicleMetricLog.record(app, "HiCar 535", "isSupport=${event.isSupport}")
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                         535,
-                        if (supported) org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE else org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED,
+                        if (supported) org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE else org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.PHONE_NOT_OPENED,
                         "RECV 535 isSupport=${event.isSupport}",
                         stepRaw = "RECV 535 ${event.rawPreview}",
                         stepTranslated = "手机动态调帧能力 isSupport=${event.isSupport}",
@@ -2648,12 +2662,12 @@ class WirelessController(
             }
             is SessionEvent.ControlDataHandled -> {
                 if (event.type in org.caro.receiver.core.dmsdp.DmsdpSession.RESERVED_UNSPECIFIED_TYPES) {
-                    val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(event.type)
+                    val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(event.type)
                     if (!plugged) {
                         Log.i(TAG, "[${current.id}] 预留通道 ${event.type} 已中断（插头已拔出，停止日志探针）")
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                             event.type,
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.RESERVED,
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.RESERVED,
                             "已中断（插头已拔出，停止日志探针）",
                             stepRaw = "已中断（插头已拔出，停止日志探针）",
                             stepTranslated = "${event.name} · 华为官方预留、无定义",
@@ -2662,9 +2676,9 @@ class WirelessController(
                         )
                     } else {
                         org.caro.receiver.vehicle.VehicleBridge.noteVehicleData(app, 1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", null)
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                             event.type,
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.RESERVED,
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.RESERVED,
                             "RECV ${event.type} 探针(${event.disposition}) head200=${event.rawPreview.take(80)}",
                             stepRaw = "RECV module=1 type=${event.type} head200=${event.rawPreview}",
                             stepTranslated = "${event.name} · ${event.disposition}",
@@ -2674,7 +2688,7 @@ class WirelessController(
                     }
                     return
                 }
-                if (event.type == 503 && org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(503)) {
+                if (event.type == 503 && org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(503)) {
                     val focus = runCatching { org.json.JSONObject(event.rawPreview).optString("navFocus") }.getOrNull()
                     val yieldApp = app as? org.caro.receiver.CaroApp
                     when (focus) {
@@ -2683,8 +2697,8 @@ class WirelessController(
                         else -> Log.i(TAG, "503 不切换本地导航 focus=$focus")
                     }
                 }
-                if (event.type == 537 && org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(532)) {
-                    val (pkg, entering) = org.caro.receiver.hicar.FusionDesktopController.parse537ForegroundChange(event.rawPreview)
+                if (event.type == 537 && org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(532)) {
+                    val (pkg, entering) = org.caro.receiver.protocolhost.FusionDesktopController.parse537ForegroundChange(event.rawPreview)
                     if (pkg != null) {
                         current.fusion.onExternalForegroundApp(
                             appPackage = pkg,
@@ -2706,12 +2720,12 @@ class WirelessController(
                     }
                 }
                 if (event.type == 545) {
-                    val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(545)
+                    val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(545)
                     if (!plugged) {
                         Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=545 payload=${event.rawPreview} -> 未清理融合缓存")
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                             545,
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                             "RECV 545（插头已拔出阻断，未清缓存）",
                             stepRaw = "RECV 545 ${event.rawPreview}",
                             stepTranslated = "插头已拔出，未重置缓存",
@@ -2735,9 +2749,9 @@ class WirelessController(
                             "[${current.id}] RECV module=1 type=545 payload=${event.rawPreview} -> " +
                                 "已清缓存(内存应用 $beforeApps->0, 内存图标 $beforeIcons->0, 磁盘缓存已清) 并刷新融合桌面",
                         )
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                             545,
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                             "RECV 545 已清缓存(应用 $beforeApps->0, 图标 $beforeIcons->0)",
                             missingSignal = "无缺失（收到 545 已清缓存并重拉列表）",
                             stepRaw = "RECV 545 ${event.rawPreview}",
@@ -2749,12 +2763,12 @@ class WirelessController(
                     return
                 }
                 if (event.type == 561) {
-                    val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(561)
+                    val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(561)
                     if (!plugged) {
                         Log.i(TAG, "[${current.id}] 561 探针已中断（插头已拔出，停止日志探针）")
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                             561,
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.RESERVED,
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.RESERVED,
                             "已中断（插头已拔出，停止日志探针）",
                             stepRaw = "已中断（插头已拔出，停止日志探针）",
                             stepTranslated = "QUERY_REMAINING_561 · 官方未公开定义/SDK未查到",
@@ -2764,9 +2778,9 @@ class WirelessController(
                     } else {
                         Log.i(TAG, "[${current.id}] 561 RX 探针 payload=${event.rawPreview} (${event.disposition})")
                         org.caro.receiver.vehicle.VehicleBridge.noteVehicleData(app, 1L, 561, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", null)
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                             561,
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.RESERVED,
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.RESERVED,
                             "RECV 561 探针 payload=${event.rawPreview.take(120)}（不编造回包）",
                             stepRaw = "RECV module=1 type=561 ${event.rawPreview}",
                             stepTranslated = "${event.name} · ${event.disposition}",
@@ -2778,20 +2792,20 @@ class WirelessController(
                 }
                 org.caro.receiver.vehicle.VehicleBridge.noteVehicleData(app, 1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
                 val state = when (event.type) {
-                    500, 507, 510, 521, 522 -> org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
-                    508 -> org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.MISSING_BACKEND
+                    500, 507, 510, 521, 522 -> org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                    508 -> org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.MISSING_BACKEND
                     511 -> {
                         val err = runCatching { org.json.JSONObject(event.rawPreview).optInt("errorCode", -1) }.getOrDefault(-1)
                         when {
-                            err == 100000 || event.replyPayload != null -> org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE
-                            err > 0 -> org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED
-                            else -> org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING
+                            err == 100000 || event.replyPayload != null -> org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE
+                            err > 0 -> org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.PHONE_NOT_OPENED
+                            else -> org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING
                         }
                     }
-                    503, 509, 516, 517, 519, 523, 530, 537, 555 -> org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE
-                    else -> org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.UNSUPPORTED_BY_POLICY
+                    503, 509, 516, 517, 519, 523, 530, 537, 555 -> org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE
+                    else -> org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.UNSUPPORTED_BY_POLICY
                 }
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                     event.type,
                     state,
                     "RECV ${event.type}: ${event.rawPreview.take(80)} (${event.disposition})",
@@ -2812,14 +2826,14 @@ class WirelessController(
                         caroApp?.syncMirrorOverlay("无线收到546")
                     }
                 } else if (event.module == 1L && event.type == 506) {
-                    if (org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(506)) {
+                    if (org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(506)) {
                         current.driving.ack(event.data)
                     } else {
                         val rawAck = runCatching { String(event.data, Charsets.UTF_8) }.getOrDefault("")
                         Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=506 ACK payload=$rawAck -> 已拦截")
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                             506,
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                             "RECV 506 ACK（插头已拔出阻断）",
                             stepAck = "已阻断（插头已拔出，未处理 ACK）",
                         )
@@ -2830,7 +2844,7 @@ class WirelessController(
             }
             is SessionEvent.MediaMetadataUpdated -> {
                 val prev515 = current.last515Snapshot
-                val next515 = org.caro.receiver.hicar.HiCarMediaChannelHelper.Last515Snapshot(
+                val next515 = org.caro.receiver.protocolhost.ProtocolMediaChannelHelper.Last515Snapshot(
                     title = event.title ?: prev515.title,
                     artist = event.artist ?: prev515.artist,
                     rawStatus = event.rawStatus ?: prev515.rawStatus,
@@ -2839,11 +2853,11 @@ class WirelessController(
                 current.last515Snapshot = next515
                 val trackChanged = (event.title != null && event.title != prev515.title) ||
                     (event.artist != null && event.artist != prev515.artist)
-                val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(515)
+                val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(515)
                 Log.i(TAG, "[${current.id}] RECV module=1 type=515 payload=${event.rawPreview} -> 翻译(歌名=${event.title}, 歌手=${event.artist}, 原始Status=${event.rawStatus} -> playing=${event.playing}) -> ${if (plugged) "REPLY {\"MediaDataResp\":{\"RespCode\":100000}} + 推仪表" else "BLOCKED(插头断开，不回100000不推仪表)"}")
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                     515,
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                     "RECV 515 title=${event.title} status=${event.rawStatus}->playing=${event.playing} -> ${if (plugged) "REPLY 100000" else "插头阻断"}",
                     missingSignal = "无缺失（手机已推送 515 音频元数据）",
                     stepRaw = "RECV 515 ${event.rawPreview.take(140)}",
@@ -2852,19 +2866,19 @@ class WirelessController(
                     stepAck = if (plugged) "已回 100000" else "未应答（插头断开）",
                 )
                 if (plugged) caroApp?.let { VehicleBridge.showClusterSong(it, event.title, event.artist, event.playing) }
-                if (trackChanged && org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(556)) {
+                if (trackChanged && org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(556)) {
                     sendMedia556Query(current, "515切歌查询")
                 }
             }
             is SessionEvent.MediaPlaybackStateReceived -> {
-                val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(556)
-                val summary = org.caro.receiver.hicar.HiCarMediaChannelHelper.format556Summary(event)
+                val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(556)
+                val summary = org.caro.receiver.protocolhost.ProtocolMediaChannelHelper.format556Summary(event)
                 val compare515 = current.last515Snapshot.describe()
                 if (!plugged) {
                     Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=556 payload=${event.rawPreview} -> 已拦截，未更新 556 状态")
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                         556,
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING,
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING,
                         "RECV 556（插头已拔出阻断）",
                         stepRaw = "RECV 556 ${event.rawPreview}",
                         stepTranslated = "插头已拔出，未解析",
@@ -2872,9 +2886,9 @@ class WirelessController(
                     )
                 } else {
                     Log.i(TAG, "[${current.id}] 556 RX payload=${event.rawPreview} -> $summary | 对照 $compare515（不覆盖 515 仪表链路）")
-                    org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                    org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                         556,
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                         "RECV 556 $summary | 对照 $compare515",
                         missingSignal = "无缺失（手机已响应 556 播控能力与播放态）",
                         stepRaw = "RECV 556 ${event.rawPreview}",
@@ -2948,9 +2962,9 @@ class WirelessController(
                         }
                     } else if (plugged && current.codec535Supported) {
                         Log.i(TAG, "[${current.id}] [插拔开关] 535 重插，沿用已缓存手机能力 isSupport=true")
-                        org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+                        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                             535,
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                             "535 重插：沿用已缓存 isSupport=true",
                             stepSend = "待拥塞触发上报 isBlocking(true/false)",
                             stepAck = "手机已宣告 isSupport=true",
@@ -2960,11 +2974,11 @@ class WirelessController(
             }
         }
         current.plugListener = listener
-        org.caro.receiver.hicar.HiCarCapabilityRegistry.addPlugListener(listener)
+        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.addPlugListener(listener)
     }
 
     private fun sendNet511Negotiation(current: Attempt, trigger: String, enable: Boolean) {
-        val plug511 = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(511)
+        val plug511 = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(511)
         val enableInt = if (enable) 1 else 0
         val payloadJson = """{"service":"net","subService":"internetShare","command":0,"data":{"enable":$enableInt}}"""
         current.runner.submit {
@@ -2979,9 +2993,9 @@ class WirelessController(
                 "[${current.id}] ${if (sent) "511 TX($trigger)" else "511 BLOCKED($trigger, plug511=$plug511)"} " +
                     "payload=$payloadJson（仅协议协商与日志观测，不修改车机路由/热点配置）",
             )
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                 511,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING,
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING,
                 if (sent) "TX($trigger) $payloadJson" else "未发送($trigger, plug511=$plug511)",
                 stepRaw = "触发=$trigger enable=$enableInt",
                 stepTranslated = "511 共享上网协商（不改车机路由/热点）",
@@ -2992,7 +3006,7 @@ class WirelessController(
                 if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                     post {
                         if (attempt === current && !current.finished && !current.tearingDown) {
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.markWritten(511)
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.markWritten(511)
                         }
                     }
                 }
@@ -3008,9 +3022,9 @@ class WirelessController(
             }.getOrElse { emptyList() }
             val sent = outputs.any { it is SessionAction.Write }
             Log.i(TAG, "[${current.id}] [插拔开关] 511 拔出，发送 $payloadJson 通知停止共享上网 -> sent=$sent（未改车机路由/热点）")
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                 511,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING,
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING,
                 "511 已拔出：发送 enable=0 停止共享上网 (sent=$sent)",
                 stepSend = if (sent) "已发 enable=0 停止，后续已阻断" else "已阻断（插头已拔出）",
                 stepAck = "已请求停止 511 共享上网",
@@ -3027,9 +3041,9 @@ class WirelessController(
             }.getOrElse { emptyList() }
             val sent = out.any { it is SessionAction.Write }
             Log.i(TAG, "[${current.id}] [插拔开关] 514 拔出，发送 payload={\"RequestAAData\":0} 通知手机停止推送元数据 -> sent=$sent")
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                 514,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                 "514 已拔出：发送 RequestAAData=0 关闭元数据推送 (sent=$sent)",
                 stepSend = if (sent) "已发 {\"RequestAAData\":0} 停推，后续已阻断" else "已阻断（插头已拔出）",
                 stepAck = "已请求手机停推元数据",
@@ -3039,7 +3053,7 @@ class WirelessController(
     }
 
     private fun sendMeta514Ability(current: Attempt, trigger: String) {
-        val plug514 = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(514)
+        val plug514 = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(514)
         val maskConfig = settings.resolveMeta514RequestMask(current.config.desktop?.mode ?: DesktopMode.CLASSIC)
         val mask = maskConfig.mask
         val source = maskConfig.source
@@ -3060,9 +3074,9 @@ class WirelessController(
                 "[${current.id}] ${if (sent514) "514 TX" else "514 BLOCKED(plug514=$plug514)"} " +
                     "payload=$payloadJson mask=$mask 来源=$source 相对101=$rel101 阶段=$trigger",
             )
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                 514,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING,
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING,
                 if (sent514) "TX($trigger) $payloadJson mask=$mask 来源=$source 相对101=$rel101" else "未接通或插头断开($trigger)：未发 $payloadJson",
                 stepRaw = "触发=$trigger, mask=$mask, 来源=$source, 相对101=$rel101",
                 stepTranslated = "RequestAAData=$maskDesc（无 RequestCaller）",
@@ -3073,7 +3087,7 @@ class WirelessController(
                 if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                     post {
                         if (attempt === current && !current.finished && !current.tearingDown) {
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.markWritten(514)
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.markWritten(514)
                         }
                     }
                 }
@@ -3085,7 +3099,7 @@ class WirelessController(
         val task514 = Runnable {
             if (attempt !== current || current.finished || current.tearingDown) return@Runnable
             if (!current.meta514Acked) sendMeta514Ability(current, "首发/101完成后+500ms")
-            if (org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(556)) {
+            if (org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(556)) {
                 sendMedia556Query(current, "连接后101+500ms查询", force = true)
             }
         }
@@ -3097,18 +3111,18 @@ class WirelessController(
     /** 方向盘物理键并行分发给 509（快捷键）与 555（媒体控制）：仅各自规范页插头插通时发送，绝不动现有 UIBC 路径。 */
     private fun handleParallelWheelKey(current: Attempt, rawKeyCode: Int, resolvedKeyCode: Int) {
         if (current.tearingDown || current.finished) return
-        val key509 = org.caro.receiver.hicar.HiCarMediaChannelHelper.mapWheelKeyTo509(rawKeyCode, resolvedKeyCode)
-        if (key509 != null && org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(509)) {
+        val key509 = org.caro.receiver.protocolhost.ProtocolMediaChannelHelper.mapWheelKeyTo509(rawKeyCode, resolvedKeyCode)
+        if (key509 != null && org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(509)) {
             sendShortcut509Key(current, rawKeyCode, resolvedKeyCode, key509)
         }
-        val cmd555 = org.caro.receiver.hicar.HiCarMediaChannelHelper.mapWheelKeyTo555Command(
+        val cmd555 = org.caro.receiver.protocolhost.ProtocolMediaChannelHelper.mapWheelKeyTo555Command(
             resolvedKeyCode,
             current.last515Snapshot.playing,
         )
-        if (cmd555 != null && org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(555)) {
+        if (cmd555 != null && org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(555)) {
             sendMedia555Command(current, rawKeyCode, resolvedKeyCode, cmd555)
             if ((cmd555 == "playNext" || cmd555 == "playPrevious") &&
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(556)
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(556)
             ) {
                 sendMedia556Query(current, "555切歌查询/$cmd555")
             }
@@ -3128,9 +3142,9 @@ class WirelessController(
             val outputs = runCatching { current.bridge.sendShortcutKey(keyCode509, allowWhenUnplugged = explicit) }.getOrElse { emptyList() }
             val sent = outputs.any { it is SessionAction.Write }
             Log.i(TAG, "[${current.id}] 509 TX $rawDesc -> KEYCODE=$keyCode509 -> payload=$payloadJson sent=$sent ack=单向无ACK(若有回包另记)")
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                 509,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING,
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING,
                 if (sent) "TX 509 $rawDesc -> $payloadJson" else "未发出 509 $payloadJson",
                 stepRaw = rawDesc,
                 stepTranslated = "509 KEYCODE=$keyCode509",
@@ -3141,7 +3155,7 @@ class WirelessController(
                 if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                     post {
                         if (attempt === current && !current.finished && !current.tearingDown) {
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.markWritten(509)
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.markWritten(509)
                         }
                     }
                 }
@@ -3156,9 +3170,9 @@ class WirelessController(
             val outputs = runCatching { current.bridge.sendMediaControl(command) }.getOrElse { emptyList() }
             val sent = outputs.any { it is SessionAction.Write }
             Log.i(TAG, "[${current.id}] 555 TX $rawDesc -> command=$command -> payload=$payloadJson sent=$sent（并行通道，UIBC不动）")
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                 555,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING,
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING,
                 if (sent) "TX 555 command=$command ($rawDesc)" else "未发出 555 command=$command",
                 stepRaw = rawDesc,
                 stepTranslated = "555 command=$command",
@@ -3169,7 +3183,7 @@ class WirelessController(
                 if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                     post {
                         if (attempt === current && !current.finished && !current.tearingDown) {
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.markWritten(555)
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.markWritten(555)
                         }
                     }
                 }
@@ -3181,7 +3195,7 @@ class WirelessController(
         val now = SystemClock.elapsedRealtime()
         if (!force && now - current.last556QueryAtMillis < 1_000L) return
         current.last556QueryAtMillis = now
-        val plug556 = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(556)
+        val plug556 = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(556)
         val payloadJson = """{"MediaDataReq":{"action":"${org.caro.receiver.core.dmsdp.DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_REGISTER}"}}"""
         current.runner.submit {
             val outputs = if (plug556) {
@@ -3191,9 +3205,9 @@ class WirelessController(
             }
             val sent = outputs.any { it is SessionAction.Write }
             Log.i(TAG, "[${current.id}] ${if (sent) "556 TX($trigger)" else "556 BLOCKED($trigger, plug556=$plug556)"} payload=$payloadJson")
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                 556,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING,
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING,
                 if (sent) "TX($trigger) $payloadJson" else "未发送($trigger, plug556=$plug556)",
                 stepRaw = "触发=$trigger",
                 stepTranslated = "556 注册/查询播控能力与播放态",
@@ -3204,7 +3218,7 @@ class WirelessController(
                 if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                     post {
                         if (attempt === current && !current.finished && !current.tearingDown) {
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.markWritten(556)
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.markWritten(556)
                         }
                     }
                 }
@@ -3223,9 +3237,9 @@ class WirelessController(
             }.getOrElse { emptyList() }
             val sent = outputs.any { it is SessionAction.Write }
             Log.i(TAG, "[${current.id}] [插拔开关] 556 拔出，发送 $payloadJson 取消监听 -> sent=$sent")
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                 556,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.WAITING,
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.WAITING,
                 "556 已拔出：发送 unregister 取消监听 (sent=$sent)",
                 stepSend = if (sent) "已发 unregister 释放，后续已阻断" else "已阻断（插头已拔出）",
                 stepAck = "已请求取消 556 监听",
@@ -3241,7 +3255,7 @@ class WirelessController(
     }
 
     private fun sendListReceipt(current: Attempt, action: String) {
-        if (!org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(528)) return
+        if (!org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(528)) return
         val payload = current.fusion.receiptPayload(current.host.fullModel, action)
         current.runner.submit {
             val outputs = current.bridge.sendDeviceData(1L, 528, payload)
@@ -3250,11 +3264,11 @@ class WirelessController(
         }
     }
 
-    private fun handleFusion515Media(current: Attempt, mediaEvent: org.caro.receiver.hicar.FusionMedia515Event) {
-        val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(515)
+    private fun handleFusion515Media(current: Attempt, mediaEvent: org.caro.receiver.protocolhost.FusionMedia515Event) {
+        val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(515)
         val merged = mediaEvent.merged
         if (merged != null) {
-            current.last515Snapshot = org.caro.receiver.hicar.HiCarMediaChannelHelper.Last515Snapshot(
+            current.last515Snapshot = org.caro.receiver.protocolhost.ProtocolMediaChannelHelper.Last515Snapshot(
                 title = merged.name ?: current.last515Snapshot.title,
                 artist = merged.artist ?: current.last515Snapshot.artist,
                 rawStatus = merged.status ?: current.last515Snapshot.rawStatus,
@@ -3284,14 +3298,14 @@ class WirelessController(
         } else {
             FusionProbeLogger.recordFusion515Frame(TAG, current.id, mediaEvent, plugged = false, replyQueued = false)
         }
-        if (mediaEvent.trackChanged && org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(556)) {
+        if (mediaEvent.trackChanged && org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(556)) {
             sendMedia556Query(current, "融合515切歌查询")
         }
     }
 
-    private fun handleFusion530Scene(current: Attempt, sceneEvent: org.caro.receiver.hicar.FusionScene530Event) {
-        val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(530)
-        val replyJson = org.caro.receiver.hicar.FusionScene530Parser.buildRespJson(
+    private fun handleFusion530Scene(current: Attempt, sceneEvent: org.caro.receiver.protocolhost.FusionScene530Event) {
+        val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(530)
+        val replyJson = org.caro.receiver.protocolhost.FusionScene530Parser.buildRespJson(
             id = sceneEvent.parsed.id,
             type = sceneEvent.parsed.type,
             cardClick = false,
@@ -3313,8 +3327,8 @@ class WirelessController(
         }
     }
 
-    private fun handleFusion531Message(current: Attempt, msgEvent: org.caro.receiver.hicar.FusionMessage531Event) {
-        val plugged = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(531)
+    private fun handleFusion531Message(current: Attempt, msgEvent: org.caro.receiver.protocolhost.FusionMessage531Event) {
+        val plugged = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(531)
         val awaitingUserConfirm = msgEvent.item?.needsUserConfirmation == true
         if (!plugged) {
             FusionProbeLogger.recordFusion531Frame(
@@ -3330,7 +3344,7 @@ class WirelessController(
             )
             return
         }
-        val replyJson = org.caro.receiver.hicar.FusionMessage531Parser.buildRespJson(
+        val replyJson = org.caro.receiver.protocolhost.FusionMessage531Parser.buildRespJson(
             id = msgEvent.parsed.id,
             type = msgEvent.parsed.type,
             clickedButtonIndex = if (msgEvent.remembered) 1 else null,
@@ -3351,7 +3365,7 @@ class WirelessController(
         trigger: String,
         requestCode: Int? = org.caro.receiver.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_CODE_NO_CACHE,
     ) {
-        val plug528 = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(528)
+        val plug528 = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(528)
         if (current.config.desktop?.fusionActive == true) {
             if (!current.listRequests.started && !current.fusion.listLoaded) {
                 Log.i(TAG, "[${current.id}] 528 等待首次请求条件，合并 $trigger")
@@ -3386,7 +3400,7 @@ class WirelessController(
                 if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                     post {
                         if (attempt === current && !current.finished && !current.tearingDown) {
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.markWritten(528)
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.markWritten(528)
                         }
                     }
                 }
@@ -3400,7 +3414,7 @@ class WirelessController(
         launch: Long,
         action: String = org.caro.receiver.core.dmsdp.DmsdpSession.APP_OP_ACTION_START,
     ) {
-        val plug529 = org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(529)
+        val plug529 = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(529)
         current.runner.submit {
             val out529 = if (plug529) runCatching { current.bridge.sendAppOperation(appPackage, action) }.getOrElse { emptyList() } else emptyList()
             val sent529 = out529.any { it is SessionAction.Write }
@@ -3411,7 +3425,7 @@ class WirelessController(
                     post {
                         if (attempt === current && !current.finished && !current.tearingDown) {
                             current.fusion.on529Queued(launch, true, plug529)
-                            org.caro.receiver.hicar.HiCarCapabilityRegistry.markWritten(529)
+                            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.markWritten(529)
                         }
                     }
                 }
@@ -3520,14 +3534,14 @@ class WirelessController(
             "targetBitrate=${targetBitrate / 1000}kbps restored=${decision.restored}"
         val translated = "${if (wantBlocking) "拥塞降码率" else "恢复升码率"} -> 期望上报 535 isBlocking=$wantBlocking" +
             "（phoneIsSupport=${current.codec535Supported}）"
-        if (!org.caro.receiver.hicar.HiCarCapabilityRegistry.isPlugged(535)) {
+        if (!org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(535)) {
             Log.i(
                 TAG,
                 "[${current.id}] BLOCKED(插头断开) SEND module=1 type=535 raw=[$rawSummary] translated=[$translated] -> 插头 535 已断开，未发送 {\"isBlocking\":$wantBlocking}",
             )
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                 535,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                 "SEND 535 isBlocking=$wantBlocking（插头已拔出阻断）",
                 stepRaw = rawSummary,
                 stepTranslated = translated,
@@ -3562,9 +3576,9 @@ class WirelessController(
                 TAG,
                 "[${current.id}] SEND module=1 type=535 payload=$payloadJson -> sent=$sent ack=协议无单向ACK",
             )
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.update(
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
                 535,
-                org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.AVAILABLE,
                 "SEND 535 isBlocking=$wantBlocking sent=$sent",
                 stepRaw = rawSummary,
                 stepTranslated = translated,
@@ -3606,7 +3620,7 @@ class WirelessController(
         current.fusion.clear()
         mutableFusion.value = null
         current.plugListener?.let {
-            org.caro.receiver.hicar.HiCarCapabilityRegistry.removePlugListener(it)
+            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.removePlugListener(it)
             current.plugListener = null
         }
         current.driving.stop()

@@ -1,22 +1,11 @@
 package org.caro.receiver.core.session
 
 import kotlinx.serialization.json.*
-import kotlin.math.roundToInt
+import org.caro.receiver.projection.api.MirrorSize
 
-data class MirrorSize(val width: Int, val height: Int) {
-    init { require(width > 0 && height > 0) }
-
-    fun fit(bounds: MirrorSize): MirrorSize {
-        val scale = minOf(1.0, bounds.width.toDouble() / width, bounds.height.toDouble() / height)
-        return MirrorSize((width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1))
-    }
-
-    companion object {
-        fun read(data: JsonObject?, w: String = "width", h: String = "height"): MirrorSize? {
-            fun dimension(key: String) = (data?.get(key) as? JsonPrimitive)?.content?.toIntOrNull()?.takeIf { it > 0 }
-            return MirrorSize(dimension(w) ?: return null, dimension(h) ?: return null)
-        }
-    }
+fun MirrorSize.Companion.read(data: JsonObject?, w: String = "width", h: String = "height"): MirrorSize? {
+    fun dimension(key: String) = (data?.get(key) as? JsonPrimitive)?.content?.toIntOrNull()?.takeIf { it > 0 }
+    return MirrorSize(dimension(w) ?: return null, dimension(h) ?: return null)
 }
 
 data class MirrorMessage(val code: Int, val data: JsonObject?) {

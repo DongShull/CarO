@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import org.caro.receiver.core.common.Base64
 import org.caro.receiver.core.dmsdp.FusionAppSocketProbe
@@ -262,7 +262,7 @@ data class FusionPresentation(
     val drivingMode: Int? = null,
 ) {
     val isDrivingRestricted: Boolean
-        get() = drivingRestrictionEnabled && drivingMode == HiCarDrivingMode.DRIVING
+        get() = drivingRestrictionEnabled && drivingMode == ProjectionDrivingMode.DRIVING
 }
 
 /**
@@ -915,7 +915,7 @@ enum class Message531Decision { IGNORE, ASK, ALLOW_REMEMBERED }
  * 2) 否则若 `status == 1 && appType == "video"`：原厂 `updateDelayBuffer(5)` 并回 `{"RespCode":"100000"}`；
  * 3) 否则（`appType != "video"` 或 `status != 1`）：原厂 `updateDelayBuffer(20)` 并回 `{"RespCode":"100000"}`。
  */
-object HiCar533Policy {
+object Protocol533Policy {
     const val HUAWEI_CAR_MAPS_PACKAGE = "com.huawei.maps.car.app"
     const val DELAY_BUFFER_MAPS_CAR_INSTALLED = 30
     const val DELAY_BUFFER_VIDEO_FOREGROUND = 5
@@ -975,7 +975,7 @@ class FusionDesktopController(
     private val trace: (String) -> Unit = {},
     private val appTransitionSettleNs: Long = APP_TRANSITION_SETTLE_MS * 1_000_000L,
     private val minConfirmSettleNs: Long = MIN_CONFIRM_SETTLE_MS * 1_000_000L,
-    private val is506Plugged: () -> Boolean = { HiCarCapabilityRegistry.isPlugged(506) },
+    private val is506Plugged: () -> Boolean = { ProtocolCapabilityRegistry.isPlugged(506) },
     private val prewarmIcons: (List<FusionAppItem>) -> Unit = {},
     private val requireVideoReady: Boolean = false,
     private val hasPhoneDataGrant: () -> Boolean = { false },
@@ -1493,7 +1493,7 @@ class FusionDesktopController(
         latestDrivingMode = drivingMode
         latest506Plugged = enabled506
         update { cur ->
-            val restricted = enabled506 && drivingMode == HiCarDrivingMode.DRIVING
+            val restricted = enabled506 && drivingMode == ProjectionDrivingMode.DRIVING
             val clearParkNotice = !restricted && cur.launchNotice == PARK_ONLY_NOTICE
             cur.copy(
                 drivingRestrictionEnabled = enabled506,

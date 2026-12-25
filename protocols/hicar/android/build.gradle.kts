@@ -26,6 +26,9 @@ android {
 
 dependencies {
     api(project(":base:platform"))
+    api(project(":protocols:hicar:common"))
+    api(project(":protocols:hicar:session"))
+    implementation(project(":protocols:hicar:nearby"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(platform(libs.androidx.compose.bom))

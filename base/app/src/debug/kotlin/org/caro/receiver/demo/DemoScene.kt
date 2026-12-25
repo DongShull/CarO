@@ -1,6 +1,6 @@
 package org.caro.receiver.demo
 
-import org.caro.receiver.core.hisight.HiSightInput
+import org.caro.receiver.projection.api.ProjectionInput
 import org.caro.receiver.platform.media.Yuv
 import org.caro.receiver.platform.media.YuvFrame
 
@@ -15,7 +15,7 @@ import org.caro.receiver.platform.media.YuvFrame
  */
 internal class DemoScene {
 
-    fun draw(frame: YuvFrame, width: Int, height: Int, index: Long, touches: List<HiSightInput.Point>) {
+    fun draw(frame: YuvFrame, width: Int, height: Int, index: Long, touches: List<ProjectionInput.Point>) {
         frame.fill(BACKGROUND)
         for (x in 0 until width step GRID_STEP) frame.fillRect(x, 0, 1, height, GRID)
         for (y in 0 until height step GRID_STEP) frame.fillRect(0, y, width, 1, GRID)

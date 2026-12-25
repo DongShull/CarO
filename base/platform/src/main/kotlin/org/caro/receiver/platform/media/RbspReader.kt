@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.media
 
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.MalformedMessageException
 
 /**
  * 按位读 NAL 载荷（u(n)、ue(v)、se(v)），读的同时去掉防竞争字节，不另外拷贝。

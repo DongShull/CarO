@@ -117,7 +117,7 @@ class BydVehicleProviderTest {
         // 304 -> 231，配对 312 在 1.5 秒内去重；313 -> 5；314 广播合成 6；294 直通放行。
         val voice = f.onKey(304, down = true, repeatCount = 0, eventTime = 1_000L)
         assertTrue(voice.handled)
-        assertEquals(listOf(231 to "下"), voice.keys.map { it.keyCode to if (it.action == org.caro.receiver.core.hisight.HiSightInput.Key.Action.DOWN) "下" else "上" })
+        assertEquals(listOf(231 to "下"), voice.keys.map { it.keyCode to if (it.action == org.caro.receiver.projection.api.ProjectionInput.Key.Action.DOWN) "下" else "上" })
         val dedupe = f.onKey(312, down = true, repeatCount = 0, eventTime = 1_500L)
         assertTrue(dedupe.handled)
         assertTrue(dedupe.keys.isEmpty())

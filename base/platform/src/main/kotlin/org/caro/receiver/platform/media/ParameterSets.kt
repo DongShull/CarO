@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.media
 
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.MalformedMessageException
 
 /**
  * 记住码流里最近出现的参数集，用来配置（和重建）解码器：SPS 只留最新的一个，PPS 按编号各留最新的。

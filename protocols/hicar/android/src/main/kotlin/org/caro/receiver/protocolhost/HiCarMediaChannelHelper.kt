@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import org.caro.receiver.core.session.SessionEvent
 import org.caro.receiver.platform.media.MediaKeyForwarder
@@ -23,7 +23,7 @@ import org.caro.receiver.platform.media.MediaKeyForwarder
  * 4. KEYCODE_MEDIA_PAUSE (127) -> "pause"
  * 5. KEYCODE_MEDIA_PLAY_PAUSE (85) -> 结合最近 515 播放态：playing==true -> "pause"，否则 -> "play"
  */
-object HiCarMediaChannelHelper {
+object ProtocolMediaChannelHelper {
     data class Last515Snapshot(
         val title: String? = null,
         val artist: String? = null,

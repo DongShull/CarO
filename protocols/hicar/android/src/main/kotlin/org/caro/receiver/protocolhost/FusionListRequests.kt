@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 /**
  * 每次连接独立使用，在连接控制器的同一个 Handler 上调用。

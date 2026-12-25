@@ -1,10 +1,10 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import android.os.SystemClock
 import org.caro.receiver.core.session.DesktopSession
 import org.caro.receiver.core.session.DisplaySettings
 import org.caro.receiver.core.session.MirrorMessage
-import org.caro.receiver.core.session.MirrorSize
+import org.caro.receiver.projection.api.MirrorSize
 import org.caro.receiver.core.session.MirrorWindow
 import org.caro.receiver.core.session.SessionAction
 import org.caro.receiver.core.session.SessionOutput
@@ -72,7 +72,7 @@ class MirrorController(
     private var pendingResizeSource: String = ""
 
     fun show() {
-        if (desktop?.mirrorActive != true || !HiCarCapabilityRegistry.isPlugged(546)) return
+        if (desktop?.mirrorActive != true || !ProtocolCapabilityRegistry.isPlugged(546)) return
         val targetSurface = MirrorSurfaceSizing.targetSurfaceSize(
             fullscreen = window.fullscreen,
             fullScreenCanvas = screen,
@@ -110,7 +110,7 @@ class MirrorController(
     fun receive(bytes: ByteArray) {
         val raw = bytes.toString(Charsets.UTF_8)
         trace("RECV 546 raw=$raw")
-        if (!HiCarCapabilityRegistry.isPlugged(546)) {
+        if (!ProtocolCapabilityRegistry.isPlugged(546)) {
             trace("546 插头断开 translated=跳过解析 send=无 ack=无")
             return
         }
@@ -164,8 +164,8 @@ class MirrorController(
             "displaySize=${window.display} surfaceSize=$currentSurfaceSize decoded=${decodedWidth}x${decodedHeight} " +
             "fullscreen=${window.fullscreen} secure=${window.secure}"
         trace("546 translated=$detail send=$decision ack=无独立确认")
-        HiCarCapabilityRegistry.update(
-            546, HiCarCapabilityRegistry.Availability.AVAILABLE, "收到小窗状态",
+        ProtocolCapabilityRegistry.update(
+            546, ProtocolCapabilityRegistry.Availability.AVAILABLE, "收到小窗状态",
             missingSignal = if (window.waiting) "缺手机原始分辨率" else "已收到 546",
             stepRaw = raw, stepTranslated = detail, stepSend = decision, stepAck = "无独立确认",
         )
@@ -176,7 +176,7 @@ class MirrorController(
     }
 
     fun userAction(id: Int, resolution: MirrorSize?) {
-        if (id != attempt || desktop?.mirrorActive != true || !HiCarCapabilityRegistry.isPlugged(546)) return
+        if (id != attempt || desktop?.mirrorActive != true || !ProtocolCapabilityRegistry.isPlugged(546)) return
         val response = when {
             window.secure -> return
             resolution != null && window.waiting -> window.supplyResolution(resolution)
@@ -317,7 +317,7 @@ class MirrorController(
     }
 
     fun send(raw: String, write: (Long, Int, ByteArray) -> List<SessionOutput>): List<SessionOutput> {
-        if (!HiCarCapabilityRegistry.isPlugged(546) || desktop?.mirrorActive != true) {
+        if (!ProtocolCapabilityRegistry.isPlugged(546) || desktop?.mirrorActive != true) {
             trace("546 中断发送 raw=$raw")
             return emptyList()
         }

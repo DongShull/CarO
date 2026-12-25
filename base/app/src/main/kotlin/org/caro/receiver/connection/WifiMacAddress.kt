@@ -4,7 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.SystemClock
-import org.caro.receiver.core.common.adb.AdbClient
+import org.caro.receiver.platform.adb.AdbClient
 import org.caro.receiver.core.common.identity.BluetoothAddress
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.wifi.LocalAdbRunner

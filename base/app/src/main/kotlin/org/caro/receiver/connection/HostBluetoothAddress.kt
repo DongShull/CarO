@@ -9,7 +9,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import org.caro.receiver.adb.DeviceAdbReadMain
-import org.caro.receiver.core.common.adb.AdbClient
+import org.caro.receiver.platform.adb.AdbClient
 import org.caro.receiver.core.common.identity.BluetoothAddress
 import org.caro.receiver.platform.bluetooth.BluetoothStatus
 import org.caro.receiver.platform.log.Log

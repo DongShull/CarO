@@ -4,7 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import org.caro.receiver.core.session.MirrorSize
+import org.caro.receiver.projection.api.MirrorSize
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.vehicle.api.MirrorFrameSpec
 import java.util.concurrent.CountDownLatch

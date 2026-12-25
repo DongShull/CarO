@@ -1,5 +1,7 @@
 package org.caro.receiver.core.session
 
+import org.caro.receiver.projection.api.MirrorSize
+
 import org.caro.receiver.core.auth.PhoneHandshake
 import org.caro.receiver.core.common.identity.BluetoothAddress
 import kotlinx.serialization.json.JsonObject

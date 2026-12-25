@@ -17,7 +17,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
-import org.caro.receiver.core.nearby.WifiChannels
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.net.Inet4Address
@@ -321,7 +320,7 @@ class WifiDirectGroupOwner(
      * 直接按没建成报：换信道也是同一个接口。系统拒绝某个信道则换下一个。
      */
     private fun attemptPinned(m: WifiP2pManager, ch: WifiP2pManager.Channel, frequency: Int?) {
-        val number = frequency?.let(WifiChannels::channelOf)
+        val number = frequency?.let(::p2pChannelOf)
         if (number == null) {
             log("${label(frequency)} 换不成信道号，跳过")
             return next()
@@ -793,4 +792,11 @@ private object LegacyP2pChannels {
             "调用出错：${e.message}"
         }
     }
+}
+
+private fun p2pChannelOf(frequencyMhz: Int): Int? = when {
+    frequencyMhz == 2484 -> 14
+    frequencyMhz in 2412..2472 && (frequencyMhz - 2407) % 5 == 0 -> (frequencyMhz - 2407) / 5
+    frequencyMhz in 5160..5885 && frequencyMhz % 5 == 0 -> (frequencyMhz - 5000) / 5
+    else -> null
 }

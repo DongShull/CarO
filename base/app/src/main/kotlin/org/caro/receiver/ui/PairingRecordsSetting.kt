@@ -1,7 +1,7 @@
 package org.caro.receiver.ui
 
 import android.widget.Toast
-import org.caro.receiver.hicar.HiCarDataGrants
+import org.caro.receiver.protocolhost.ProtocolDataGrants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +44,7 @@ import java.io.IOException
 internal fun PairingRecordsSetting() {
     val context = LocalContext.current
     val compact = LocalCompact.current
-    val grants = remember(context) { HiCarDataGrants(context.applicationContext) }
+    val grants = remember(context) { ProtocolDataGrants(context.applicationContext) }
     val scope = rememberCoroutineScope()
     val directory = remember(context) {
         File(context.noBackupFilesDir, FileTrustStore.DIRECTORY_NAME)

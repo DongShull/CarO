@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.media
 
-import org.caro.receiver.core.hisight.HiSightInput
+import org.caro.receiver.projection.api.ProjectionInput
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -73,13 +73,13 @@ class WheelKeyMappingTest {
         val vendorPlay = f.onKey(VendorKeyTestData.PLAY_PAUSE, down = true, repeatCount = 0, eventTime = 100L)
         assertTrue(vendorPlay.handled)
         assertEquals(1, vendorPlay.keys.size)
-        assertEquals(HiSightInput.Key.Action.DOWN, vendorPlay.keys.single().action)
+        assertEquals(ProjectionInput.Key.Action.DOWN, vendorPlay.keys.single().action)
         assertEquals(MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE, vendorPlay.keys.single().keyCode)
         assertEquals(0L, vendorPlay.keys.single().metaState)
         val vendorPlayUp = f.onKey(VendorKeyTestData.PLAY_PAUSE, down = false, repeatCount = 0, eventTime = 150L)
         assertTrue(vendorPlayUp.handled)
         assertEquals(1, vendorPlayUp.keys.size)
-        assertEquals(HiSightInput.Key.Action.UP, vendorPlayUp.keys.single().action)
+        assertEquals(ProjectionInput.Key.Action.UP, vendorPlayUp.keys.single().action)
         assertEquals(MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE, vendorPlayUp.keys.single().keyCode)
         assertEquals(0L, vendorPlayUp.keys.single().metaState)
 
@@ -151,7 +151,7 @@ class WheelKeyMappingTest {
         f.navigationKeysActive = false
         val homeUp = f.onKey(305, down = false, repeatCount = 0, eventTime = 340L)
         assertTrue(homeUp.handled, "按下已被拦截时，即使立刻离屏，配对抬起也必须对称消费")
-        assertEquals(HiSightInput.Key.Action.UP, homeUp.keys.single().action)
+        assertEquals(ProjectionInput.Key.Action.UP, homeUp.keys.single().action)
         assertEquals(MediaKeyForwarder.KEYCODE_HOME, homeUp.keys.single().keyCode)
         // 再次按下则已交还车机
         assertFalse(f.onKey(305, down = true, repeatCount = 0, eventTime = 400L).handled)
@@ -234,7 +234,7 @@ class WheelKeyMappingTest {
         f.shortcutKeysActive = false
         val navShortcutUp = f.onKey(303, down = false, repeatCount = 0, eventTime = 280L)
         assertTrue(navShortcutUp.handled)
-        assertEquals(HiSightInput.Key.Action.UP, navShortcutUp.keys.single().action)
+        assertEquals(ProjectionInput.Key.Action.UP, navShortcutUp.keys.single().action)
         assertEquals(MediaKeyForwarder.KEYCODE_SHORTCUT_NAV, navShortcutUp.keys.single().keyCode)
     }
 }

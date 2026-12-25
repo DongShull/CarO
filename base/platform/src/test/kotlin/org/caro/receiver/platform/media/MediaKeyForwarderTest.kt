@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.media
 
-import org.caro.receiver.core.hisight.HiSightInput
+import org.caro.receiver.projection.api.ProjectionInput
 import org.caro.receiver.platform.media.MediaKeyForwarder.Command
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,7 +37,7 @@ class MediaKeyForwarderTest {
     /** 发给手机的按键写成「下87」「上87」，修饰位都必须是 0。 */
     private fun MediaKeyForwarder.Result.sent(): List<String> = keys.map {
         assertEquals(0L, it.metaState)
-        (if (it.action == HiSightInput.Key.Action.DOWN) "下" else "上") + it.keyCode
+        (if (it.action == ProjectionInput.Key.Action.DOWN) "下" else "上") + it.keyCode
     }
 
     @Test

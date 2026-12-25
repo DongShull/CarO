@@ -1,7 +1,7 @@
 package org.caro.receiver.platform.media
 
-import org.caro.receiver.core.common.MalformedMessageException
-import org.caro.receiver.core.common.hexToBytes
+import org.caro.receiver.platform.MalformedMessageException
+import org.caro.receiver.platform.util.hexToBytes
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

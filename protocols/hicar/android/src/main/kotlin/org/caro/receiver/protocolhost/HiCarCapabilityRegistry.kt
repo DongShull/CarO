@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import org.caro.receiver.core.dmsdp.ModemProbe
 import android.content.Context
@@ -20,7 +20,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * 3) 一旦车机/手机运行时提供该状态，自动切换为「可用」并生效，无需改代码重装；
  * 4) 所有状态更新写原始诊断日志，脱敏统一由诊断页「眼睛」开关控制。
  */
-object HiCarCapabilityRegistry {
+object ProtocolCapabilityRegistry {
     private const val TAG = "CarO-HiCarCaps"
 
     enum class Availability(val label: String) {

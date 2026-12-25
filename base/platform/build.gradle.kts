@@ -25,16 +25,9 @@ android {
 }
 
 dependencies {
-    api(project(":protocols:hicar:common"))
     api(project(":base:contract:projection-api"))
-    // 镜像几何默认值来自车型契约（纯 JVM），小窗 Surface 尺寸用 core.session 的 MirrorSize。
+    // 镜像几何默认值来自车型契约（纯 JVM），小窗尺寸取协议契约里的 MirrorSize。
     api(project(":base:contract:vehicle"))
-    api(project(":protocols:hicar:session"))
-    // media 包的对外接口直接用协议层的类型（解码器实现 AccessUnitSink，触控换算产出 HiSightInput），
-    // 所以用 api 暴露给依赖方。
-    api(project(":protocols:hicar:hisight"))
-    // bluetooth 包的 GATT 服务端按 nearby 的布局挂服务、按它的规则回应请求（只在内部用，不出现在对外接口上）。
-    implementation(project(":protocols:hicar:nearby"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.androidx.core.ktx)
     implementation(platform(libs.androidx.compose.bom))

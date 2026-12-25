@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.media
 
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.MalformedMessageException
 import org.junit.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

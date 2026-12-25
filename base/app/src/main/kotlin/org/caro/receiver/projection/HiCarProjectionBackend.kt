@@ -98,15 +98,14 @@ internal class HiCarProjectionBackend(private val app: CaroApp) : ProjectionBack
     }
 
     override fun sendInput(input: ProjectionInput) {
-        val hisight = input.toHiSightInput()
         val wireless = app.wirelessIfCreated
         if (wireless != null && wireless.state.value.phase == WirelessPhase.PROJECTING) {
-            wireless.sendInput(hisight)
+            wireless.sendInput(input)
             return
         }
         val wired = app.connectionIfCreated
         if (wired != null && wired.state.value.phase == Phase.PROJECTING) {
-            wired.sendInput(hisight)
+            wired.sendInput(input)
         }
     }
 

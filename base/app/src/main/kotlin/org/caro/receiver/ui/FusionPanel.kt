@@ -80,15 +80,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.caro.receiver.hicar.FusionAppItem
-import org.caro.receiver.hicar.FusionMedia515Parser
-import org.caro.receiver.hicar.FusionMediaState
-import org.caro.receiver.hicar.FusionMessageItem
-import org.caro.receiver.hicar.isPhoneDataRequest
-import org.caro.receiver.hicar.FusionNavRelayState
-import org.caro.receiver.hicar.FusionPresentation
-import org.caro.receiver.hicar.FusionSceneItem
-import org.caro.receiver.hicar.HiCarDrivingMode
+import org.caro.receiver.protocolhost.FusionAppItem
+import org.caro.receiver.protocolhost.FusionMedia515Parser
+import org.caro.receiver.protocolhost.FusionMediaState
+import org.caro.receiver.protocolhost.FusionMessageItem
+import org.caro.receiver.protocolhost.isPhoneDataRequest
+import org.caro.receiver.protocolhost.FusionNavRelayState
+import org.caro.receiver.protocolhost.FusionPresentation
+import org.caro.receiver.protocolhost.FusionSceneItem
+import org.caro.receiver.protocolhost.ProjectionDrivingMode
 import org.caro.receiver.platform.log.Log
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -185,7 +185,7 @@ internal fun FusionHomeScreen(
                         )
                         if (state.drivingRestrictionEnabled) {
                             when (state.drivingMode) {
-                                HiCarDrivingMode.DRIVING -> Text(
+                                ProjectionDrivingMode.DRIVING -> Text(
                                     text = "行车中 · P标锁定",
                                     style = UiType.footer(compact),
                                     color = Palette.Warn,
@@ -195,7 +195,7 @@ internal fun FusionHomeScreen(
                                         .border(1.dp, Palette.WarnBorder, badgeShape)
                                         .padding(horizontal = 10.dp, vertical = 3.dp),
                                 )
-                                HiCarDrivingMode.PARKING -> Text(
+                                ProjectionDrivingMode.PARKING -> Text(
                                     text = "P 档",
                                     style = UiType.footer(compact),
                                     color = Palette.Text2,

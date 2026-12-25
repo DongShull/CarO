@@ -1,8 +1,8 @@
 package org.caro.receiver.platform.usb
 
-import org.caro.receiver.core.common.ByteWriter
-import org.caro.receiver.core.common.MalformedMessageException
-import org.caro.receiver.core.common.hexToBytes
+import org.caro.receiver.platform.util.ByteWriter
+import org.caro.receiver.platform.MalformedMessageException
+import org.caro.receiver.platform.util.hexToBytes
 import org.junit.Test
 import java.net.Inet4Address
 import java.net.InetAddress

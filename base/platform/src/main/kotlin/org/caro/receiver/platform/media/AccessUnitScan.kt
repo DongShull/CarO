@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.media
 
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.MalformedMessageException
 
 /**
  * 一个访问单元（一帧）的 NAL 摘要：有没有 IDR、参数集在哪、各条带是什么类型。

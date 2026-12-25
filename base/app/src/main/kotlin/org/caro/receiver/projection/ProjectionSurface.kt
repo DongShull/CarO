@@ -7,7 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
-import org.caro.receiver.core.hisight.HiSightInput
+import org.caro.receiver.projection.api.ProjectionInput
 import org.caro.receiver.platform.media.VideoDecoder
 
 /**
@@ -22,7 +22,7 @@ fun ProjectionSurface(
     decoder: VideoDecoder?,
     videoWidth: Int,
     videoHeight: Int,
-    onInput: (HiSightInput) -> Unit,
+    onInput: (ProjectionInput) -> Unit,
     modifier: Modifier = Modifier,
     immersive: Boolean = true,
     fullScreen: Boolean = true,

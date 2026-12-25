@@ -83,9 +83,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import org.caro.receiver.hicar.HiCarCapabilityRegistry
-import org.caro.receiver.hicar.isIntegratedHiCarEntry
-import org.caro.receiver.hicar.HiCarCapabilityRegistry.Availability
+import org.caro.receiver.protocolhost.ProtocolCapabilityRegistry
+import org.caro.receiver.protocolhost.isIntegratedCapabilityEntry
+import org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability
 import org.caro.receiver.diagnostics.DiagnosticsLogPipeline
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.settings.AppSettings
@@ -98,7 +98,7 @@ private enum class SpecTab(val label: String) {
 
 private data class SpecSection(
     val title: String,
-    val entries: List<HiCarCapabilityRegistry.Entry>,
+    val entries: List<ProtocolCapabilityRegistry.Entry>,
 )
 
 private val CORE_CONTROL_TYPES = listOf(506, 501, 502, 2, 503, 504, 523, 505, 509, 550)
@@ -109,7 +109,7 @@ private val HANDSHAKE_TYPES = setOf(506, 501, 502)
 
 
 private fun buildSections(
-    entries: List<HiCarCapabilityRegistry.Entry>,
+    entries: List<ProtocolCapabilityRegistry.Entry>,
     tab: SpecTab,
 ): List<SpecSection> {
     val byType = entries.associateBy { it.type }
@@ -126,7 +126,7 @@ private fun buildSections(
             )
         }
         SpecTab.UNSUPPORTED -> {
-            val unsupported = entries.filterNot(::isIntegratedHiCarEntry)
+            val unsupported = entries.filterNot(::isIntegratedCapabilityEntry)
             val missingSignal = unsupported.filter { it.state == Availability.MISSING_VEHICLE_SIGNAL }
             val policyOrReserved = unsupported.filter { it.state != Availability.MISSING_VEHICLE_SIGNAL }
             listOfNotNull(
@@ -146,13 +146,13 @@ private fun buildSections(
  */
 @Composable
 internal fun HiCarSpecSettingsSection(settings: AppSettings) {
-    val entries by HiCarCapabilityRegistry.entries.collectAsState()
+    val entries by ProtocolCapabilityRegistry.entries.collectAsState()
     val compact = LocalCompact.current
     val redact by AppSettings.observeRedactLogs(LocalContext.current).collectAsState()
     var selectedTab by remember { mutableStateOf(SpecTab.SUPPORTED) }
     var expandedTypes by remember { mutableStateOf(setOf<Int>()) }
 
-    val supportedCount = remember(entries) { entries.count(::isIntegratedHiCarEntry) }
+    val supportedCount = remember(entries) { entries.count(::isIntegratedCapabilityEntry) }
     val unsupportedCount = entries.size - supportedCount
     val activeCount = remember(entries) { entries.count { it.state == Availability.AVAILABLE } }
     val waitingCount = remember(entries) { entries.count { it.state == Availability.WAITING } }
@@ -177,7 +177,7 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
                 Log.i("CarO-HiCarCaps", "[点击] 华为HiCar规范筛选：${next.label}")
                 selectedTab = next
             },
-            onPlugAll = { HiCarCapabilityRegistry.plugAll() },
+            onPlugAll = { ProtocolCapabilityRegistry.plugAll() },
         )
 
         CompositionLocalProvider(LocalGroupTitles provides true) {
@@ -195,7 +195,7 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
                                 expandedTypes = if (expanded) expandedTypes - entry.type else expandedTypes + entry.type
                             },
                             onSetPlugged = { plugged ->
-                                HiCarCapabilityRegistry.setPlugged(entry.type, plugged)
+                                ProtocolCapabilityRegistry.setPlugged(entry.type, plugged)
                             },
                         )
                     }
@@ -213,7 +213,7 @@ private fun HiCarSpecOverviewCard(
     unsupportedCount: Int,
     activeCount: Int,
     waitingCount: Int,
-    unpluggedEntries: List<HiCarCapabilityRegistry.Entry>,
+    unpluggedEntries: List<ProtocolCapabilityRegistry.Entry>,
     redact: Boolean,
     selectedTab: SpecTab,
     compact: Boolean,
@@ -619,7 +619,7 @@ private fun PlugConnectorGlyph(
 
 @Composable
 private fun HiCarSpecItemRow(
-    entry: HiCarCapabilityRegistry.Entry,
+    entry: ProtocolCapabilityRegistry.Entry,
     settings: AppSettings,
     redact: Boolean,
     compact: Boolean,
@@ -769,7 +769,7 @@ private fun HiCarSpecItemRow(
 
 @Composable
 private fun HiCarSpecExpandedDetail(
-    entry: HiCarCapabilityRegistry.Entry,
+    entry: ProtocolCapabilityRegistry.Entry,
     settings: AppSettings,
     redact: Boolean,
     compact: Boolean,
@@ -793,13 +793,13 @@ private fun HiCarSpecExpandedDetail(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (entry.type == 523) {
-            var selected by remember { mutableStateOf(HiCarCapabilityRegistry.modemProbe) }
+            var selected by remember { mutableStateOf(ProtocolCapabilityRegistry.modemProbe) }
             Text("523 探针 · 插通后选择，断开重连生效 · 拔出回原厂", color = Palette.Text2)
             ModemProbe.values().forEach { mode ->
                 Text(
                     (if (mode == selected) "● " else "○ ") + mode.label,
                     modifier = Modifier.fillMaxWidth().clickable {
-                        HiCarCapabilityRegistry.selectModemProbe(mode)
+                        ProtocolCapabilityRegistry.selectModemProbe(mode)
                         selected = mode
                     }.padding(10.dp),
                     color = Palette.Text2,
@@ -1196,7 +1196,7 @@ private fun handshakeHintFor(type: Int): String? = when (type) {
     else -> null
 }
 
-private fun buildCollapsedSubtitle(entry: HiCarCapabilityRegistry.Entry, redact: Boolean): String {
+private fun buildCollapsedSubtitle(entry: ProtocolCapabilityRegistry.Entry, redact: Boolean): String {
     if (!entry.plugged) {
         return if (entry.type in HANDSHAKE_TYPES) {
             "已拔出阻断 · 握手项下次重连生效"

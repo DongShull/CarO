@@ -1,7 +1,7 @@
 package org.caro.receiver.platform.media
 
-import org.caro.receiver.core.common.hexToBytes
-import org.caro.receiver.core.common.toHex
+import org.caro.receiver.platform.util.hexToBytes
+import org.caro.receiver.platform.util.toHex
 import java.util.Random
 import org.junit.Test
 import kotlin.test.assertContentEquals

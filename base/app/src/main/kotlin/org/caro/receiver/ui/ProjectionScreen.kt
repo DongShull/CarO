@@ -33,7 +33,6 @@ import org.caro.receiver.platform.media.VideoDecoder
 import org.caro.receiver.projection.ProjectionSurface
 import org.caro.receiver.projection.api.ProjectionInput
 import org.caro.receiver.projection.api.ProjectionViewState
-import org.caro.receiver.projection.toProjectionInput
 
 /**
  * 全屏投屏页（协议无关）：手机画面铺满屏幕（藏起状态栏和导航栏），触摸换算为通用 [ProjectionInput] 交给 [onInput]。
@@ -54,7 +53,7 @@ internal fun ProjectionScreen(
             decoder = decoder,
             videoWidth = state.videoWidth,
             videoHeight = state.videoHeight,
-            onInput = { onInput(it.toProjectionInput()) },
+            onInput = onInput,
             modifier = Modifier.fillMaxSize(),
             fullScreen = state.fullScreen,
             immersive = immersive,

@@ -3,7 +3,7 @@ package org.caro.receiver.wifi
 import android.content.Context
 import org.caro.receiver.platform.log.LocalAdbIdentity
 import org.caro.receiver.platform.log.Log
-import org.caro.receiver.core.common.adb.AdbClient
+import org.caro.receiver.platform.adb.AdbClient
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.net.InetAddress

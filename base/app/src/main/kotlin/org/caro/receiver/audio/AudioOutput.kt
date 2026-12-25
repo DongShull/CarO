@@ -5,7 +5,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import org.caro.receiver.hicar.HiCarCapabilityRegistry
+import org.caro.receiver.protocolhost.ProtocolCapabilityRegistry
 import org.caro.receiver.core.dmsdp.audio.AudioBus
 import org.caro.receiver.core.dmsdp.audio.AudioCodec
 import org.caro.receiver.core.dmsdp.audio.AudioEndReason
@@ -156,7 +156,7 @@ internal class AudioOutput(
     }
 
     init {
-        HiCarCapabilityRegistry.addPlugListener(plugListener)
+        ProtocolCapabilityRegistry.addPlugListener(plugListener)
         synchronized(lock) { ensureNormalModeForMediaIfStale("音频会话初始化") }
     }
 
@@ -649,11 +649,11 @@ internal class AudioOutput(
                         ?.adapter?.getProfileConnectionState(PROFILE_HEADSET_CLIENT)
                 }.getOrNull()
                 Log.i(TAG, "523 504=${event.state} HFP_CLIENT=${hfp ?: "未知"} wallMs=${System.currentTimeMillis()}")
-                val plugged = HiCarCapabilityRegistry.isPlugged(504)
+                val plugged = ProtocolCapabilityRegistry.isPlugged(504)
                 Log.i(TAG, "[$attemptId] RECV module=${event.module} type=504 callState=${event.state} -> 翻译 phase=${rawPhase?.name ?: "未知"} plug=$plugged | ${audioRouteSummary()}")
-                HiCarCapabilityRegistry.update(
+                ProtocolCapabilityRegistry.update(
                     type = 504,
-                    state = HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    state = ProtocolCapabilityRegistry.Availability.AVAILABLE,
                     evidence = "RECV 504 callState=${event.state} -> ${rawPhase?.label ?: "未知"}${if (!plugged) "（插头已拔出拦截）" else ""}",
                     missingSignal = "无缺失（手机已推送 504 通话状态）",
                     stepRaw = "RECV 504 callState=${event.state} (module=${event.module})",
@@ -687,11 +687,11 @@ internal class AudioOutput(
                 }
             }
             is AudioEvent.PhoneVoiceState -> {
-                val plugged = HiCarCapabilityRegistry.isPlugged(505)
+                val plugged = ProtocolCapabilityRegistry.isPlugged(505)
                 Log.i(TAG, "[$attemptId] RECV module=${event.module} type=505 voiceState=${event.state} -> active=${event.active} plug=$plugged | ${audioRouteSummary()}")
-                HiCarCapabilityRegistry.update(
+                ProtocolCapabilityRegistry.update(
                     type = 505,
-                    state = HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    state = ProtocolCapabilityRegistry.Availability.AVAILABLE,
                     evidence = "RECV 505 voiceState=${event.state} -> active=${event.active}${if (!plugged) "（插头已拔出拦截）" else ""}",
                     missingSignal = "无缺失（手机已推送 505 语音状态）",
                     stepRaw = "RECV 505 voiceState=${event.state} (module=${event.module})",
@@ -872,7 +872,7 @@ internal class AudioOutput(
 
     /** 连接结束：停掉播放、放掉焦点、写完抓包。只在调度线程上调用（执行器已经停了，不会再有回调）。 */
     override fun close() {
-        HiCarCapabilityRegistry.removePlugListener(plugListener)
+        ProtocolCapabilityRegistry.removePlugListener(plugListener)
         val wasVoiceActive = voiceAssistantActive
         val all = synchronized(lock) {
             if (closed) return

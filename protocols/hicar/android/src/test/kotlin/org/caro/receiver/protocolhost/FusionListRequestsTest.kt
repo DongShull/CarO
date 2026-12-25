@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

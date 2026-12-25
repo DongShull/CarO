@@ -1,31 +1,31 @@
 package org.caro.receiver.input
 
-import org.caro.receiver.core.hisight.HiSightInput
+import org.caro.receiver.projection.api.ProjectionInput
 import java.util.ArrayDeque
 
 /**
  * 触摸移动事件合并器：在主线程高频（120～240Hz）派发触摸而协议线程或无线发送队列短暂卡顿期间，
- * 将队列尾部连续且触点集合完全一致的 [HiSightInput.Touch.Action.MOVE] 原地替换为最新坐标，
+ * 将队列尾部连续且触点集合完全一致的 [ProjectionInput.Touch.Action.MOVE] 原地替换为最新坐标，
  * 避免无意义的历史中间点把回控队列打爆触发断连。
  *
  * 严格保留：
- * - 所有 [HiSightInput.Touch.Action.DOWN] / [HiSightInput.Touch.Action.UP]；
- * - 所有按键 [HiSightInput.Key] 与文本 [HiSightInput.Text]；
- * - 触点数量或触点 ID 集合发生变化的 [HiSightInput.Touch.Action.MOVE]（多指按压增减的边界事件）。
+ * - 所有 [ProjectionInput.Touch.Action.DOWN] / [ProjectionInput.Touch.Action.UP]；
+ * - 所有按键 [ProjectionInput.Key] 与文本 [ProjectionInput.Text]；
+ * - 触点数量或触点 ID 集合发生变化的 [ProjectionInput.Touch.Action.MOVE]（多指按压增减的边界事件）。
  */
 internal class TouchInputCoalescer {
-    private val pending = ArrayDeque<HiSightInput>()
+    private val pending = ArrayDeque<ProjectionInput>()
     private var scheduled = false
 
     /**
      * 入队一条输入事件。返回 true 表示调用方需要向协议线程投递一次 [drain]。
      */
     @Synchronized
-    fun offer(input: HiSightInput): Boolean {
-        if (input is HiSightInput.Touch && input.action == HiSightInput.Touch.Action.MOVE) {
+    fun offer(input: ProjectionInput): Boolean {
+        if (input is ProjectionInput.Touch && input.action == ProjectionInput.Touch.Action.MOVE) {
             val tail = pending.peekLast()
-            if (tail is HiSightInput.Touch &&
-                tail.action == HiSightInput.Touch.Action.MOVE &&
+            if (tail is ProjectionInput.Touch &&
+                tail.action == ProjectionInput.Touch.Action.MOVE &&
                 samePointerSet(tail, input)
             ) {
                 pending.removeLast()
@@ -42,10 +42,10 @@ internal class TouchInputCoalescer {
     /**
      * 在协议线程上取出当前已合并的全部待发事件并逐条交给 [consume]。
      */
-    fun drain(consume: (HiSightInput) -> Unit) {
+    fun drain(consume: (ProjectionInput) -> Unit) {
         while (true) {
-            val single: HiSightInput?
-            val batch: ArrayList<HiSightInput>?
+            val single: ProjectionInput?
+            val batch: ArrayList<ProjectionInput>?
             synchronized(this) {
                 when (pending.size) {
                     0 -> {
@@ -58,7 +58,7 @@ internal class TouchInputCoalescer {
                     }
                     else -> {
                         single = null
-                        batch = ArrayList<HiSightInput>(pending.size).also { list ->
+                        batch = ArrayList<ProjectionInput>(pending.size).also { list ->
                             while (pending.isNotEmpty()) list.add(pending.removeFirst())
                         }
                     }
@@ -73,7 +73,7 @@ internal class TouchInputCoalescer {
     }
 
     private companion object {
-        fun samePointerSet(a: HiSightInput.Touch, b: HiSightInput.Touch): Boolean {
+        fun samePointerSet(a: ProjectionInput.Touch, b: ProjectionInput.Touch): Boolean {
             if (a.points.size != b.points.size || a.width != b.width || a.height != b.height) return false
             var maskA = 0
             for (p in a.points) maskA = maskA or (1 shl (p.id and 31))

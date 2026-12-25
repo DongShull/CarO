@@ -6,6 +6,7 @@ plugins {
 }
 
 dependencies {
+    api(project(":base:contract:projection-api"))
     api(project(":protocols:hicar:nearby"))
     api(project(":protocols:hicar:auth"))
     api(project(":protocols:hicar:dmsdp"))

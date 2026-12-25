@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import org.caro.receiver.vehicle.api.Gear
 import kotlin.test.Test
@@ -7,11 +7,11 @@ import kotlin.test.assertNull
 
 class DrivingReporterMappingTest {
     @Test fun mapsNeutralGearToHiCarDrivingMode() {
-        assertEquals(HiCarDrivingMode.PARKING, HiCarDrivingMode.of(Gear.PARK))
-        assertEquals(HiCarDrivingMode.DRIVING, HiCarDrivingMode.of(Gear.DRIVE))
-        assertEquals(HiCarDrivingMode.DRIVING, HiCarDrivingMode.of(Gear.REVERSE))
-        assertEquals(HiCarDrivingMode.DRIVING, HiCarDrivingMode.of(Gear.NEUTRAL))
-        assertEquals(HiCarDrivingMode.UNSUPPORTED, HiCarDrivingMode.of(Gear.UNKNOWN))
+        assertEquals(ProjectionDrivingMode.PARKING, ProjectionDrivingMode.of(Gear.PARK))
+        assertEquals(ProjectionDrivingMode.DRIVING, ProjectionDrivingMode.of(Gear.DRIVE))
+        assertEquals(ProjectionDrivingMode.DRIVING, ProjectionDrivingMode.of(Gear.REVERSE))
+        assertEquals(ProjectionDrivingMode.DRIVING, ProjectionDrivingMode.of(Gear.NEUTRAL))
+        assertEquals(ProjectionDrivingMode.UNSUPPORTED, ProjectionDrivingMode.of(Gear.UNKNOWN))
     }
 
     @Test fun parses506AckErrorCodeAndOptionalEcho() {

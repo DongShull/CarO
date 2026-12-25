@@ -1,13 +1,15 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import org.caro.receiver.core.hisight.HiSightInput
+import org.caro.receiver.core.session.SessionAction
 import org.caro.receiver.core.session.SessionEvent
 import org.caro.receiver.core.session.SessionOutput
 import org.caro.receiver.input.MediaKeys
+import org.caro.receiver.projection.api.ProjectionInput
 import org.caro.receiver.platform.log.Log
 
 /** 每个 Attempt 独占，按键、手机事件与超时判定都在同一个协议线程执行。 */
-class HiCarNavigationKeys(
+class ProtocolNavigationKeys(
     private val source: String,
     private val returnHome: (String, String) -> Unit,
     private val input: (HiSightInput) -> List<SessionOutput>,
@@ -21,8 +23,8 @@ class HiCarNavigationKeys(
     private var sequence = 0L
 
     fun press(keyCode: Int, fusionActive: Boolean, fusionSource: String?): List<SessionOutput> {
-        val action = HiCarMediaChannelHelper.mapKeyCodeTo550Action(keyCode) ?: return emptyList()
-        val label = "$source 导航键#${++sequence} keyCode=$keyCode action=$action ${HiCarMediaChannelHelper.virtualKeyActionLabel(action)}"
+        val action = ProtocolMediaChannelHelper.mapKeyCodeTo550Action(keyCode) ?: return emptyList()
+        val label = "$source 导航键#${++sequence} keyCode=$keyCode action=$action ${ProtocolMediaChannelHelper.virtualKeyActionLabel(action)}"
         val ticket = responses.begin(label)
         // 融合主页属于车机。取消旧按键的延迟重试，不向手机发 550 或普通 HOME。
         if (action == 1 && fusionActive) {
@@ -47,7 +49,7 @@ class HiCarNavigationKeys(
                     if (!responses.expire(ticket)) {
                         log("$label 已观察到响应或被新按键取代，跳过补发", false)
                         emptyList()
-                    } else if (!HiCarCapabilityRegistry.isPlugged(550)) {
+                    } else if (!ProtocolCapabilityRegistry.isPlugged(550)) {
                         log("$label 550 已关闭，取消补发", false)
                         emptyList()
                     } else {
@@ -70,8 +72,8 @@ class HiCarNavigationKeys(
             }
         }
         log("$label $channel", false)
-        HiCarCapabilityRegistry.update(
-            550, HiCarCapabilityRegistry.Availability.WAITING, "$label $channel",
+        ProtocolCapabilityRegistry.update(
+            550, ProtocolCapabilityRegistry.Availability.WAITING, "$label $channel",
             missingSignal = "手机执行结果待确认", stepRaw = "$source keyCode=$keyCode",
             stepTranslated = "action=$action", stepSend = channel,
             stepAck = if (frame == null) "未发送 550" else "等待 532 或前台变化",
@@ -93,15 +95,28 @@ class HiCarNavigationKeys(
     }
 
     private fun report(label: String, detail: String) {
-        HiCarCapabilityRegistry.update(
-            550, HiCarCapabilityRegistry.Availability.WAITING, "$label $detail",
+        ProtocolCapabilityRegistry.update(
+            550, ProtocolCapabilityRegistry.Availability.WAITING, "$label $detail",
             stepAck = detail, missingSignal = "无专用按键 ACK",
         )
     }
 
     private fun uibc(keyCode: Int, label: String, reason: String): List<SessionOutput> =
-        listOf(HiSightInput.Key.Action.DOWN, HiSightInput.Key.Action.UP).flatMap {
-            MediaKeys.sendNow("$label UIBC $reason", HiSightInput.Key(it, keyCode, 0), input)
+        listOf(ProjectionInput.Key.Action.DOWN, ProjectionInput.Key.Action.UP).flatMap { action ->
+            MediaKeys.sendNow(
+                label = "$label UIBC $reason",
+                key = ProjectionInput.Key(action, keyCode, 0),
+                send = { key ->
+                    input(
+                        HiSightInput.Key(
+                            if (key.action == ProjectionInput.Key.Action.DOWN) HiSightInput.Key.Action.DOWN else HiSightInput.Key.Action.UP,
+                            key.keyCode,
+                            key.metaState,
+                        ),
+                    )
+                },
+                bytesWritten = { outputs -> outputs.sumOf { (it as? SessionAction.Write)?.bytes?.size ?: 0 } },
+            ) ?: emptyList()
         }
 }
 

@@ -23,7 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.caro.receiver.R
-import org.caro.receiver.core.hisight.HiSightInput
+import org.caro.receiver.projection.api.ProjectionInput
 import org.caro.receiver.platform.media.DisplayRefreshRate
 import org.caro.receiver.platform.media.FrameRatePolicy
 import org.caro.receiver.platform.media.VideoDecoder
@@ -148,9 +148,9 @@ class ProjectionDemoActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun onInput(input: HiSightInput) {
+    private fun onInput(input: ProjectionInput) {
         feeder.onInput(input)
-        if (input is HiSightInput.Touch) {
+        if (input is ProjectionInput.Touch) {
             touchText = input.action.name + " " + input.points.joinToString(" ") { "${it.id}@(${it.x},${it.y})" } +
                 " / ${input.width}x${input.height}"
         }

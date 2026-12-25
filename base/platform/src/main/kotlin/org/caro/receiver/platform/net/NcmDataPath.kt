@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.net
 
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.MalformedMessageException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger

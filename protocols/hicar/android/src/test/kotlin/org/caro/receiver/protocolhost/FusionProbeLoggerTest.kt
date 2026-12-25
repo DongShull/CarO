@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import org.caro.receiver.core.session.DesktopMode
 import org.caro.receiver.core.session.DesktopSession

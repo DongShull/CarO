@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.net
 
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.MalformedMessageException
 
 /**
  * USB CDC NCM 1.0 的 NTB16（16 位传输块）组帧与拆帧。纯逻辑，不依赖安卓。

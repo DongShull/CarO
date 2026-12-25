@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import android.util.AtomicFile
 import org.caro.receiver.platform.log.Log

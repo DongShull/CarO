@@ -13,7 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
-import org.caro.receiver.hicar.MirrorOverlayWindow
+import org.caro.receiver.protocolhost.MirrorOverlayWindow
 import org.caro.receiver.connection.ConnectionController
 import org.caro.receiver.connection.DeviceInfo
 import org.caro.receiver.connection.HostBluetoothAddress
@@ -234,7 +234,7 @@ class CaroApp : Application() {
         super.onCreate()
         val onCreateStart = SystemClock.elapsedRealtime()
         org.caro.receiver.update.AppUpdater.restoreChannel(this)
-        org.caro.receiver.hicar.HiCarCapabilityRegistry.init(this)
+        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.init(this)
         org.caro.receiver.settings.BrandProfileStore.init(this)
         if (BuildConfig.DEBUG) TestIsolation.start(this)
         migrateLegacyOpenHcPrefsIfNeeded()

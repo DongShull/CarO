@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
@@ -22,7 +22,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import org.caro.receiver.core.hisight.HiSightInput
+import org.caro.receiver.projection.api.ProjectionInput
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.media.VideoDecoder
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,7 +58,7 @@ class MirrorOverlayWindow(
         val videoWidth: Int,
         val videoHeight: Int,
         val touchResets: Int,
-        val onInput: (HiSightInput) -> Unit,
+        val onInput: (ProjectionInput) -> Unit,
         val onRequestFullscreen: (Int) -> Unit,
         val onRequestClose: () -> Unit,
     )
@@ -579,3 +579,4 @@ class MirrorOverlayWindow(
         private const val TAG = "CarO-MirrorOverlay"
     }
 }
+

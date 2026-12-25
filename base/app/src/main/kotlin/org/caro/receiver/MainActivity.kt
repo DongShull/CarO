@@ -984,7 +984,7 @@ private fun AppRoot(
             immersive = screen == Screen.PROJECTION || screen == Screen.FUSION_HOME,
             mirrorSmallWindow = mirror?.fullscreen == false,
             onInput = { input ->
-                if (projectionWireless) wireless.sendInput(input.toHiSightInput()) else controller.sendInput(input.toHiSightInput())
+                if (projectionWireless) wireless.sendInput(input) else controller.sendInput(input)
             },
         )
     }

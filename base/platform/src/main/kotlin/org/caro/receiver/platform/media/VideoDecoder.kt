@@ -10,9 +10,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.Surface
-import org.caro.receiver.core.common.MalformedMessageException
-import org.caro.receiver.core.hisight.AccessUnit
-import org.caro.receiver.core.hisight.AccessUnitSink
+import org.caro.receiver.platform.MalformedMessageException
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.projection.api.ProjectionVideoSink
 import java.io.Closeable
@@ -24,7 +22,7 @@ import kotlin.concurrent.withLock
 import kotlin.math.abs
 
 /**
- * H.264 硬解上屏：接 [AccessUnitSink] 回调，每帧先复制进缓存（[FrameCache]），再按顺序送进 MediaCodec 的空闲输入缓冲，
+ * H.264 硬解上屏：接访问单元回调，每帧先复制进缓存（[FrameCache]），再按顺序送进 MediaCodec 的空闲输入缓冲，
  * 解出来的帧按屏幕刷新的节拍送显（见「上屏节拍」）。用完必须 [close]。
  *
  * ## 线程
@@ -105,7 +103,7 @@ import kotlin.math.abs
 class VideoDecoder @JvmOverloads constructor(
     private val listener: Listener = object : Listener {},
     private val options: Options = Options(),
-) : AccessUnitSink, ProjectionVideoSink, Closeable {
+) : ProjectionVideoSink, Closeable {
 
     /** 都在解码线程上回调，不要做耗时操作；更新界面请切到主线程。 */
     interface Listener {
@@ -124,7 +122,7 @@ class VideoDecoder @JvmOverloads constructor(
 
     class Options(
         /**
-         * 对照用：true 时把手机给的 PTS（[AccessUnit.presentationTimeUs]）原样作为解码器时间戳，不再用入队时刻，
+         * 对照用：true 时把手机给的 PTS（[queueAccessUnit] 传入的 streamPtsUs）原样作为解码器时间戳，不再用入队时刻，
          * 这时不统计解码延迟。默认 false，见类注释「低延迟」一节。
          */
         val useStreamTimestamps: Boolean = false,
@@ -472,10 +470,6 @@ class VideoDecoder @JvmOverloads constructor(
     }
 
     /** HiSight 视频回调：在调用 feedVideo 的线程上同步执行，帧数据只在回调期间有效。 */
-    override fun onAccessUnit(unit: AccessUnit) {
-        queueAccessUnit(unit.data, unit.offset, unit.length, unit.presentationTimeUs, afterGap = unit.gapBefore != null)
-    }
-
     /** 多协议通用视频入口（[ProjectionVideoSink]）：扩展协议可直接送入 Annex-B H.264 帧，无需依赖 HiSight。 */
     override fun queueVideoUnit(
         data: ByteArray,

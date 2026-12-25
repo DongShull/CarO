@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.net
 
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.MalformedMessageException
 
 /**
  * 车机在 USB 网卡上的最小以太网主机：一个 IPv4 地址加一个 MAC。纯逻辑，不依赖安卓。

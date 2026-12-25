@@ -1,8 +1,8 @@
 package org.caro.receiver.platform.usb
 
-import org.caro.receiver.core.common.ByteReader
-import org.caro.receiver.core.common.ByteWriter
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.util.ByteReader
+import org.caro.receiver.platform.util.ByteWriter
+import org.caro.receiver.platform.MalformedMessageException
 
 /** USB CDC NCM 1.0 的类请求（发给控制口，wIndex 是控制口的接口号）。 */
 object CdcNcm {

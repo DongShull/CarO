@@ -1,5 +1,7 @@
 package org.caro.receiver.core.session
 
+import org.caro.receiver.projection.api.MirrorSize
+
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

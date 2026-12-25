@@ -37,7 +37,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import org.caro.receiver.BuildConfig
-import org.caro.receiver.hicar.DrivingReporter
+import org.caro.receiver.protocolhost.DrivingReporter
 import org.caro.receiver.R
 import org.caro.receiver.vehicle.VehicleUi
 import org.caro.receiver.vehicle.rememberVehicleUiHost

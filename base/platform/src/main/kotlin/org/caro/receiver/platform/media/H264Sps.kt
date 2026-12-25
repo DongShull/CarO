@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.media
 
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.MalformedMessageException
 
 /**
  * H.264 序列参数集（SPS）里解码器配置要用到的字段。纯逻辑，不引用安卓类。

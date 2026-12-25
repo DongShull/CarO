@@ -5,9 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.InputDevice
 import android.view.KeyEvent
-import org.caro.receiver.core.hisight.HiSightInput
-import org.caro.receiver.core.session.SessionAction
-import org.caro.receiver.core.session.SessionOutput
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.media.MediaKeyForwarder
 import org.caro.receiver.platform.media.MediaKeySession
@@ -63,7 +60,7 @@ object MediaKeys {
         val sendShortcutKey: ((rawKeyCode: Int, resolvedKeyCode: Int, keyCode509: String) -> Boolean)? = null,
         /** 并行通道钩子（仅 HiCar 509/555 在各自规范页插头插通时使用；默认拔出时无副作用，绝不动 UIBC）。 */
         val onHiCarParallelKey: ((rawKeyCode: Int, resolvedKeyCode: Int) -> Unit)? = null,
-        val send: (HiSightInput.Key) -> Unit,
+        val send: (ProjectionInput.Key) -> Unit,
     ) {
         internal var keysReady = false
         internal var mediaFocus = false
@@ -72,14 +69,7 @@ object MediaKeys {
         companion object {
             /** 为 CarPlay 等通用 [ProjectionInput.Key] 扩展后端创建统一目标。 */
             fun forProjection(label: String, send: (ProjectionInput.Key) -> Unit): Target =
-                Target(label) { key ->
-                    val action = if (key.action == HiSightInput.Key.Action.DOWN) {
-                        ProjectionInput.Key.Action.DOWN
-                    } else {
-                        ProjectionInput.Key.Action.UP
-                    }
-                    send(ProjectionInput.Key(action = action, keyCode = key.keyCode, metaState = key.metaState))
-                }
+                Target(label, send = send)
         }
     }
 
@@ -351,24 +341,32 @@ object MediaKeys {
         }
     }
 
-    /** 协议线程上把一个按键交给 HiCar 会话，写一行发出了多少字节。 */
-    fun sendNow(label: String, key: HiSightInput.Key, send: (HiSightInput) -> List<SessionOutput>): List<SessionOutput> {
-        val what = "${if (key.action == HiSightInput.Key.Action.DOWN) "按下" else "抬起"} ${MediaKeyForwarder.label(key.keyCode)}"
+    /**
+     * 协议线程上把一个按键交给当前协议，写一行发出了多少字节。
+     * [send] 负责把中性按键交给协议层；[bytesWritten] 由协议侧统计本次实际写出的字节数（不关心可省略）。
+     */
+    fun <T> sendNow(
+        label: String,
+        key: ProjectionInput.Key,
+        send: (ProjectionInput.Key) -> T,
+        bytesWritten: (T) -> Int = { 0 },
+    ): T? {
+        val what = "${if (key.action == ProjectionInput.Key.Action.DOWN) "按下" else "抬起"} ${MediaKeyForwarder.label(key.keyCode)}"
         return try {
-            val outputs = send(key)
-            val bytes = outputs.sumOf { (it as? SessionAction.Write)?.bytes?.size ?: 0 }
+            val result = send(key)
+            val bytes = bytesWritten(result)
             if (bytes > 0) {
                 Log.i(TAG, "（$label）回控连接写出按键包：$what，$bytes 字节")
             } else {
                 Log.w(TAG, "（$label）$what 没发出：回控连接还没就绪或会话已结束")
             }
-            outputs
+            result
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "（$label）$what 没发出：${e.message}")
-            emptyList()
+            null
         } catch (e: IllegalStateException) {
             Log.w(TAG, "（$label）$what 没发出：${e.message}")
-            emptyList()
+            null
         }
     }
 
@@ -482,8 +480,8 @@ object MediaKeys {
             )
         } else {
             Log.i(TAG, "双击语音键命中，发送 CarPlay 按键包唤醒 Siri（${current.label}，231 DOWN/UP）")
-            current.send(HiSightInput.Key(HiSightInput.Key.Action.DOWN, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
-            current.send(HiSightInput.Key(HiSightInput.Key.Action.UP, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
+            current.send(ProjectionInput.Key(ProjectionInput.Key.Action.DOWN, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
+            current.send(ProjectionInput.Key(ProjectionInput.Key.Action.UP, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
         }
     }
 
@@ -501,14 +499,14 @@ object MediaKeys {
         val protocolKeys = current.protocolKeys
         for (key in result.keys) {
             if (key.keyCode in MediaKeyForwarder.VOICE_KEY_CODES && protocolKeys != null) {
-                if (key.action == HiSightInput.Key.Action.DOWN) {
+                if (key.action == ProjectionInput.Key.Action.DOWN) {
                     protocolKeys.sendDedicatedVoiceWake(key.keyCode, rawKeyCode, 0L, "", doubleTap = false)
                 }
                 continue
             }
             val explicit509 = protocolKeys?.shortcutKeyCode(key.keyCode) ?: fallbackShortcutName(key.keyCode)
             if (explicit509 != null) {
-                if (key.action == HiSightInput.Key.Action.DOWN) {
+                if (key.action == ProjectionInput.Key.Action.DOWN) {
                     val shortcutSend = current.sendShortcutKey
                     if (shortcutSend != null) {
                         val ok = shortcutSend(rawKeyCode.takeIf { it > 0 } ?: key.keyCode, key.keyCode, explicit509)
@@ -525,7 +523,7 @@ object MediaKeys {
             val action550 = protocolKeys?.navigationAction(key.keyCode)
             val navSend = current.sendNavigationKey
             if (action550 != null && navSend != null) {
-                if (key.action == HiSightInput.Key.Action.DOWN) {
+                if (key.action == ProjectionInput.Key.Action.DOWN) {
                     val ok = navSend(key.keyCode)
                     Log.i(
                         TAG,
@@ -538,7 +536,7 @@ object MediaKeys {
             if (navSend == null &&
                 (key.keyCode == MediaKeyForwarder.KEYCODE_APP_SWITCH || key.keyCode == MediaKeyForwarder.KEYCODE_QUICK_SETTINGS)
             ) {
-                if (key.action == HiSightInput.Key.Action.DOWN) {
+                if (key.action == ProjectionInput.Key.Action.DOWN) {
                     Log.i(TAG, "忽略 550 专属虚拟键 ${MediaKeyForwarder.label(key.keyCode)}：当前协议（${current.label}）不支持")
                 }
                 continue
@@ -546,11 +544,11 @@ object MediaKeys {
             val channelTag = if (protocolKeys == null) "CarPlay 按键包" else "通用按键包"
             Log.i(
                 TAG,
-                "发给手机（${current.label}）：$channelTag（${if (key.action == HiSightInput.Key.Action.DOWN) "按下" else "抬起"} " +
+                "发给手机（${current.label}）：$channelTag（${if (key.action == ProjectionInput.Key.Action.DOWN) "按下" else "抬起"} " +
                     "${MediaKeyForwarder.label(key.keyCode)}）",
             )
             current.send(key)
-            if (key.action == HiSightInput.Key.Action.DOWN) {
+            if (key.action == ProjectionInput.Key.Action.DOWN) {
                 current.onHiCarParallelKey?.invoke(rawKeyCode.takeIf { it > 0 } ?: key.keyCode, key.keyCode)
             }
         }

@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import org.caro.receiver.core.session.DesktopMode
 import org.caro.receiver.core.session.DesktopSession
@@ -130,9 +130,9 @@ object FusionProbeLogger {
                 "三处ModelId核验(2003=$modelId2003,CAR_MODE_ID=$carModeId,RequestCaller=$callerModel,同值=$sameModelId) " +
                 "cmdId5=$cmd5Desc payload=$payloadJson",
         )
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             528,
-            HiCarCapabilityRegistry.Availability.WAITING,
+            ProtocolCapabilityRegistry.Availability.WAITING,
             if (sent) "QUEUED($trigger) 528(RequestCode=${requestCode ?: "无"},cmdId5=$cmd5Desc)" else "未发送($trigger, plug528=$plugged)",
             stepRaw = "触发=$trigger, RequestCaller=$callerModel, RequestCode=${requestCode ?: "无"}, cmdId5=$cmd5Desc",
             stepTranslated = "528 请求 RequestData=all | 三处ModelId同值=$sameModelId($callerModel) | RequestCode=${requestCode ?: "无"}",
@@ -160,9 +160,9 @@ object FusionProbeLogger {
                 Log.i(tag, "[$attemptId] RECV DMSDP module=1 type=528 chunk[${idx + 1}/${chunks.size}] $part")
             }
         }
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             528,
-            HiCarCapabilityRegistry.Availability.WAITING,
+            ProtocolCapabilityRegistry.Availability.WAITING,
             "RECV DMSDP 528 数据 $receiptDesc mode=$modeDesc $shape",
             missingSignal = "已收到 DMSDP 528 数据（$receiptDesc），列表本体请看加密 TCP socket 日志",
             stepRaw = "RECV 528 ${event.rawPreview}",
@@ -185,9 +185,9 @@ object FusionProbeLogger {
             "[$attemptId] ${if (sent) "QUEUED" else "BLOCKED(plug529=$plugged)"} " +
                 "module=1 type=529 action=$action appPackage=$appPackage payload=$payloadJson",
         )
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             529,
-            HiCarCapabilityRegistry.Availability.WAITING,
+            ProtocolCapabilityRegistry.Availability.WAITING,
             if (sent) "QUEUED 529 $action $appPackage（等待手机 RespCode）" else "未发送 529（plug529=$plugged）",
             stepRaw = "Action=$action, AppPackage=$appPackage",
             stepTranslated = "529 应用操作 $action -> $appPackage",
@@ -207,9 +207,9 @@ object FusionProbeLogger {
             "[$attemptId] RECV module=1 type=529 payload=${event.rawPreview} -> " +
                 "RespCode=$codeDesc appPackage=${event.appPackage} desc=${event.description}",
         )
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             529,
-            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            ProtocolCapabilityRegistry.Availability.AVAILABLE,
             "RECV 529 RespCode=$codeDesc app=${event.appPackage ?: "-"}",
             missingSignal = "已收到 529 回包（$codeDesc）",
             stepRaw = "RECV 529 ${event.rawPreview}",
@@ -225,7 +225,7 @@ object FusionProbeLogger {
         classicProbe: Boolean,
         event: SessionEvent.ScreenCastBackgroundChanged,
     ) {
-        val plugged = HiCarCapabilityRegistry.isPlugged(532)
+        val plugged = ProtocolCapabilityRegistry.isPlugged(532)
         val modeDesc = desktopModeLabel(desktop, classicProbe)
         val formDesc = when (event.form) {
             "AuthorizedData" -> "AuthorizedData(Authorized=${event.authorized},stringified=${event.stringified}) -> " +
@@ -243,9 +243,9 @@ object FusionProbeLogger {
             "[$attemptId] RECV module=1 type=532 mode=$modeDesc plug532=$plugged payload=${event.rawPreview} -> " +
                 "$formDesc -> 按原厂SDK不发532回包",
         )
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             532,
-            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            ProtocolCapabilityRegistry.Availability.AVAILABLE,
             "RECV 532 ${event.form ?: "?"} bg=${event.background} auth=${event.authorized} resp=${event.respCode ?: "-"}（按原厂不回包）",
             missingSignal = "已收到 532（${event.form ?: "未知形态"}，对齐原厂 SDK 不发 532 回包）",
             stepRaw = "RECV 532 ${event.rawPreview}",
@@ -291,9 +291,9 @@ object FusionProbeLogger {
             "[$attemptId] RECV 融合 type=17 列表 socket 端口通告 mode=$modeDesc cmdId=${event.cmdId} " +
                 "port=${event.port ?: "未解析"} payload=${event.rawPayload} base64=${event.rawBase64}",
         )
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             528,
-            HiCarCapabilityRegistry.Availability.WAITING,
+            ProtocolCapabilityRegistry.Availability.WAITING,
             "收到 type=17 cmdId=${event.cmdId} socket 端口=${event.port ?: "未解析"}",
             missingSignal = "已获融合列表 socket 端口（cmdId=${event.cmdId}, port=${event.port ?: "未解析"}）",
             stepRaw = "RECV type=17 cmdId=${event.cmdId} ${event.rawPayload}",
@@ -317,9 +317,9 @@ object FusionProbeLogger {
             Log.i(tag, "[$attemptId] 融合 socket 帧#${frame.seq} type=${frame.frameType} len=${frame.frameLen}")
         }
         if (receipts.isEmpty()) return
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             528,
-            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            ProtocolCapabilityRegistry.Availability.AVAILABLE,
             "融合应用列表已校验并应用 $receipts",
             missingSignal = "已收到应用列表，显示状态由 532 决定",
             stepRaw = "socket cmdId=${event.cmdId} port=${event.port} type=528",
@@ -364,9 +364,9 @@ object FusionProbeLogger {
                 "应用=${merged?.appName ?: "-"}(${merged?.appPackage ?: "-"}) " +
                 "keys=${parsed.mediaKeys} -> $replyDesc",
         )
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             515,
-            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            ProtocolCapabilityRegistry.Availability.AVAILABLE,
             "融合515 歌名=${merged?.name ?: "-"} 歌手=${merged?.artist ?: "-"} 状态=$statusText(${statusCode ?: "-"}) 封面=${currentCoverBytes}B -> $replyDesc",
             missingSignal = "无缺失（手机已通过融合 socket cmdId=5 推送 515 音频元数据）",
             stepRaw = "融合socket 515 帧#${mediaEvent.seq} len=${mediaEvent.frameLen} keys=${parsed.mediaKeys} 封面=${frameCoverBytes}B(原始编码=${parsed.rawCoverEncodedLen}) AppIcon=${frameAppIconBytes}B",
@@ -403,9 +403,9 @@ object FusionProbeLogger {
                 "图片字节(AppIcon=${p.appIconBytesLen}B,InfoImage=${p.infoImageBytesLen}B,OptImage=${p.optImageBytesLen}B) " +
                 "keys=${p.bodyKeys} -> $replyDesc",
         )
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             530,
-            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            ProtocolCapabilityRegistry.Availability.AVAILABLE,
             "融合530 $typeText(${p.type ?: "-"}) Id=${p.id ?: "-"} Main=${p.mainText ?: "-"} -> $replyDesc",
             missingSignal = "无缺失（手机已通过融合 socket 推送 530 场景数据）",
             stepRaw = "融合socket 530 帧#${sceneEvent.seq} len=${sceneEvent.frameLen} keys=${p.bodyKeys}",
@@ -445,9 +445,9 @@ object FusionProbeLogger {
                 "图片字节(AppIcon=${p.appIconBytesLen}B,InfoImage=${p.infoImageBytesLen}B) " +
                 "keys=${p.bodyKeys} -> $actionDesc",
         )
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             531,
-            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            ProtocolCapabilityRegistry.Availability.AVAILABLE,
             "融合531 $typeText(${p.type ?: "-"}) Id=${p.id ?: "-"} Main=${p.mainText ?: "-"} -> $actionDesc",
             missingSignal = if (awaitingUserConfirm) "等待用户在车机弹框点击确认/拒绝" else "无缺失（手机已推送 531 消息/授权帧）",
             stepRaw = "融合socket 531 帧#${msgEvent.seq} len=${msgEvent.frameLen} keys=${p.bodyKeys}",
@@ -485,9 +485,9 @@ object FusionProbeLogger {
             tag,
             "[$attemptId] [$origin] 融合531 授权弹框 Id=$messageId Type=${messageType ?: "-"} 按钮#$buttonIndex(${buttonLabel ?: "-"}) -> $status",
         )
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             531,
-            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            ProtocolCapabilityRegistry.Availability.AVAILABLE,
             "${origin}531弹框 Id=$messageId 按钮#$buttonIndex(${buttonLabel ?: "-"}) -> $status",
             stepSend = if (plugged) "已回 $replyJson" else "已阻断（插头已拔出）",
             stepAck = if (plugged && replyQueued) "已发送用户选择 100000" else "未发送",

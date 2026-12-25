@@ -1,7 +1,7 @@
 package org.caro.receiver.wifi
 
 import android.content.Context
-import org.caro.receiver.core.common.adb.AdbClient
+import org.caro.receiver.platform.adb.AdbClient
 import org.caro.receiver.vehicle.api.AdbHandshake
 import org.caro.receiver.vehicle.api.VehicleAdbChannel
 import org.caro.receiver.vehicle.api.VehicleAdbConnection

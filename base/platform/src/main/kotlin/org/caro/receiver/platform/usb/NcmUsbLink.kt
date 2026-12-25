@@ -6,7 +6,7 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.os.SystemClock
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.MalformedMessageException
 import org.caro.receiver.platform.net.NtbOutLayout
 import org.caro.receiver.platform.net.NtbPort
 import java.io.Closeable

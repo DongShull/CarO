@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import android.content.Context
 import android.os.Handler
@@ -16,7 +16,7 @@ import org.caro.receiver.vehicle.api.VehicleSignalsSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** HiCar 506 行驶状态（drivingMode）的取值：-1=不支持，0=行车，1=停车。 */
-object HiCarDrivingMode {
+object ProjectionDrivingMode {
     const val UNSUPPORTED = -1
     const val DRIVING = 0
     const val PARKING = 1
@@ -95,16 +95,16 @@ class DrivingReporter(
                 } else {
                     main.removeCallbacks(retry)
                     notifyMode()
-                    if (lastTransmitted == HiCarDrivingMode.DRIVING) {
+                    if (lastTransmitted == ProjectionDrivingMode.DRIVING) {
                         val sender = send
                         if (sender != null) {
                             Log.i(TAG, "[插拔开关] 506 在行车态拔出，先发 drivingMode=-1 通知手机停止行驶状态限制再切断通道")
-                            lastTransmitted = HiCarDrivingMode.UNSUPPORTED
+                            lastTransmitted = ProjectionDrivingMode.UNSUPPORTED
                             lastAcked = null
-                            sender.invoke(HiCarDrivingMode.UNSUPPORTED, true)
-                            HiCarCapabilityRegistry.update(
+                            sender.invoke(ProjectionDrivingMode.UNSUPPORTED, true)
+                            ProtocolCapabilityRegistry.update(
                                 type = 506,
-                                state = HiCarCapabilityRegistry.Availability.AVAILABLE,
+                                state = ProtocolCapabilityRegistry.Availability.AVAILABLE,
                                 evidence = "506 在行车态拔出：已先发 drivingMode=-1 释放限制并切断后续上报",
                                 stepSend = "已先发 {\"drivingMode\":-1} 释放，后续已阻断",
                                 stepAck = "已释放并断开",
@@ -135,19 +135,19 @@ class DrivingReporter(
     fun start(app: Context, sender: (drivingMode: Int, allowWhenUnplugged: Boolean) -> Unit) {
         if (stopped || send != null) return
         send = sender
-        HiCarCapabilityRegistry.addPlugListener(plugListener)
+        ProtocolCapabilityRegistry.addPlugListener(plugListener)
         main.post { notifyMode() }
         if (BuildConfig.DEBUG) active.value = this
-        Log.i(TAG, "连接就绪，启动车机档位读取（优先进程内原车档位服务，失败回落 ADB）并准备主动上报 506（首帧宽限 ${INITIAL_FALLBACK_MS}ms，plug=${HiCarCapabilityRegistry.isPlugged(506)}）")
+        Log.i(TAG, "连接就绪，启动车机档位读取（优先进程内原车档位服务，失败回落 ADB）并准备主动上报 506（首帧宽限 ${INITIAL_FALLBACK_MS}ms，plug=${ProtocolCapabilityRegistry.isPlugged(506)}）")
         // 若首次档位读数在宽限期内未到达，按官方协议主动上报 drivingMode=-1（不支持），后续读到真实档位会立刻更新。
         main.postDelayed(initialReport, INITIAL_FALLBACK_MS)
         val source = signals
         if (source == null || !source.available) {
             // 如实标缺：没有车辆信号源就拿不到档位，只靠首帧宽限期后的回退，不编造读数。
             Log.w(TAG, "当前车型没有档位信号源（${source?.unavailableReason() ?: "车型未提供车辆信号"}），拿不到车机档位，回退 drivingMode=-1(不支持)")
-            HiCarCapabilityRegistry.update(
+            ProtocolCapabilityRegistry.update(
                 type = 506,
-                state = HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL,
+                state = ProtocolCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL,
                 evidence = "当前车型没有档位信号源",
                 missingSignal = "车型未提供车辆信号，拿不到车机档位读数",
                 stepRaw = "读取失败(无车辆信号源)",
@@ -156,7 +156,7 @@ class DrivingReporter(
             return
         }
         // 只有 506 通道通着、且不在手动测试模式时，才允许车型侧为读档位向车主要授权。
-        source.setAuthorizationWanted { HiCarCapabilityRegistry.isPlugged(506) && manual == null }
+        source.setAuthorizationWanted { ProtocolCapabilityRegistry.isPlugged(506) && manual == null }
         unsubscribe = source.subscribe(signalListener)
     }
 
@@ -164,24 +164,24 @@ class DrivingReporter(
         main.post {
             if (!stopped) {
                 val prev = reading
-                val mode = HiCarDrivingMode.of(sample.gear)
+                val mode = ProjectionDrivingMode.of(sample.gear)
                 reading = sample
-                val changed = prev == null || prev.gearRaw != sample.gearRaw || HiCarDrivingMode.of(prev.gear) != mode
+                val changed = prev == null || prev.gearRaw != sample.gearRaw || ProjectionDrivingMode.of(prev.gear) != mode
                 if (changed) {
                     Log.i(
                         TAG,
                         "车机档位读取(${sample.source})：getGearboxAutoModeType raw=${sample.gearRaw}(${sample.gearLabel})" +
                             " -> 翻译为 HiCar drivingMode=$mode(${modeLabel(mode, "未知")})",
                     )
-                    HiCarCapabilityRegistry.update(
+                    ProtocolCapabilityRegistry.update(
                         type = 506,
-                        state = if (mode == HiCarDrivingMode.UNSUPPORTED) {
-                            HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                        state = if (mode == ProjectionDrivingMode.UNSUPPORTED) {
+                            ProtocolCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
                         } else {
-                            HiCarCapabilityRegistry.Availability.AVAILABLE
+                            ProtocolCapabilityRegistry.Availability.AVAILABLE
                         },
                         evidence = "${sample.source} raw=${sample.gearRaw}(${sample.gearLabel}) -> drivingMode=$mode",
-                        missingSignal = if (mode == HiCarDrivingMode.UNSUPPORTED) {
+                        missingSignal = if (mode == ProjectionDrivingMode.UNSUPPORTED) {
                             "车机返回未知档位 raw=${sample.gearRaw}"
                         } else {
                             "无缺失（已实时读取 ${sample.source} 档位）"
@@ -199,9 +199,9 @@ class DrivingReporter(
     }
 
     private fun onProbeUnavailable(reason: String) {
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             type = 506,
-            state = HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL,
+            state = ProtocolCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL,
             evidence = "自动档位探测不可用($reason)",
             missingSignal = "拿不到车机档位读数（进程内反射失败且 ADB=$reason）",
             stepRaw = "读取失败(进程内+ADB=$reason)",
@@ -250,9 +250,9 @@ class DrivingReporter(
             transmit()
         } else if (lastAcked != last) {
             Log.w(TAG, "506 连续重发 $MAX_RETRIES 次仍未收到手机 ACK(errorCode=100000)，记异常（drivingMode=$last, $status）")
-            HiCarCapabilityRegistry.update(
+            ProtocolCapabilityRegistry.update(
                 type = 506,
-                state = HiCarCapabilityRegistry.Availability.AVAILABLE,
+                state = ProtocolCapabilityRegistry.Availability.AVAILABLE,
                 evidence = "SEND drivingMode=$last 重发 $MAX_RETRIES 次无 ACK ($status)",
                 stepAck = "重发 $MAX_RETRIES 次仍无手机 ACK（已记异常）",
             )
@@ -266,8 +266,8 @@ class DrivingReporter(
     }
 
     private fun effective(fallbackUnsupported: Boolean = false): Int? =
-        manual ?: reading?.takeIf { it.isFresh(SystemClock.elapsedRealtime(), READING_EXPIRE_MS) }?.let { HiCarDrivingMode.of(it.gear) }
-            ?: if (fallbackUnsupported) HiCarDrivingMode.UNSUPPORTED else null
+        manual ?: reading?.takeIf { it.isFresh(SystemClock.elapsedRealtime(), READING_EXPIRE_MS) }?.let { ProjectionDrivingMode.of(it.gear) }
+            ?: if (fallbackUnsupported) ProjectionDrivingMode.UNSUPPORTED else null
 
     /** Debug 手动选择（1=P档停车，0=行车，-1=不支持，null=恢复自动）。完全解耦于自动档位探测。 */
     fun select(value: Int?) {
@@ -306,15 +306,15 @@ class DrivingReporter(
         val rawDesc = reading?.let { "getGearboxAutoModeType raw=${it.gearRaw}(${it.gearLabel})" }
             ?: if (manual != null) "手动按钮(${modeLabel(manual, "自动")})" else "无车机档位(回退)"
         val translatedDesc = "drivingMode=$mode(${modeLabel(mode, "未知")})"
-        if (!HiCarCapabilityRegistry.isPlugged(506)) {
+        if (!ProtocolCapabilityRegistry.isPlugged(506)) {
             main.removeCallbacks(retry)
             Log.i(TAG, "BLOCKED(插头已拔出) module=1 type=506 $rawDesc -> payload={\"drivingMode\":$mode} ($status) 未传给手机")
-            HiCarCapabilityRegistry.update(
+            ProtocolCapabilityRegistry.update(
                 type = 506,
-                state = if (mode == HiCarDrivingMode.UNSUPPORTED) {
-                    HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                state = if (mode == ProjectionDrivingMode.UNSUPPORTED) {
+                    ProtocolCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
                 } else {
-                    HiCarCapabilityRegistry.Availability.AVAILABLE
+                    ProtocolCapabilityRegistry.Availability.AVAILABLE
                 },
                 evidence = "插头已拔出：已拿到 $rawDesc -> $translatedDesc，未传给手机",
                 stepRaw = rawDesc,
@@ -326,9 +326,9 @@ class DrivingReporter(
         }
         if (sender == null) {
             Log.w(TAG, "SEND 跳过 module=1 type=506 payload={\"drivingMode\":$mode} ($status)：控制通道未就绪")
-            HiCarCapabilityRegistry.update(
+            ProtocolCapabilityRegistry.update(
                 type = 506,
-                state = HiCarCapabilityRegistry.Availability.WAITING,
+                state = ProtocolCapabilityRegistry.Availability.WAITING,
                 evidence = "控制通道未就绪，跳过发送 drivingMode=$mode",
                 stepRaw = rawDesc,
                 stepTranslated = translatedDesc,
@@ -340,12 +340,12 @@ class DrivingReporter(
         if (retries == 0) lastAcked = null
         val rawPart = reading?.let { "rawGear=${it.gearRaw}(${it.gearLabel}) -> " } ?: ""
         Log.i(TAG, "SEND module=1 type=506 ${rawPart}payload={\"drivingMode\":$mode} ($status) retry=$retries")
-        HiCarCapabilityRegistry.update(
+        ProtocolCapabilityRegistry.update(
             type = 506,
-            state = if (mode == HiCarDrivingMode.UNSUPPORTED) {
-                HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+            state = if (mode == ProjectionDrivingMode.UNSUPPORTED) {
+                ProtocolCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
             } else {
-                HiCarCapabilityRegistry.Availability.AVAILABLE
+                ProtocolCapabilityRegistry.Availability.AVAILABLE
             },
             evidence = "SEND drivingMode=$mode ($status) retry=$retries",
             stepRaw = rawDesc,
@@ -366,12 +366,12 @@ class DrivingReporter(
         if (parsed.isSuccessFor(last)) {
             main.removeCallbacks(retry)
             lastAcked = last
-            HiCarCapabilityRegistry.update(
+            ProtocolCapabilityRegistry.update(
                 type = 506,
-                state = if (last == HiCarDrivingMode.UNSUPPORTED) {
-                    HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                state = if (last == ProjectionDrivingMode.UNSUPPORTED) {
+                    ProtocolCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
                 } else {
-                    HiCarCapabilityRegistry.Availability.AVAILABLE
+                    ProtocolCapabilityRegistry.Availability.AVAILABLE
                 },
                 evidence = "SEND drivingMode=$last -> ACK errorCode=100000 ($status)",
                 stepAck = "ACK 成功 errorCode=100000 ($raw)",
@@ -383,9 +383,9 @@ class DrivingReporter(
                 return
             }
             Log.w(TAG, "ACK 非成功 errorCode=$code payload=$raw (last=$last, lastAcked=$lastAcked, $status)")
-            HiCarCapabilityRegistry.update(
+            ProtocolCapabilityRegistry.update(
                 type = 506,
-                state = HiCarCapabilityRegistry.Availability.AVAILABLE,
+                state = ProtocolCapabilityRegistry.Availability.AVAILABLE,
                 evidence = "ACK errorCode=$code payload=$raw ($status)",
                 stepAck = "ACK 异常 errorCode=$code ($raw)",
             )
@@ -394,7 +394,7 @@ class DrivingReporter(
 
     fun stop() {
         stopped = true
-        HiCarCapabilityRegistry.removePlugListener(plugListener)
+        ProtocolCapabilityRegistry.removePlugListener(plugListener)
         main.removeCallbacksAndMessages(null)
         send = null
         unsubscribe?.invoke()
@@ -403,13 +403,13 @@ class DrivingReporter(
     }
 
     private fun notifyMode() {
-        if (!stopped) onModeChanged(last, HiCarCapabilityRegistry.isPlugged(506))
+        if (!stopped) onModeChanged(last, ProtocolCapabilityRegistry.isPlugged(506))
     }
 
     private fun modeLabel(mode: Int?, fallback: String): String = when (mode) {
-        HiCarDrivingMode.PARKING -> "P(1)"
-        HiCarDrivingMode.DRIVING -> "行车(0)"
-        HiCarDrivingMode.UNSUPPORTED -> "不支持(-1)"
+        ProjectionDrivingMode.PARKING -> "P(1)"
+        ProjectionDrivingMode.DRIVING -> "行车(0)"
+        ProjectionDrivingMode.UNSUPPORTED -> "不支持(-1)"
         else -> fallback
     }
 }

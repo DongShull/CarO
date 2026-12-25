@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.wifi
 
-import org.caro.receiver.core.common.toHex
+import org.caro.receiver.platform.util.toHex
 
 /**
  * MAC 地址的文本处理：整理成统一写法、认出系统给的占位值、日志里打码。WiFi 网卡地址和蓝牙地址都用它。不引用安卓类。

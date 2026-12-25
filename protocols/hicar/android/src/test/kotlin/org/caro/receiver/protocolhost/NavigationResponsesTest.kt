@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import org.caro.receiver.core.session.SessionEvent
 import org.caro.receiver.platform.media.MediaKeyForwarder
@@ -12,7 +12,7 @@ class NavigationResponsesTest {
     @Test
     fun fusionHomeNeverSendsPhoneInputEvenWhenTheGridAlreadyReturned() {
         val returned = mutableListOf<String>()
-        val keys = HiCarNavigationKeys(
+        val keys = ProtocolNavigationKeys(
             source = "test",
             returnHome = { source, _ -> returned += source },
             input = { error("unexpected UIBC") },
@@ -66,22 +66,22 @@ class NavigationResponsesTest {
 
     @Test
     fun allFour550ActionsAndExplicit509ShortcutsMapCleanly() {
-        assertEquals(0, HiCarMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_BACK))
-        assertEquals(1, HiCarMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_HOME))
-        assertEquals(2, HiCarMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_APP_SWITCH))
-        assertEquals(3, HiCarMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_QUICK_SETTINGS))
-        assertNull(HiCarMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_DPAD_CENTER))
+        assertEquals(0, ProtocolMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_BACK))
+        assertEquals(1, ProtocolMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_HOME))
+        assertEquals(2, ProtocolMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_APP_SWITCH))
+        assertEquals(3, ProtocolMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_QUICK_SETTINGS))
+        assertNull(ProtocolMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_DPAD_CENTER))
 
-        assertEquals("NAVIGATION", HiCarMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_SHORTCUT_NAV))
-        assertEquals("MEDIA", HiCarMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_SHORTCUT_MEDIA))
-        assertEquals("TEL", HiCarMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_SHORTCUT_TEL))
-        assertNull(HiCarMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_BACK))
+        assertEquals("NAVIGATION", ProtocolMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_SHORTCUT_NAV))
+        assertEquals("MEDIA", ProtocolMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_SHORTCUT_MEDIA))
+        assertEquals("TEL", ProtocolMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_SHORTCUT_TEL))
+        assertNull(ProtocolMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_BACK))
     }
 
     @Test
     fun quickSetting550NeverFallsBackToUnrelatedUibcKey() {
         val virtualActions = mutableListOf<Int>()
-        val keys = HiCarNavigationKeys(
+        val keys = ProtocolNavigationKeys(
             source = "test",
             returnHome = { _, _ -> error("unexpected home") },
             input = { error("quick setting should not send unrelated UIBC fallback") },

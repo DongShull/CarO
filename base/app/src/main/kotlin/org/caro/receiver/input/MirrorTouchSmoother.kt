@@ -3,7 +3,7 @@ package org.caro.receiver.input
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import org.caro.receiver.core.hisight.HiSightInput
+import org.caro.receiver.projection.api.ProjectionInput
 import org.caro.receiver.platform.log.Log
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -17,7 +17,7 @@ import kotlin.math.roundToInt
  * - 每秒汇总采样数、发送包数、合并丢弃数与平滑前后平均坐标偏差，DOWN/UP 逐条记日志。
  */
 internal class MirrorTouchSmoother(
-    private val deliver: (HiSightInput.Touch) -> Unit,
+    private val deliver: (ProjectionInput.Touch) -> Unit,
     private val nowMs: () -> Long = SystemClock::elapsedRealtime,
     private val schedule: (Long, Runnable) -> Unit = { delayMs, task -> mainHandler.postDelayed(task, delayMs) },
     private val cancelScheduled: (Runnable) -> Unit = { task -> mainHandler.removeCallbacks(task) },
@@ -30,7 +30,7 @@ internal class MirrorTouchSmoother(
     private val smoothed = HashMap<Int, SmoothCoord>(4)
     private var lastSentMoveAtMs: Long = -1L
     private var lastSentPointerMask: Int = 0
-    private var pendingMove: HiSightInput.Touch? = null
+    private var pendingMove: ProjectionInput.Touch? = null
     private var flushRunnable: Runnable? = null
 
     private var statsWindowStartMs: Long = 0L
@@ -40,12 +40,12 @@ internal class MirrorTouchSmoother(
     private var smoothDeltaSumPx: Double = 0.0
     private var smoothDeltaSamples: Int = 0
 
-    fun offer(touch: HiSightInput.Touch) {
+    fun offer(touch: ProjectionInput.Touch) {
         val now = nowMs()
         if (statsWindowStartMs == 0L) statsWindowStartMs = now
         sampledCount++
         when (touch.action) {
-            HiSightInput.Touch.Action.DOWN -> {
+            ProjectionInput.Touch.Action.DOWN -> {
                 cancelPendingFlush()
                 pendingMove = null
                 smoothed.clear()
@@ -58,7 +58,7 @@ internal class MirrorTouchSmoother(
                 log("镜像触摸 DOWN x=${p0?.x ?: -1} y=${p0?.y ?: -1} pts=${touch.points.size} canvas=${touch.width}x${touch.height} ts=$now")
                 emit(touch, now)
             }
-            HiSightInput.Touch.Action.UP -> {
+            ProjectionInput.Touch.Action.UP -> {
                 cancelPendingFlush()
                 if (pendingMove != null) {
                     pendingMove = null
@@ -71,7 +71,7 @@ internal class MirrorTouchSmoother(
                 log("镜像触摸 UP x=${p0?.x ?: -1} y=${p0?.y ?: -1} pts=${touch.points.size} canvas=${touch.width}x${touch.height} ts=$now")
                 emit(touch, now)
             }
-            HiSightInput.Touch.Action.MOVE -> {
+            ProjectionInput.Touch.Action.MOVE -> {
                 val mask = pointerMask(touch.points)
                 val pointerSetChanged = lastSentPointerMask != 0 && mask != lastSentPointerMask
                 val processed = smoothMove(touch, pointerSetChanged)
@@ -131,8 +131,8 @@ internal class MirrorTouchSmoother(
         maybeLogStats(now)
     }
 
-    private fun smoothMove(touch: HiSightInput.Touch, resetNewPointers: Boolean): HiSightInput.Touch {
-        val outPoints = ArrayList<HiSightInput.Point>(touch.points.size)
+    private fun smoothMove(touch: ProjectionInput.Touch, resetNewPointers: Boolean): ProjectionInput.Touch {
+        val outPoints = ArrayList<ProjectionInput.Point>(touch.points.size)
         val maxX = (touch.width - 1).coerceAtLeast(0)
         val maxY = (touch.height - 1).coerceAtLeast(0)
         for (p in touch.points) {
@@ -149,13 +149,13 @@ internal class MirrorTouchSmoother(
                 val ry = ny.roundToInt().coerceIn(0, maxY)
                 smoothDeltaSumPx += hypot((p.x - rx).toDouble(), (p.y - ry).toDouble())
                 smoothDeltaSamples++
-                outPoints.add(HiSightInput.Point(p.id, rx, ry))
+                outPoints.add(ProjectionInput.Point(p.id, rx, ry))
             }
         }
-        return HiSightInput.Touch(HiSightInput.Touch.Action.MOVE, outPoints, touch.width, touch.height)
+        return ProjectionInput.Touch(ProjectionInput.Touch.Action.MOVE, outPoints, touch.width, touch.height)
     }
 
-    private fun emit(touch: HiSightInput.Touch, now: Long) {
+    private fun emit(touch: ProjectionInput.Touch, now: Long) {
         sentCount++
         deliver(touch)
         maybeLogStats(now)
@@ -185,7 +185,7 @@ internal class MirrorTouchSmoother(
         cancelScheduled(task)
     }
 
-    private fun pointerMask(points: List<HiSightInput.Point>): Int {
+    private fun pointerMask(points: List<ProjectionInput.Point>): Int {
         var mask = 0
         for (p in points) mask = mask or (1 shl (p.id and 31))
         return mask

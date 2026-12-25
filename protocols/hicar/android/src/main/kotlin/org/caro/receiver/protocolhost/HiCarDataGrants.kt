@@ -1,4 +1,4 @@
-package org.caro.receiver.hicar
+package org.caro.receiver.protocolhost
 
 import android.content.Context
 import org.caro.receiver.core.auth.TrustedPeer
@@ -14,14 +14,14 @@ val FusionMessageItem.isPhoneDataRequest: Boolean
         subText == "允许后，HUAWEI HiCar连接中的设备 (如仪表/中控屏) 可访问手机通话、位置信息、日程日历数据。" &&
         button1 == "允许" && button2 == "暂不" && button3 == "不再提醒"
 
-class HiCarDataGrants(context: Context) {
+class ProtocolDataGrants(context: Context) {
     private val prefs = context.getSharedPreferences("hicar_phone_data_v1", Context.MODE_PRIVATE)
 
     fun has(peer: TrustedPeer?): Boolean = peer != null && prefs.getBoolean(peer.dataGrantKey(), false)
 
     fun rememberChoice(peer: TrustedPeer?, item: FusionMessageItem, index: Int, label: String): Boolean {
         if (peer == null || !item.isPhoneDataRequest || index != 1 || label != item.button1) return false
-        if (!HiCarCapabilityRegistry.isPlugged(531)) return false
+        if (!ProtocolCapabilityRegistry.isPlugged(531)) return false
         prefs.edit().putBoolean(peer.dataGrantKey(), true).apply()
         return true
     }

@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.display
 
-import org.caro.receiver.core.session.MirrorSize
+import org.caro.receiver.projection.api.MirrorSize
 import org.caro.receiver.vehicle.api.DefaultMirrorFrameSpec
 import org.junit.Assert.assertEquals
 import org.junit.Test

@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.net
 
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.MalformedMessageException
 
 /**
  * 以太网上的 IPv4 ARP（RFC 826），紧跟在以太网头之后，28 字节，大端：

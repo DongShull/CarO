@@ -1,6 +1,6 @@
 package org.caro.receiver.platform.net
 
-import org.caro.receiver.core.common.MalformedMessageException
+import org.caro.receiver.platform.MalformedMessageException
 import org.caro.receiver.platform.net.TestFrames.CAR_IP
 import org.caro.receiver.platform.net.TestFrames.PHONE_IP
 import org.caro.receiver.platform.net.TestFrames.PHONE_MAC
