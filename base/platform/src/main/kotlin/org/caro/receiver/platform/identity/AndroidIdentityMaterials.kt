@@ -5,12 +5,12 @@ import android.media.MediaDrm
 import android.os.Build
 import android.provider.Settings
 import java.io.File
-import java.util.Locale
 import java.util.UUID
 
 /**
  * 通用安卓原料读取与随机降级 ID 的双份持久化（全部为通用底座能力，不依赖车型层）：
- * - 原料缺失只返回 null/空，不抛异常、不编造；
+ * - 原料缺失只返回 null/空，不抛异常、不编造；读到坏值（空、unknown、全 0、全 f、已知坏 Android ID、过短）
+ *   同样返回 null，判断用的是 [CaroIdentityCode.isUsableMaterial] 这一个函数，与算法跳层不会两套口径；
  * - 原始序列号 / Android ID / Widevine ID 只在本机内存里交给 [CaroIdentityCode.compute] 做哈希，
  *   **不写日志、不上传、不落盘**；
  * - 随机降级 ID 在首次启动生成，双份存储（应用 files 与 noBackupFiles 各一份），
@@ -50,20 +50,19 @@ object AndroidIdentityMaterials {
         }
         @Suppress("DEPRECATION")
         candidates += runCatching { Build.SERIAL }.getOrNull()
-        return candidates.firstOrNull { validRaw(it) }
+        return candidates.firstOrNull { isUsableRaw(it) }
     }
 
     internal fun readAndroidId(context: Context): String? = runCatching {
         Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
-    }.getOrNull()?.takeIf { validRaw(it) }
+    }.getOrNull()?.takeIf { isUsableRaw(it) }
 
-    /** 读取 Widevine / MediaDrm 设备唯一 ID（多数设备有；失败或超时静默返回 null，不写原始值）。 */
+    /** 读取 Widevine / MediaDrm 设备唯一 ID（多数设备有）；失败、超时或读到坏值静默返回 null，不写原始值。 */
     internal fun readWidevineId(): String? {
         var drm: MediaDrm? = null
         return try {
             drm = MediaDrm(WIDEVINE_UUID)
-            val bytes = drm.getPropertyByteArray(MediaDrm.PROPERTY_DEVICE_UNIQUE_ID)
-            if (bytes == null || bytes.isEmpty()) null else hexLower(bytes)
+            widevineIdOf(drm.getPropertyByteArray(MediaDrm.PROPERTY_DEVICE_UNIQUE_ID))
         } catch (_: Throwable) {
             null
         } finally {
@@ -77,6 +76,15 @@ object AndroidIdentityMaterials {
                 }
             }
         }
+    }
+
+    /**
+     * Widevine 设备 ID 的原始字节 → 小写十六进制（保留前导 0）。没有字节、或算出来是坏值（全 0、全 f、过短）
+     * 一律返回 null，当没读到。纯函数，不碰 MediaDrm，坏值过滤放在这里就是为了能用合成字节单测。
+     */
+    internal fun widevineIdOf(bytes: ByteArray?): String? {
+        if (bytes == null || bytes.isEmpty()) return null
+        return hexLower(bytes).takeIf { isUsableRaw(it) }
     }
 
     /**
@@ -109,12 +117,12 @@ object AndroidIdentityMaterials {
     private fun fallbackFile(context: Context): File =
         File(File(context.noBackupFilesDir, FALLBACK_FILE_DIR), FALLBACK_FILE_NAME)
 
-    private fun validRaw(raw: String?): Boolean {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isEmpty()) return false
-        val lower = trimmed.lowercase(Locale.ROOT)
-        return lower != "unknown" && lower != "null" && lower != "0"
-    }
+    /**
+     * 读到的原料是不是可用值：直接复用 [CaroIdentityCode] 的坏原料判定（同一个函数），坏值一律当没读到。
+     * 入参可以是原始值，规范化在这里做；只返回真假，不产生日志。
+     */
+    internal fun isUsableRaw(raw: String?): Boolean =
+        CaroIdentityCode.isUsableMaterial(CaroIdentityCode.normalize(raw))
 
     private fun hexLower(bytes: ByteArray): String {
         val out = StringBuilder(bytes.size * 2)

@@ -1,5 +1,6 @@
 package org.caro.receiver.diagnostics
 
+import org.caro.receiver.platform.identity.CaroIdentityCode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -47,6 +48,11 @@ class IdentityReportCatalogTest {
 
     @Test
     fun reportHeaderContainsAllRequiredFieldsAndNeverRawIds() {
+        // 层级摘要直接取算法输出：层级择一后只有一层，不再是 v1 的「AndroidID+Widevine+主板/硬件/型号」。
+        val layers = CaroIdentityCode.compute(
+            CaroIdentityCode.Materials(androidId = "5f3e9a7c1b2d4e60", widevineId = "widevine-device-id"),
+        ).layersSummary
+        assertEquals("Widevine", layers)
         val header = IdentityReportCatalog.header(
             vehicleId = "vendor-dilink3",
             vehicleClass = "dilink/vendor/dilink4",
@@ -58,7 +64,7 @@ class IdentityReportCatalogTest {
             appVersion = "0.3.106（3106，release）",
             protocol = "HiCar",
             reportedAt = "2026-12-25 05:44:00",
-            layers = "AndroidID+Widevine+主板/硬件/型号",
+            layers = layers,
             degraded = false,
         )
         for (field in listOf(
@@ -66,7 +72,7 @@ class IdentityReportCatalogTest {
             "长ID=0123456789abcdef0123456789abcdef",
             "车型标识：vendor-dilink3",
             "车型分类：dilink/vendor/dilink4",
-            "身份原料层级：AndroidID+Widevine+主板/硬件/型号",
+            "身份原料层级：Widevine",
             "身份降级：否",
             "安卓版本：Android 13（API 33）",
             "分辨率：1920x1080",
@@ -77,6 +83,10 @@ class IdentityReportCatalogTest {
             assertTrue(header.contains(field), "日志头缺少字段：$field\n$header")
         }
         assertFalse(header.contains("0123456789ABCDEF")) // 长 ID 为小写十六进制
+        assertFalse(header.contains("主板/硬件/型号")) // Build 字段不再参与身份码，日志头里不该再出现这一层
+        for (raw in listOf("5f3e9a7c1b2d4e60", "widevine-device-id")) {
+            assertFalse(header.contains(raw), "日志头只带层级名，不该出现原料值")
+        }
     }
 
     @Test
