@@ -1,4 +1,4 @@
-package org.caro.receiver.protocolhost
+package org.caro.receiver.platform.display
 
 import org.caro.receiver.projection.api.MirrorPresentation
 

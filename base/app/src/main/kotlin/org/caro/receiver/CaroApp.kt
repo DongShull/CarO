@@ -13,7 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
-import org.caro.receiver.protocolhost.MirrorOverlayWindow
+import org.caro.receiver.platform.display.MirrorOverlayWindow
 import org.caro.receiver.connection.ConnectionController
 import org.caro.receiver.connection.DeviceInfo
 import org.caro.receiver.connection.HostBluetoothAddress
@@ -245,18 +245,6 @@ class CaroApp : Application() {
         org.caro.receiver.platform.host.HostRuntimeCallbacks.onCallStateChanged = { active, source ->
             org.caro.receiver.vehicle.VehicleBridge.callStateChanged(this, active, source)
         }
-        org.caro.receiver.platform.host.HostRuntimeCallbacks.addCapabilityPlugListener = {
-            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.addPlugListener(it)
-        }
-        org.caro.receiver.platform.host.HostRuntimeCallbacks.removeCapabilityPlugListener = {
-            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.removePlugListener(it)
-        }
-        org.caro.receiver.platform.host.HostRuntimeCallbacks.isCapabilityPlugged = {
-            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(it)
-        }
-        org.caro.receiver.platform.host.HostRuntimeCallbacks.isVirtualModemProbe = {
-            org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.modemProbe == org.caro.receiver.core.dmsdp.ModemProbe.VIRTUAL
-        }
         org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay = { reason -> syncMirrorOverlay(reason) }
         org.caro.receiver.platform.host.HostRuntimeCallbacks.awaitBluetoothPreProbe = { awaitBluetoothPreProbe() }
         org.caro.receiver.platform.host.HostRuntimeCallbacks.awaitHotspotPreProbe = { awaitHotspotPreProbe() }
@@ -319,24 +307,17 @@ class CaroApp : Application() {
         org.caro.receiver.platform.host.HostRuntimeCallbacks.currentVehicle = { ctx ->
             org.caro.receiver.vehicle.VehicleRuntime.current(ctx)
         }
-        org.caro.receiver.platform.host.HostRuntimeCallbacks.updateCapability = { type, state, evidence, missingSignal, impact, stepRaw, stepTranslated, stepSend, stepAck ->
-            runCatching {
-                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
-                    type = type,
-                    state = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.valueOf(state),
-                    evidence = evidence,
-                    missingSignal = missingSignal,
-                    impact = impact,
-                    stepRaw = stepRaw,
-                    stepTranslated = stepTranslated,
-                    stepSend = stepSend,
-                    stepAck = stepAck,
-                )
+        runCatching {
+            val bridges = org.caro.receiver.hostadapter.HiCarHostAdapter(this)
+            val services = org.caro.receiver.contract.host.HostServices(
+                settings = bridges, diagnostics = bridges, identity = bridges, vehicle = bridges, context = this,
+            )
+            java.util.ServiceLoader.load(org.caro.receiver.contract.host.ProjectionHostFactory::class.java).forEach { factory ->
+                runCatching { factory.create(services) }
             }
         }
         val onCreateStart = SystemClock.elapsedRealtime()
         org.caro.receiver.update.AppUpdater.restoreChannel(this)
-        org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.init(this)
         org.caro.receiver.settings.BrandProfileStore.init(this)
         if (BuildConfig.DEBUG) TestIsolation.start(this)
         migrateLegacyOpenHcPrefsIfNeeded()
@@ -375,7 +356,6 @@ class CaroApp : Application() {
                 ensureStartupPreProbe("启动L1")
                 val identity = IdentityLoader.load(this)
                 val identityLoaded = identity is IdentityLoader.Result.Loaded
-                org.caro.receiver.core.auth.KotlinAccessoryAuthenticator.warmUp()
                 val l1Ms = (SystemClock.elapsedRealtime() - l1Start).coerceAtLeast(0L)
                 Log.i(TAG, "启动分级预热 L1 完成：耗时=${l1Ms}ms（身份=${if (identityLoaded) "已加载" else "缺失"}，车机热点预探=${wirelessPrefs.carHotspot}）")
                 startDeferredL2WarmUp(identityLoaded)
