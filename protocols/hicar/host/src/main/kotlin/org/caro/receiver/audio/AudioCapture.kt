@@ -10,7 +10,7 @@ import java.io.Closeable
  *
  * 两个方法都在协议线程上调用，实现里不能阻塞（复制后交给自己的线程写盘）。
  */
-internal interface AudioCapture : Closeable {
+interface AudioCapture : Closeable {
     fun onEvent(event: AudioEvent)
 
     fun onRawData(stream: AudioStreamInfo, data: ByteArray, offset: Int, length: Int)

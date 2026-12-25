@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** 录音权限。 */
-internal object MicPermission {
+object MicPermission {
     fun granted(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 }
@@ -31,7 +31,7 @@ internal object MicPermission {
  * 开、关采集在自己的单线程上做（开 AudioRecord 要几十毫秒，不能卡协议线程）；采到的每块声音复制一份，经 [attach]
  * 给的投递函数交到协议线程上送出。协议线程处理不过来时（在途超过 [MAX_IN_FLIGHT] 块）丢最新的块、计数，内存有上限。
  */
-internal class MicInput(
+class MicInput(
     context: Context,
     private val attemptId: Int,
     private val farEndPeak: () -> Int = { 0 },
@@ -336,7 +336,7 @@ internal class MicInput(
     }
 }
 
-internal class VoiceRecovery(private val maxAttempts: Int = MAX_RECOVERY_ATTEMPTS) {
+class VoiceRecovery(private val maxAttempts: Int = MAX_RECOVERY_ATTEMPTS) {
     var attempts = 0
 
     /** 看门狗降级到 MIC 或 AEC 未生效后有限次（默认 2 次）退避回切 VOICE_COMMUNICATION；达到上限返回 null，避免无 HAL AEC 车机死循环重建录音导致周期断音。 */

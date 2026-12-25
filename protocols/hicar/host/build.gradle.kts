@@ -30,6 +30,7 @@ dependencies {
     api(project(":protocols:hicar:session"))
     api(project(":protocols:hicar:android"))
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.serialization.json)
     implementation(platform(libs.androidx.compose.bom))
     implementation("androidx.compose.runtime:runtime")

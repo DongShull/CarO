@@ -41,7 +41,7 @@ object IdentityJson {
     )
 
     /** 按各字段拼出规范格式的 JSON；不做校验，交给 [IdentityAssets.parse]。 */
-    internal fun build(
+    fun build(
         modelId: String,
         subModelId: String,
         brand: String,
