@@ -46,7 +46,7 @@ import java.util.EnumMap
  */
 private const val PROFILE_HEADSET_CLIENT = 16
 
-internal class AudioOutput(
+class AudioOutput(
     context: Context,
     private val attemptId: Int,
     /** 无线连接：音乐和导航多垫 [WIRELESS_CUSHION_MILLIS]（[AudioTuning.withCushion]），电话、提示与语音、铃声不垫。 */
@@ -889,7 +889,7 @@ internal class AudioOutput(
             streams.values.toList().also { streams.clear() }
         }
         if (wasVoiceActive) voiceStateChanged(false)
-        (app as? org.caro.receiver.CaroApp)?.let { org.caro.receiver.vehicle.VehicleBridge.callStateChanged(it, false, "HiCar") }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.onCallStateChanged?.invoke(false, "HiCar")
         for (stream in all) {
             if (stream.usage == AudioUsage.MEDIA) {
                 recordHealthSummary(stream.player, videoActive)
@@ -991,7 +991,7 @@ internal class AudioOutput(
         when (message.action) {
             PhoneAudioFocus.Action.REQUEST -> {
                 if (usage == AudioUsage.CALL || usage == AudioUsage.RINGTONE) {
-                    (app as? org.caro.receiver.CaroApp)?.let { org.caro.receiver.vehicle.VehicleBridge.callStateChanged(it, true, "HiCar") }
+                    org.caro.receiver.platform.host.HostRuntimeCallbacks.onCallStateChanged?.invoke(true, "HiCar")
                 }
                 controller.phoneRequested(usage, AudioFocusPolicy.Gain.ofPhoneFocusType(message.focusType))
             }
@@ -1048,10 +1048,10 @@ internal class AudioOutput(
             }
         }
         if (stale == null) {
-            (app as? org.caro.receiver.CaroApp)?.let { org.caro.receiver.vehicle.VehicleBridge.callStateChanged(it, true, "HiCar") }
+            org.caro.receiver.platform.host.HostRuntimeCallbacks.onCallStateChanged?.invoke(true, "HiCar")
             return
         }
-        (app as? org.caro.receiver.CaroApp)?.let { org.caro.receiver.vehicle.VehicleBridge.callStateChanged(it, false, "HiCar") }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.onCallStateChanged?.invoke(false, "HiCar")
         for (stream in stale) {
             Log.i(TAG, "[$attemptId] 挂断，关掉${stream.label()}")
             stream.finish()
@@ -1171,7 +1171,7 @@ internal class AudioOutput(
         private const val TAG = "CarO-Audio"
 
         /** 退出通话模式时的目标模式校正：绝不把残留的 MODE_IN_COMMUNICATION(3) 当作恢复目标。 */
-        internal fun sanitizeRestoreAudioMode(mode: Int): Int =
+        fun sanitizeRestoreAudioMode(mode: Int): Int =
             if (mode == AudioManager.MODE_IN_COMMUNICATION) AudioManager.MODE_NORMAL else mode
         private const val HANGUP_TAIL_MS = 2_000L
         private const val CALL_AUDIO_TIMEOUT_MS = 10_000L
@@ -1211,7 +1211,7 @@ internal class AudioOutput(
 
         /** 最近一次活跃媒体播放器的抗抖动健康汇总，供诊断报告页/导出摘要直接展示。 */
         @Volatile
-        internal var lastAudioHealthSummary: String? = null
+        var lastAudioHealthSummary: String? = null
             private set
 
         private fun recordHealthSummary(player: AudioPlayer, videoActive: Boolean) {
@@ -1261,20 +1261,20 @@ internal class AudioOutput(
     }
 }
 
-internal fun confirmedMode(requested: Int, actual: Int, restart: () -> Unit): Boolean {
+fun confirmedMode(requested: Int, actual: Int, restart: () -> Unit): Boolean {
     if (actual != requested) return false
     restart()
     return true
 }
 
-internal fun callGraceRemaining(deadline: Long, now: Long, grace: Long = 2000L) =
+fun callGraceRemaining(deadline: Long, now: Long, grace: Long = 2000L) =
     deadline + grace - now
 
 /** 通话看门狗下一次检查延迟：通话非空闲时按固定周期持续检查，空闲时停止。 */
-internal fun nextCallWatchdogDelayMs(
+fun nextCallWatchdogDelayMs(
     callPhase: PhoneCallPhase,
     intervalMs: Long = AudioFocusPolicy.STUCK_CALL_WATCHDOG_INTERVAL_MS,
 ): Long? = if (callPhase == PhoneCallPhase.IDLE) null else intervalMs
 
-internal fun alignmentDelay(classic: Boolean, playingMedia: Int, audioPriority: Boolean, delay: Int): Int =
+fun alignmentDelay(classic: Boolean, playingMedia: Int, audioPriority: Boolean, delay: Int): Int =
     if (classic && playingMedia > 0 && !audioPriority) delay else 0

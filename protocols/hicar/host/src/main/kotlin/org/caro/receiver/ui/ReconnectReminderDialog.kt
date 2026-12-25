@@ -6,7 +6,7 @@ import org.caro.receiver.settings.VideoPreferences
 import org.caro.receiver.settings.WiredNetworkPreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
-import org.caro.receiver.R
+import org.caro.receiver.protocol.hicar.host.R
 import org.caro.receiver.settings.AppSettings
 import org.caro.receiver.settings.AudioPreferences
 import org.caro.receiver.settings.ClarityPreferences
@@ -17,7 +17,7 @@ import org.caro.receiver.wifi.CarHotspotAutoPreferences
 import org.caro.receiver.wifi.ScanPausePreferences
 
 /** 读出「下次连接才生效」的各项设置现在的值，进出设置页各读一次，对比看改了什么（见 [ReconnectReminder]）。 */
-internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): Map<PendingSetting, String> {
+fun pendingSettingsSnapshot(context: Context, settings: AppSettings): Map<PendingSetting, String> {
     val audio = AudioPreferences(context)
     val wireless = WirelessPreferences(context)
     return PendingSetting.values().associateWith { key ->
@@ -92,7 +92,7 @@ private fun PendingSetting.label(): Int = when (this) {
 
 /** 从设置页回到首页时：改了的这几项，正在进行的连接用不上，要重新连接。[projecting] 为真时说「断开后重连」，否则说「停止再开始」。 */
 @Composable
-internal fun ReconnectReminderDialog(changed: List<PendingSetting>, projecting: Boolean, onDismiss: () -> Unit) {
+fun ReconnectReminderDialog(changed: List<PendingSetting>, projecting: Boolean, onDismiss: () -> Unit) {
     val names = changed.map { stringResource(it.label()) }.joinToString("、")
     DialogCard(
         title = stringResource(R.string.reconnect_reminder_title),

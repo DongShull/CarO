@@ -19,7 +19,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
 /** 调试构建：音频抓包写到应用私有目录 `files/audio-capture/`。 */
-internal object AudioCaptureFactory {
+object AudioCaptureFactory {
     fun create(context: Context, attemptId: Int): AudioCapture =
         FileAudioCapture(File(context.filesDir, FileAudioCapture.DIR_NAME), attemptId)
 }

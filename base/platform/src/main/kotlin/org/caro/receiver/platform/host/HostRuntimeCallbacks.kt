@@ -8,4 +8,5 @@ object HostRuntimeCallbacks {
     @Volatile var onVehicleSwitched: (() -> Unit)? = null
     @Volatile var onBluetoothSilentModeChanged: (() -> Unit)? = null
     @Volatile var isAnyProjectionActive: (() -> Boolean)? = null
+    @Volatile var onCallStateChanged: ((Boolean, String) -> Unit)? = null
 }

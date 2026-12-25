@@ -6,7 +6,7 @@ import org.caro.receiver.platform.wifi.WifiBand
 
 /** 同一套配置解释与校验供应用侧和已授权的 shell 小程序调用。 */
 @Suppress("DEPRECATION")
-internal object SystemHotspotConfig {
+object SystemHotspotConfig {
     class Saved(
         val ssid: String?,
         val passphrase: String?,

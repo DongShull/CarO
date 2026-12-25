@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /** 只读本机适配器地址。每个来源独立失败，日志只记录来源和结果。 */
-internal object HostBluetoothAddress {
+object HostBluetoothAddress {
     private const val TAG = "CarO-BtAddress"
     private const val MAX_FILE_BYTES = 32 * 1024
     private const val ROUTE_TIMEOUT_MS = 300L
@@ -267,7 +267,7 @@ internal object HostBluetoothAddress {
 }
 
 /** 只接受明确属于本机的字段，避免误把已配对手机的地址当成本机地址。 */
-internal object BluetoothAddressParsers {
+object BluetoothAddressParsers {
     private fun pattern(name: String, value: String) = lazy {
         try {
             Regex(value, RegexOption.IGNORE_CASE)
