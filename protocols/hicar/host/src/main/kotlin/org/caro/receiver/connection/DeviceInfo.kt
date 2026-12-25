@@ -13,6 +13,13 @@ object DeviceInfo {
     /** 各调用入口共用同一份探测和进程缓存。可能涉及文件或本机 ADB，须在后台调用。 */
     fun systemBluetoothAddress(context: Context): String? = HostBluetoothAddress.read(context)
 
+    /**
+     * 同 [systemBluetoothAddress]，但全部活路拿不到地址时允许向车机屏幕弹一次本机 ADB 授权框
+     * （车主点「允许」后特权通道立即给出真实地址）。只在车主主动开始的无线连接路径使用，开车后台绝不调用。
+     */
+    fun systemBluetoothAddressUserAction(context: Context): String? =
+        HostBluetoothAddress.read(context, mayAskLocalAdb = true)
+
     /** 各调用入口共用同一份 WiFi MAC 多路探测与进程缓存。可能涉及文件或本机 ADB，须在后台调用。 */
     fun systemWifiMac(context: Context): String? = HostWifiMac.read(context)
 

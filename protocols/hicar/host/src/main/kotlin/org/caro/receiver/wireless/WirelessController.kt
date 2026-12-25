@@ -926,8 +926,10 @@ class WirelessController(
                 return blocked(kind, WirelessNotice.IdentityInvalid(loaded.reason), AutoHold.IDENTITY_MISSING)
         }
         // 二维码、握手、认证里的车机身份都由它推出，必须是真实地址：仅等蓝牙 MAC 探测（不被慢速热点探测阻塞）。
+        // 这是车主主动开始的连接：全部探测路拿不到真实地址时，允许向车机屏幕弹一次本机 ADB 授权框
+        // （车主点一次「允许」后 dumpsys/settings 特权路立即拿到真实地址）；后台复核绝不弹框。
         org.caro.receiver.platform.host.HostRuntimeCallbacks.awaitBluetoothPreProbe?.invoke()
-        val systemAddress = DeviceInfo.systemBluetoothAddress(app)
+        val systemAddress = DeviceInfo.systemBluetoothAddressUserAction(app)
         val bluetooth = BluetoothAddressPolicy.chooseForWireless(systemAddress, settings.manualBluetoothAddress)
         DiagnosticDecisionLog.decisionIfChanged(
             "wireless_bt_mac",

@@ -30,6 +30,9 @@ enum class BluetoothEvidence(val tier: BluetoothTrustTier, val route: Int) {
     CONFIG(BluetoothTrustTier.T2, 5),
     ADB(BluetoothTrustTier.T0_PRIVILEGED, 6),
     COMMAND(BluetoothTrustTier.T1, 7),
+
+    /** 本机磁盘上曾验证过的地址（全部活路被锁死时的兜底，见 [resolveT0Conflict]）。 */
+    CACHE(BluetoothTrustTier.T0, 8),
 }
 
 enum class BluetoothProbeStatus {
@@ -191,10 +194,27 @@ class BluetoothAddressProbe(
         val runnerUp = eligible.getOrNull(1)
 
         val t0Conflict = t0GlobalCandidates.size > 1
+        val t0Resolved = if (t0Conflict) resolveT0Conflict(t0GlobalCandidates) else null
+        val conflictNote = when {
+            !t0Conflict || t0Resolved == null -> null
+            t0Resolved.hits.any { it.path.evidence == BluetoothEvidence.SECURE } ->
+                "多路 T0 冲突经裁决：Settings.Secure 是蓝牙协议栈自己写的运行时真值，优先于可能过期的厂商 persist 拷贝"
+            else -> "多路 T0 冲突经裁决：新鲜权威来源优先于磁盘上曾验证的旧缓存"
+        }
         val topTie = !t0Conflict && top != null && runnerUp != null && runnerUp.score == top.score
 
         val finishedAt = now()
         val freshSnapshot = when {
+            t0Conflict && t0Resolved != null -> BluetoothProbeSnapshot(
+                address = t0Resolved.address,
+                status = BluetoothProbeStatus.VERIFIED,
+                score = t0Resolved.score,
+                topTier = t0Resolved.topTier,
+                sources = t0Resolved.hits.map { "第${it.path.evidence.route}路 ${it.path.source}(${it.effectiveTier.code}=${it.effectiveTier.weight})" },
+                warningMessage = null,
+                probedAtMillis = finishedAt,
+                conflictRetested = false,
+            )
             t0Conflict -> {
                 val pairDesc = t0GlobalCandidates.joinToString(" vs ") { "${masked(it.address)}(${it.score}分)" }
                 BluetoothProbeSnapshot(
@@ -281,8 +301,24 @@ class BluetoothAddressProbe(
             effective = effective,
             cachePreserved = cachePreserved,
             elapsed = (finishedAt - started).coerceAtLeast(0L),
+            conflictNote = conflictNote,
         )
         return effective
+    }
+
+    /**
+     * T0 冲突裁决（vivo/BYD10 上"老是自动拿不到、回退手填"的教训）：
+     * - [BluetoothEvidence.SECURE]（`Settings.Secure.bluetooth_address` 及其 ADB 读取）由蓝牙协议栈自己写入，
+     *   是运行时真值；厂商 persist 属性是可能过期、可能从未初始化的拷贝。两者打架时采信 SECURE。
+     * - [BluetoothEvidence.CACHE] 只是"曾验证过"的磁盘旧值，任何新鲜权威来源都比它可信。
+     * - 其余组合（SECURE vs SECURE、PROPERTY vs PROPERTY、多缓存混战）维持不猜测，等蓝牙状态变化后复测。
+     */
+    private fun resolveT0Conflict(candidates: List<ScoredCandidate>): ScoredCandidate? {
+        val secure = candidates.filter { c -> c.hits.any { it.path.evidence == BluetoothEvidence.SECURE } }
+        if (secure.size == 1) return secure.single()
+        val fresh = candidates.filter { c -> c.hits.any { it.path.evidence != BluetoothEvidence.CACHE } }
+        if (fresh.size == 1) return fresh.single()
+        return null
     }
 
     private fun readPath(path: Path): Reading {
@@ -332,6 +368,7 @@ class BluetoothAddressProbe(
         effective: BluetoothProbeSnapshot,
         cachePreserved: Boolean,
         elapsed: Long,
+        conflictNote: String? = null,
     ) {
         val countedSet = scored.flatMap { it.hits }.toSet()
         val rows = ROUTES.mapIndexed { index, label ->
@@ -374,7 +411,8 @@ class BluetoothAddressProbe(
             else -> "无可信候选，返回空"
         }
         val conclusion = "触发=$reason；候选=${tallies.joinToString("；").ifEmpty { "无" }}；" +
-            "硬排除=${rejected.joinToString("；").ifEmpty { "无" }}；结论=$decision"
+            "硬排除=${rejected.joinToString("；").ifEmpty { "无" }}；结论=$decision" +
+            (conflictNote?.let { "；$it" } ?: "")
         val signature = (rows + conclusion) to scored.map { it.address }
         if (lastReport == signature) return
         lastReport = signature
@@ -397,6 +435,7 @@ class BluetoothAddressProbe(
             "静态文件与 sysfs（T2 旁证）",
             "已授权 ADB dumpsys/helper",
             "其它命令 Settings.Global/cmd/hciconfig",
+            "磁盘缓存（曾验证兜底）",
         )
     }
 }

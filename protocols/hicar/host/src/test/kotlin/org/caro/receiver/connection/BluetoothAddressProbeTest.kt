@@ -69,9 +69,9 @@ class BluetoothAddressProbeTest {
         assertEquals(100, snap.score)
         assertEquals(BluetoothTrustTier.T0, snap.topTier)
         assertNull(snap.warningMessage)
-        assertEquals(8, reports.size)
+        assertEquals(9, reports.size)
         assertTrue(reports.all { it.first == "蓝牙MAC探测" })
-        assertTrue(reports.take(7).withIndex().all { (i, row) -> row.second.startsWith("${i + 1} ") })
+        assertTrue(reports.take(8).withIndex().all { (i, row) -> row.second.startsWith("${i + 1} ") })
         assertTrue(reports[0].second.contains("硬排除 MAC=02:00:00:00:00:00（系统占位）"))
         assertTrue(reports[2].second.contains("MAC=$real"))
         assertTrue(reports[2].second.contains("T0=+100"))
@@ -90,7 +90,7 @@ class BluetoothAddressProbeTest {
         assertTrue("8C:**:**:**:44:55" in DiagnosticsLogPipeline.redactSensitive(reports[2].second))
         assertTrue("22:**:**:**:55:66" in DiagnosticsLogPipeline.redactSensitive(reports[4].second))
         assertEquals(real, probe.read(false) { error("已验证缓存应直接复用") })
-        assertEquals(8, reports.size)
+        assertEquals(9, reports.size)
     }
 
     @Test
@@ -148,18 +148,38 @@ class BluetoothAddressProbeTest {
     }
 
     @Test
-    fun conflictingT0GlobalAddressesDoNotGuessAndRetestOnRefresh() {
-        var now = 1_000L
+    fun secureRuntimeTruthBeatsStaleVendorPropertyOnT0Conflict() {
+        // 回归：vivo/BYD10 上厂商 persist 属性残留过期地址、Settings.Secure 是蓝牙协议栈写的运行时真值，
+        // 旧逻辑整轮判空 → 回退手填（手填还常抄错）。新逻辑裁决采信 SECURE，不再判空。
         val reports = mutableListOf<String>()
-        val probe = BluetoothAddressProbe({ now }, 60_000L) { _, result -> reports += result }
-
-        val first = probe.read(true) {
+        val probe = BluetoothAddressProbe({ 1_000L }, 60_000L) { _, result -> reports += result }
+        val address = probe.read(true) {
             sequenceOf(
                 BluetoothAddressProbe.Path("Secure", BluetoothEvidence.SECURE) { real },
                 BluetoothAddressProbe.Path("属性", BluetoothEvidence.PROPERTY) { secondGlobal },
             )
         }
-        assertNull(first, "两路 T0 给出不同全局地址绝不能猜测")
+        assertEquals(real, address, "Settings.Secure 运行时真值应裁决战胜可能过期的厂商 persist 拷贝")
+        assertEquals(BluetoothProbeStatus.VERIFIED, probe.snapshot().status)
+        assertNull(probe.snapshot().warningMessage)
+        assertTrue(reports.last().contains("裁决"))
+        assertTrue(reports.last().contains("运行时真值"))
+    }
+
+    @Test
+    fun conflictingSameEvidenceRoutesStillDoNotGuessAndRetestOnRefresh() {
+        var now = 1_000L
+        val reports = mutableListOf<String>()
+        val probe = BluetoothAddressProbe({ now }, 60_000L) { _, result -> reports += result }
+
+        // 同级真冲突（两路 persist 属性各执一词）：维持不猜测，判空待复测
+        val first = probe.read(true) {
+            sequenceOf(
+                BluetoothAddressProbe.Path("属性A", BluetoothEvidence.PROPERTY) { real },
+                BluetoothAddressProbe.Path("属性B", BluetoothEvidence.PROPERTY) { secondGlobal },
+            )
+        }
+        assertNull(first, "同级 T0 各执一词绝不能猜测")
         assertEquals(BluetoothProbeStatus.CONFLICT, probe.snapshot().status)
         assertFalse(probe.snapshot().conflictRetested)
         assertNotNull(probe.snapshot().warningMessage)
@@ -169,13 +189,46 @@ class BluetoothAddressProbeTest {
         now += 5_000L
         val retested = probe.refresh(true, "蓝牙状态变化") {
             sequenceOf(
-                BluetoothAddressProbe.Path("Secure", BluetoothEvidence.SECURE) { real },
-                BluetoothAddressProbe.Path("属性", BluetoothEvidence.PROPERTY) { secondGlobal },
+                BluetoothAddressProbe.Path("属性A", BluetoothEvidence.PROPERTY) { real },
+                BluetoothAddressProbe.Path("属性B", BluetoothEvidence.PROPERTY) { secondGlobal },
             )
         }
         assertNull(retested.address)
         assertEquals(BluetoothProbeStatus.CONFLICT, retested.status)
         assertTrue(retested.conflictRetested)
+    }
+
+    @Test
+    fun diskCacheAloneVerifiesWhenAllLiveRoutesBlocked() {
+        // 回归：vivo 把属性/sysfs/设置表全锁死（SECURE 对三方 App 返回空），活路只剩 ADB 且未授权时，
+        // 冷启动靠磁盘上「曾验证过」的地址兜底，不再退回手填身份。
+        val probe = BluetoothAddressProbe({ 1_000L }, 60_000L) { _, _ -> }
+        val address = probe.read(true) {
+            sequenceOf(
+                BluetoothAddressProbe.Path("磁盘缓存（曾验证兜底）", BluetoothEvidence.CACHE) { real },
+                BluetoothAddressProbe.Path("Secure", BluetoothEvidence.SECURE) { null },
+                BluetoothAddressProbe.Path("属性", BluetoothEvidence.PROPERTY) { null },
+            )
+        }
+        assertEquals(real, address, "磁盘缓存曾验证地址应在全部活路失败时兜底定案")
+        assertEquals(BluetoothProbeStatus.VERIFIED, probe.snapshot().status)
+        assertEquals(100, probe.snapshot().score)
+        assertEquals(BluetoothTrustTier.T0, probe.snapshot().topTier)
+    }
+
+    @Test
+    fun freshAuthoritativeBeatsStaleDiskCacheOnT0Conflict() {
+        // 回归：磁盘缓存只是「曾验证」的旧值，新鲜权威来源（哪怕只是厂商属性）出现不同地址时必须让位，
+        // 且新值回写缓存（写入侧在 HostBluetoothAddress，此处验证裁决方向）。
+        val probe = BluetoothAddressProbe({ 1_000L }, 60_000L) { _, _ -> }
+        val address = probe.read(true) {
+            sequenceOf(
+                BluetoothAddressProbe.Path("磁盘缓存（曾验证兜底）", BluetoothEvidence.CACHE) { secondGlobal },
+                BluetoothAddressProbe.Path("属性", BluetoothEvidence.PROPERTY) { real },
+            )
+        }
+        assertEquals(real, address, "新鲜权威来源必须战胜磁盘缓存旧值")
+        assertEquals(BluetoothProbeStatus.VERIFIED, probe.snapshot().status)
     }
 
     @Test

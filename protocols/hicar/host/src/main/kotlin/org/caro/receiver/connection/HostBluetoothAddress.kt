@@ -12,6 +12,7 @@ import org.caro.receiver.adb.DeviceAdbReadMain
 import org.caro.receiver.platform.adb.AdbClient
 import org.caro.receiver.core.common.identity.BluetoothAddress
 import org.caro.receiver.platform.bluetooth.BluetoothStatus
+import org.caro.receiver.platform.log.LocalAdbIdentity
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.wifi.LocalAdbRunner
 import java.io.File
@@ -33,6 +34,16 @@ object HostBluetoothAddress {
     private const val MAX_FILE_BYTES = 32 * 1024
     private const val ROUTE_TIMEOUT_MS = 300L
     private const val TOTAL_TIMEOUT_MS = 2_000L
+
+    /** 磁盘缓存的地址有效期：车机蓝牙地址是出厂值基本不变；超期视为不可信重新探测。 */
+    private const val CACHE_TTL_MS = 30L * 24 * 60 * 60 * 1000
+
+    /** 本机 ADB 授权弹窗的最小重复间隔：只在车主主动开始无线连接时发起，点不点允许都不连环弹。 */
+    private const val ADB_ASK_MIN_INTERVAL_MS = 12L * 60 * 60 * 1000
+
+    /** 等车主在车机屏幕上点「允许调试」的窗口：人手操作，给足时间。 */
+    private const val ADB_ASK_TIMEOUT_MS = 30_000
+
     private val routeExecutor = Executors.newCachedThreadPool { r ->
         Thread(r, "CarO-BtRouteProbe").apply { isDaemon = true }
     }
@@ -48,7 +59,12 @@ object HostBluetoothAddress {
 
     private val scheduled = java.util.concurrent.atomic.AtomicBoolean()
 
-    fun read(context: Context): String? {
+    /**
+     * 读取车机蓝牙 MAC。[mayAskLocalAdb] 仅在车主主动开始的无线连接路径传真：全部探测路都拿不到地址时，
+     * 向本机 adbd 发起一次授权请求（车机屏幕弹「允许调试吗」，车主点一次即可），授权后 dumpsys/settings
+     * 等特权路立即给出真实地址。后台复核一律不弹框（开车安全）。
+     */
+    fun read(context: Context, mayAskLocalAdb: Boolean = false): String? {
         val app = context.applicationContext ?: context
         val canConnect = canConnectBluetooth(app)
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
@@ -56,7 +72,7 @@ object HostBluetoothAddress {
             if (!snapshot.isVerified && scheduled.compareAndSet(false, true)) {
                 routeExecutor.execute {
                     try {
-                        probe.read(canConnect) { paths(app, canConnect) }
+                        persistVerified(app) { probe.read(canConnect) { paths(app, canConnect) } }
                     } finally {
                         scheduled.set(false)
                     }
@@ -64,14 +80,104 @@ object HostBluetoothAddress {
             }
             return snapshot.address
         }
-        return probe.read(canConnect) { paths(app, canConnect) }
+        val address = persistVerified(app) { probe.read(canConnect) { paths(app, canConnect) } }
+        if (address != null) return address
+        if (mayAskLocalAdb && askAllowed(app) && ensureLocalAdbApproval(app)) {
+            val retried = persistVerified(app) {
+                probe.refresh(canConnect, "本机ADB授权后复测蓝牙MAC") { paths(app, canConnect) }.address
+            }
+            if (retried != null) return retried
+        }
+        return address
     }
 
-    /** 后台异步复核蓝牙 MAC（蓝牙状态变化或缓存超 5 分钟时调用）；T2 差异绝不推翻已验证缓存。 */
+    /** 后台异步复核蓝牙 MAC（蓝牙状态变化或缓存超 5 分钟时调用）；T2 差异绝不推翻已验证缓存；不弹授权框。 */
     fun refresh(context: Context, reason: String): BluetoothProbeSnapshot {
         val app = context.applicationContext ?: context
         val canConnect = canConnectBluetooth(app)
-        return probe.refresh(canConnect, reason) { paths(app, canConnect) }
+        return probe.refresh(canConnect, reason) { paths(app, canConnect) }.also { persistVerifiedIfAny(app) }
+    }
+
+    /** 探测出已验证地址就落盘，下次冷启动全部活路被锁死时靠它兜底（见 rawPaths 的磁盘缓存路）。 */
+    private inline fun persistVerified(app: Context, probeOnce: () -> String?): String? {
+        val address = probeOnce()
+        persistVerifiedIfAny(app)
+        return address
+    }
+
+    private fun persistVerifiedIfAny(app: Context) {
+        val snapshot = probe.snapshot()
+        if (snapshot.isVerified) writeAddressCache(app, snapshot.address!!)
+    }
+
+    private fun askAllowed(app: Context): Boolean {
+        val prefs = app.getSharedPreferences("caro_bt_probe", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong("adb_ask_at", 0L) < ADB_ASK_MIN_INTERVAL_MS) return false
+        prefs.edit().putLong("adb_ask_at", now).apply()
+        return true
+    }
+
+    /**
+     * 向本机 adbd 请求一次授权：车机屏幕会弹「允许调试吗（CarO）」。返回是否授权成功。
+     * 与 [readAuthorizedAdb] 的区别：等待窗口按人手点框给 30 秒，而不是探测路的 1.2 秒。
+     */
+    private fun ensureLocalAdbApproval(app: Context): Boolean {
+        val keys = LocalAdbRunner.loadExistingKeys(app)
+            ?: runCatching { LocalAdbIdentity.load(app, create = true) }.getOrNull()
+            ?: return false
+        val deadlineExpired = AtomicBoolean(false)
+        return try {
+            Socket().use { socket ->
+                val timer = Timer("CarO-BtAdbAsk", true)
+                try {
+                    timer.schedule(object : TimerTask() {
+                        override fun run() {
+                            deadlineExpired.set(true)
+                            runCatching { socket.close() }
+                        }
+                    }, (ADB_ASK_TIMEOUT_MS + 2_000).toLong())
+                    socket.connect(InetSocketAddress(LocalAdbRunner.LOCALHOST, LocalAdbRunner.PORT), ADB_ASK_TIMEOUT_MS)
+                    socket.soTimeout = ADB_ASK_TIMEOUT_MS
+                    val client = AdbClient(socket.getInputStream().buffered(), socket.getOutputStream(), keys, LocalAdbRunner.KEY_COMMENT)
+                    val access = client.connect(mayAsk = true)
+                    Log.i(TAG, "本机ADB授权请求结果：$access${if (deadlineExpired.get()) "（窗口超时）" else ""}")
+                    access == AdbClient.Access.READY
+                } finally {
+                    timer.cancel()
+                }
+            }
+        } catch (e: IOException) {
+            Log.i(TAG, "本机ADB授权请求失败：${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun cacheFile(app: Context) = File(app.noBackupFilesDir, "bt_address_cache.txt")
+
+    /** 只信 30 天内验证过的记录；格式不对、过期一律当没有。 */
+    private fun readAddressCache(app: Context): String? {
+        val file = cacheFile(app)
+        if (!file.isFile) return null
+        return runCatching {
+            val lines = file.readLines()
+            val address = BluetoothAddressPolicy.normalize(lines.getOrNull(0)) ?: return null
+            val at = lines.getOrNull(1)?.toLongOrNull() ?: return null
+            if (System.currentTimeMillis() - at > CACHE_TTL_MS) return null
+            address
+        }.getOrNull()
+    }
+
+    /** 车机存储写入次数有限：内容没变就不重写。 */
+    private fun writeAddressCache(app: Context, address: String) {
+        val file = cacheFile(app)
+        val existing = if (file.isFile) runCatching { file.readLines().firstOrNull() }.getOrNull() else null
+        if (BluetoothAddressPolicy.normalize(existing) == address) return
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText("$address\n${System.currentTimeMillis()}\n")
+            Log.i(TAG, "蓝牙 MAC 已落盘缓存（下次冷启动兜底）")
+        }
     }
 
     fun snapshot(): BluetoothProbeSnapshot = probe.snapshot()
@@ -106,6 +212,9 @@ object HostBluetoothAddress {
 
     private fun rawPaths(app: Context, canConnect: Boolean) = sequence {
         val adapter = lazy { BluetoothStatus.adapter(app) }
+        // 磁盘缓存兜底路：vivo/BYD10 一类把属性、sysfs、设置表全锁死的系统上，全部活路失败时
+        // 用「曾验证过」的落盘地址顶上（T0 权重，但被任何新鲜权威来源裁决）。
+        yield(BluetoothAddressProbe.Path("磁盘缓存（曾验证兜底）", BluetoothEvidence.CACHE) { readAddressCache(app) })
         val shell = lazy { readAuthorizedAdb(app) }
         fun shellOutput(command: ShellQuery): String? = shell.value[command]?.getOrThrow()
         fun requireConnect() {
