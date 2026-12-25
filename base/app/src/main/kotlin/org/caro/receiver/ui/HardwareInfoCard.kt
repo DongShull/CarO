@@ -58,21 +58,21 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import org.caro.receiver.CaroApp
 import org.caro.receiver.R
-import org.caro.receiver.connection.ConnectionUiState
 import org.caro.receiver.connection.DeviceInfo
 import org.caro.receiver.connection.HostBluetoothAddress
-import org.caro.receiver.connection.Phase
 import org.caro.receiver.connection.WifiBandPolicy
 import org.caro.receiver.diagnostics.SessionLogArchiver
 import org.caro.receiver.platform.bluetooth.BluetoothStatus
+import org.caro.receiver.contract.host.HostConnectionUiState
+import org.caro.receiver.contract.host.HostWiredPhase
+import org.caro.receiver.contract.host.HostWirelessPhase
+import org.caro.receiver.contract.host.HostWirelessUiState
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.media.VideoStats
 import org.caro.receiver.projection.ExtensionUiSnapshot
 import org.caro.receiver.settings.AppSettings
 import org.caro.receiver.startup.RootLogoStatus
 import org.caro.receiver.wifi.SystemHotspotConfig
-import org.caro.receiver.wireless.WirelessPhase
-import org.caro.receiver.wireless.WirelessUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -106,16 +106,16 @@ private data class HostReadings(
 
 @Composable
 internal fun HardwareInfoCard(
-    wired: ConnectionUiState,
-    wireless: WirelessUiState,
+    wired: HostConnectionUiState,
+    wireless: HostWirelessUiState,
     extension: ExtensionUiSnapshot?,
     modifier: Modifier,
 ) {
     val context = LocalContext.current.applicationContext
     val app = context as? CaroApp
     val extensionProjecting = extension?.state?.isProjecting == true
-    val wirelessAttempt = wireless.attempt.takeIf { wireless.phase == WirelessPhase.PROJECTING && !extensionProjecting }
-    val wiredAttempt = wired.attempt.takeIf { wired.phase == Phase.PROJECTING && wirelessAttempt == null && !extensionProjecting }
+    val wirelessAttempt = wireless.attempt.takeIf { wireless.phase == HostWirelessPhase.PROJECTING && !extensionProjecting }
+    val wiredAttempt = wired.attempt.takeIf { wired.phase == HostWiredPhase.PROJECTING && wirelessAttempt == null && !extensionProjecting }
     val session = if (extensionProjecting) -1 to null else wirelessAttempt to wiredAttempt
     val readings by produceState(HostReadings(), context, session) {
         while (true) {

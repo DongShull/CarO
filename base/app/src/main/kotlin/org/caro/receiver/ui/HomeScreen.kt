@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import org.caro.receiver.IdentityLoader
 import org.caro.receiver.R
 import org.caro.receiver.connection.ConnectionUiState
+import org.caro.receiver.hostadapter.toHostConnectionUiState
+import org.caro.receiver.hostadapter.toHostWirelessUiState
 import org.caro.receiver.connection.Phase
 import org.caro.receiver.projection.ExtensionUiSnapshot
 import org.caro.receiver.projection.HiCarProjectionBackend
@@ -199,7 +201,7 @@ internal fun HomeScreen(
                                 .weight(0.94f)
                                 .fillMaxHeight(),
                         ) {
-                            HardwareInfoCard(wiredState, wireless, activeExt, Modifier.weight(1f))
+                            HardwareInfoCard(wiredState.toHostConnectionUiState(), wireless.toHostWirelessUiState(), activeExt, Modifier.weight(1f))
                         }
                     }
                 } else {
@@ -236,7 +238,7 @@ internal fun HomeScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             val infoHeight = if (contentWidth >= 360.dp) 260.dp else 420.dp
-                            HardwareInfoCard(wiredState, wireless, activeExt, Modifier.height(infoHeight))
+                            HardwareInfoCard(wiredState.toHostConnectionUiState(), wireless.toHostWirelessUiState(), activeExt, Modifier.height(infoHeight))
                         }
                     }
                 }
