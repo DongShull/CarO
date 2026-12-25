@@ -240,6 +240,10 @@ class CaroApp : Application() {
         migrateLegacyOpenHcPrefsIfNeeded()
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
+        // 协议 → 车型的中性输出桥：协议手指只调契约，底座按当前车型转发到车型输出。
+        org.caro.receiver.projection.api.ProjectionVehicleBridge.register(
+            org.caro.receiver.vehicle.VehicleProtocolRelay(this),
+        )
         // 底座中转：协议侧的 523 插拔/通话探针状态接到当前车型的通话浮窗屏蔽（车型侧不认识协议）。
         org.caro.receiver.vehicle.VehicleBridge.attach(this)
         refreshVehicleWheelBindings()
@@ -498,6 +502,7 @@ class CaroApp : Application() {
             .onFailure { Log.w(TAG, "身份码车型分类刷新失败：${it.javaClass.simpleName}") }
         refreshVehicleWheelBindings()
         org.caro.receiver.vehicle.VehicleBridge.attach(this)
+        runCatching { projectionRegistryIfCreated?.refreshForVehicleChange() }
     }
 
     private fun refreshVehicleWheelBindings() {

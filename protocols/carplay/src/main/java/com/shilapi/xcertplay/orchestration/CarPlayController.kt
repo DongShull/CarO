@@ -23,6 +23,8 @@ import android.os.SystemClock
 import com.shilapi.xcertplay.BluetoothDiagnosticSnapshot
 import android.provider.Settings
 import org.caro.receiver.platform.log.Log
+import org.caro.receiver.ext.carplay.CarPlayVehicleOutputs
+import org.caro.receiver.projection.api.ProjectionVehicleBridge
 import com.shilapi.xcertplay.airplay.AirPlayListenerIdentity
 import com.shilapi.xcertplay.airplay.AirPlayTcpAccepted
 import com.shilapi.xcertplay.airplay.AirPlayConfig
@@ -36,8 +38,6 @@ import com.shilapi.xcertplay.airplay.AirPlaySessionListener
 import com.shilapi.xcertplay.airplay.PairingStore
 import com.shilapi.xcertplay.airplay.VideoInCar
 import com.shilapi.xcertplay.airplay.VideoPlaybackDelivery
-import com.shilapi.xcertplay.hud.BydBluetoothSuspend
-import com.shilapi.xcertplay.hud.BydNavigationOutputs
 import com.shilapi.xcertplay.iap2.session.Iap2Session
 import com.shilapi.xcertplay.mfi.Iap2MfiAuthenticationClient
 import com.shilapi.xcertplay.mfi.MfiAuthenticationClient
@@ -52,7 +52,7 @@ import com.shilapi.xcertplay.network.ExistingWifiManager
 import com.shilapi.xcertplay.network.HotspotAddressPolicy
 import com.shilapi.xcertplay.network.HotspotAddressRecovery
 import com.shilapi.xcertplay.network.WifiP2pGroupManager
-import com.shilapi.xcertplay.network.WifiScanPause
+import com.shilapi.xcertplay.network.WifiScanPausePolicy
 import com.shilapi.xcertplay.network.WirelessHotspotInfo
 import com.shilapi.xcertplay.network.WirelessHotspotBackend
 import com.shilapi.xcertplay.network.WirelessHotspotManager
@@ -205,9 +205,8 @@ class CarPlayController(
         require(!config.locationReportingEnabled || locationProvider != null) {
             "A location provider is required when location reporting is enabled"
         }
-        WifiScanPause.restoreIfNeeded(context.applicationContext)
-        BydNavigationOutputs.start(context.applicationContext)
-        BydNavigationOutputs.setClusterStreamControl(::applyClusterUi)
+        ProjectionVehicleBridge.sink.restoreWifiScanPauseOnStartup()
+        ProjectionVehicleBridge.sink.onNavigationSessionStarted()
     }
 
     private enum class Phase { IDLE, MFI, WIRELESS, IPHONE, REENUMERATION, DATAPATHS, CONTROL }
@@ -318,7 +317,7 @@ class CarPlayController(
         activeSession?.sendRemoteControlMessage(streamId, message) ?: false
 
     @Volatile private var hotspot: WirelessHotspotManager? = null
-    @Volatile private var wifiScanPause: WifiScanPause? = null
+    @Volatile private var wifiScanPauseRequested = false
     @Volatile private var bonjour: CarPlayBonjour? = null
     private val wirelessResourceLock = Any()
     private val wirelessFailureReported = AtomicBoolean(false)
@@ -417,8 +416,7 @@ class CarPlayController(
             val replacement = activeSession !== session
             if (replacement) {
                 routeGuidanceSession.set(true)
-                BydNavigationOutputs.start(appContext)
-                BydNavigationOutputs.carPlaySessionStarted()
+                ProjectionVehicleBridge.sink.onNavigationSessionStarted()
                 com.shilapi.xcertplay.glance.CarPlayGlance.setConnected(true)
                 // The gear may have changed since /info.
                 if (videoListener != null) {
@@ -431,8 +429,11 @@ class CarPlayController(
             if (btPrefs.getBoolean("bt_suspend_during_carplay", false)) {
                 // close() marks [closed], and a closing session marks itself before onSessionEnded
                 // clears it, ahead of each resume; the pause checks all three under resume's lock.
-                BydBluetoothSuspend.suspend(appContext, this@CarPlayController, btSuspendDelayMs(btPrefs),
-                    log = { debugLog(it) }) {
+                ProjectionVehicleBridge.sink.suspendVehicleBluetooth(
+                    this@CarPlayController,
+                    delayMillis = btSuspendDelayMs(btPrefs),
+                    log = { debugLog(it) },
+                ) {
                     !closed && activeSession === session && !session.isClosed
                 }
             }
@@ -450,8 +451,8 @@ class CarPlayController(
                 activeSession = null
                 finishRouteGuidance()
                 synchronized(albumReplayLock) { initialArtworkReplay = null }
-                BydNavigationOutputs.endNow(preserveTurnOverlay = !closed && config.transport == CarPlayTransport.WIRELESS)
-                BydBluetoothSuspend.resume(appContext, this@CarPlayController) { debugLog(it) }
+                CarPlayVehicleOutputs.onSessionEnded(preserveTurnOverlay = !closed && config.transport == CarPlayTransport.WIRELESS)
+                ProjectionVehicleBridge.sink.resumeVehicleBluetooth(this@CarPlayController) { debugLog(it) }
                 com.shilapi.xcertplay.glance.CarPlayGlance.setConnected(false)
                 videoListener?.onVideoSessionEnded()
                 synchronized(playbackStatus) {
@@ -559,7 +560,7 @@ class CarPlayController(
         connectionDiagnostic("start transport=${config.transport}")
         if (!hasRequiredUsbService()) return
         // Lines from outputs that started with the app, before this log existed, arrive as their current state.
-        com.shilapi.xcertplay.hud.NavigationOutputLog.attach(this) { debugLog(it) }
+        ProjectionVehicleBridge.sink.attachNavigationLog(this) { debugLog(it) }
         if (config.transport == CarPlayTransport.WIRED && wifiStationWatch == null) {
             wifiStationWatch = com.shilapi.xcertplay.network.WifiStationWatch(appContext) { connectionDiagnostic(it) }
                 .also { it.start() }
@@ -819,7 +820,7 @@ class CarPlayController(
         closeSetupStep("TCP watchdog") { firstTcpWatchdog?.terminate() }
         closeSetupStep("wired startup watchdog") { wiredStartWatchdog?.terminate() }
         closeSetupStep("setup keep-alive") { cancelSetupKeepAlive() }
-        closeSetupStep("BYD Bluetooth") { BydBluetoothSuspend.resume(appContext, this) { debugLog(it) } }
+        closeSetupStep("vehicle Bluetooth") { ProjectionVehicleBridge.sink.resumeVehicleBluetooth(this) { debugLog(it) } }
         closeSetupStep("startup timer") { startupTimer.shutdownNow() }
         closeSetupStep("manual hotspot") { (hotspot as? ManualHotspotManager)?.close() }
         val teardownStarted = System.nanoTime()
@@ -830,10 +831,9 @@ class CarPlayController(
             wifiStationWatch = null
         }
         closeSetupStep("route guidance") { finishRouteGuidance() }
-        closeSetupStep("navigation output log") { com.shilapi.xcertplay.hud.NavigationOutputLog.detach(this) }
-        closeSetupStep("BYD navigation") { BydNavigationOutputs.endNow() }
+        closeSetupStep("navigation output log") { ProjectionVehicleBridge.sink.detachNavigationLog(this) }
+        closeSetupStep("vehicle navigation") { CarPlayVehicleOutputs.onSessionEnded() }
         closeSetupStep("CarPlay glance") { com.shilapi.xcertplay.glance.CarPlayGlance.setConnected(false) }
-        closeSetupStep("cluster stream") { BydNavigationOutputs.clearClusterStreamControl(::applyClusterUi) }
         closeSetupStep("USB receivers") { closeReceivers() }
         availabilityPollGeneration.incrementAndGet()
         permissionPollGeneration += 1
@@ -846,8 +846,12 @@ class CarPlayController(
                 try {
                     if (config.transport == CarPlayTransport.WIRELESS) {
                         closeBestEffort("wireless stack") { closeWirelessStack(service) }
-                        closeBestEffort("Wi-Fi scan pause") { wifiScanPause?.close() }
-                        wifiScanPause = null
+                        closeBestEffort("Wi-Fi scan pause") {
+                            if (wifiScanPauseRequested) {
+                                wifiScanPauseRequested = false
+                                ProjectionVehicleBridge.sink.releaseWifiScanPause(this@CarPlayController) { debugLog(it) }
+                            }
+                        }
                     } else {
                         closeBestEffort("CSM") { csm?.close() }
                         csm = null
@@ -968,8 +972,8 @@ class CarPlayController(
         if (!routeGuidanceSession.compareAndSet(true, false)) return
         try {
             debugLog(routeGuidance.finish(
-                com.shilapi.xcertplay.hud.BydOutputSettings.enabled(appContext),
-                com.shilapi.xcertplay.hud.BydOutputSettings.navigationReceivers(appContext),
+                ProjectionVehicleBridge.sink.navigationOutputEnabled(),
+                ProjectionVehicleBridge.sink.navigationReceivers(),
             ))
         } catch (error: RuntimeException) {
             Log.w(IphoneCarPlayConfiguration.TAG, "route guidance summary failed", error)
@@ -991,7 +995,7 @@ class CarPlayController(
     // HUD (SOME/IP) and cluster (AMap broadcast) keep separate state so one failing cannot stall the other.
     private fun onRouteFrame(frame: com.shilapi.xcertplay.iap2.wire.Iap2Frame) {
         routeGuidance.accept(frame.messageId, frame.payload)
-        BydNavigationOutputs.onFrame(frame)
+        CarPlayVehicleOutputs.onFrame(frame)
         com.shilapi.xcertplay.glance.CarPlayGlance.onFrame(frame)
         synchronized(playbackStatus) {
             val previousPlaying = playbackStatus.playing
@@ -1466,7 +1470,7 @@ class CarPlayController(
             BluetoothRadioCheck.blockerForState(
                 adapterPresent = activeAdapter != null,
                 state = activeAdapter?.state,
-                pausedByDiPlay = BydBluetoothSuspend.isSuspendedByUs(appContext),
+                pausedByVehicle = ProjectionVehicleBridge.sink.isVehicleBluetoothSuspended(),
             )?.let { throw BluetoothRadioCheck.failure(it) }
             val hotspotInfo = startWirelessHotspot(generation)
             if (isStaleWirelessRun(generation)) {
@@ -1549,7 +1553,7 @@ class CarPlayController(
 
             val adapter = currentBluetoothAdapter()
                 ?: throw BluetoothRadioCheck.failure(BluetoothRadioCheck.NO_ADAPTER)
-            val bluetoothRecoveryComplete = BydBluetoothSuspend.resumeAndWait(appContext, adapter)
+            val bluetoothRecoveryComplete = ProjectionVehicleBridge.sink.resumeVehicleBluetoothAndWait()
             if (adapter.state == BluetoothAdapter.STATE_TURNING_ON) {
                 awaitBluetoothEnabled(adapter, timeoutMillis = 3_000L)
             }
@@ -2960,25 +2964,26 @@ class CarPlayController(
 
     private fun pauseWifiScans(backend: WirelessHotspotBackend, client: Pair<Boolean, android.net.wifi.SupplicantState?>?) =
         synchronized(wirelessResourceLock) {
-            val clientSearching = client != null && WifiScanPause.clientSearching(client.first, client.second)
-            if (client != null && wifiScanPause == null) {
+            val clientSearching = client != null && WifiScanPausePolicy.clientSearching(client.first, client.second)
+            if (client != null && !wifiScanPauseRequested) {
                 debugLog("Wi-Fi client beside the car hotspot: enabled=${client.first} state=${client.second} " +
                     "searching=$clientSearching")
             }
-            if (closed || !WifiScanPause.eligible(backend, clientSearchingBesideHotspot = clientSearching)) return@synchronized
+            if (closed || !WifiScanPausePolicy.eligible(backend, clientSearchingBesideHotspot = clientSearching)) return@synchronized
             // Settings → Connection lets a driver keep the car's automatic joining, e.g. for the phone's hotspot (#755).
             if (!appContext.getSharedPreferences("xcertplay_airplay", android.content.Context.MODE_PRIVATE)
                     .getBoolean("wifi_direct_scan_pause", true)) {
-                if (wifiScanPause == null) debugLog("Wi-Fi scan pause off in Settings; the car keeps searching and joining networks")
+                if (!wifiScanPauseRequested) debugLog("Wi-Fi scan pause off in Settings; the car keeps searching and joining networks")
                 return@synchronized
             }
-            if (clientSearching && wifiScanPause == null) debugLog("Wi-Fi client is on and searching beside the car hotspot; pausing its search")
-            (wifiScanPause ?: WifiScanPause(appContext, ::debugLog).also { wifiScanPause = it }).pause()
+            if (clientSearching && !wifiScanPauseRequested) debugLog("Wi-Fi client is on and searching beside the car hotspot; pausing its search")
+            wifiScanPauseRequested = true
+            ProjectionVehicleBridge.sink.acquireWifiScanPause(this, ::debugLog)
         }
 
     /**
      * The car's Wi-Fi client (station): whether it is on, and its supplicant state. Most units turn it off
-     * while their hotspot runs; [WifiScanPause.clientSearching] decides from these whether it searches.
+     * while their hotspot runs; [WifiScanPausePolicy.clientSearching] decides from these whether it searches.
      */
     @Suppress("DEPRECATION") // connectionInfo: the supplicant state is not hidden without location access.
     private fun wifiClientState(): Pair<Boolean, android.net.wifi.SupplicantState?>? = try {

@@ -30,6 +30,7 @@ import org.caro.receiver.vehicle.api.VehicleIdentityProvider
 import org.caro.receiver.vehicle.api.VehicleLifecycle
 import org.caro.receiver.vehicle.api.VehicleNetwork
 import org.caro.receiver.vehicle.api.VehicleOutputs
+import org.caro.receiver.vehicle.api.VehicleProtocolOutputs
 import org.caro.receiver.vehicle.api.VehicleProvider
 import org.caro.receiver.vehicle.api.VehicleSetting
 import org.caro.receiver.vehicle.api.VehicleSignals
@@ -116,11 +117,17 @@ class BydVehicle(private val host: VehicleHost) : Vehicle {
 
     private val settings by lazy { BydSettings(context) }
 
+    private val protocolOutputsLazy = lazy { BydProtocolOutputs(context, host) }
+
+    /** 协议输出（HUD/仪表导航、媒体歌名、通话通道、扫描暂停等）由本车型适配提供。 */
+    override val protocolOutputs: VehicleProtocolOutputs get() = protocolOutputsLazy.value
+
     override fun currentSetting(setting: VehicleSetting): Boolean = settings.current(setting)
 
     /** 手动切换离开比亚迪车型时释放已建出的输出控制器与档位探针，避免旧车型后台线程/租约继续运行。 */
     override fun teardown() {
         runCatching { outputsIfCreated?.teardown() }
+        runCatching { if (protocolOutputsLazy.isInitialized()) protocolOutputsLazy.value.teardown() }
         runCatching { if (signalsLazy.isInitialized()) (signalsLazy.value as? BydGearSignals)?.teardown() }
     }
 }

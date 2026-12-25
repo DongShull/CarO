@@ -128,7 +128,7 @@ internal val AirPlayConfig.bufferedAudioOutputEnabled: Boolean
 /**
  * The offer for one session's transport. Calls at the call's own rate apply to wired sessions only: over
  * Wi-Fi the PCM-only call offer made the iPhone keep all CarPlay audio, music and prompts included, on
- * itself, and with the usual offer it opened the music stream at once (docs/BYD_NAVIGATION.md).
+ * itself, and with the usual offer it opened the music stream at once (route guidance notes).
  */
 fun AirPlayConfig.forTransport(wireless: Boolean): AirPlayConfig =
     if (wireless && callAtCallRate) copy(callAtCallRate = false) else this

@@ -5,7 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.text.format.DateFormat
 import org.caro.receiver.platform.log.Log
-import com.shilapi.xcertplay.iap2.wire.Iap2Frame
+import org.caro.receiver.vehicle.api.VehicleNavigationGuidance
+import org.caro.receiver.vehicle.api.VehicleNavigationManeuver
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -46,38 +47,42 @@ internal data class BydClusterFrame(
         private const val ROUNDABOUT_EXIT_CLOCKWISE = 18
         private const val U_TURN_RIGHT = 19
 
-        fun from(maneuver: BydAppleManeuver): BydClusterFrame {
-            val leftHandTraffic = maneuver.drivingSide == 1
-            val distance = maneuver.distanceMeters.coerceAtLeast(0)
-            val type = maneuver.type
-            val road = maneuver.road
-            val remainingMeters = maneuver.remainingMeters?.coerceIn(0, Int.MAX_VALUE.toLong())?.toInt() ?: -1
-            val remainingSeconds = maneuver.remainingSeconds?.coerceIn(0, Int.MAX_VALUE.toLong())?.toInt() ?: -1
-            if (type in 28..46) {
-                val icon = if (leftHandTraffic) ROUNDABOUT_ENTER_CLOCKWISE else ROUNDABOUT_ENTER
-                return BydClusterFrame(icon, type - 27, distance, road, remainingMeters, remainingSeconds)
+        fun from(guidance: VehicleNavigationGuidance): BydClusterFrame {
+            val leftHandTraffic = guidance.leftHandTraffic
+            val distance = guidance.distanceMeters.coerceAtLeast(0)
+            val road = guidance.road
+            val remainingMeters = guidance.remainingMeters?.coerceIn(0, Int.MAX_VALUE.toLong())?.toInt() ?: -1
+            val remainingSeconds = guidance.remainingSeconds?.coerceIn(0, Int.MAX_VALUE.toLong())?.toInt() ?: -1
+            val icon: Int
+            var roundaboutExit = 0
+            when (guidance.maneuver) {
+                VehicleNavigationManeuver.LEFT -> icon = LEFT
+                VehicleNavigationManeuver.RIGHT -> icon = RIGHT
+                VehicleNavigationManeuver.SHARP_LEFT -> icon = SHARP_LEFT
+                VehicleNavigationManeuver.SHARP_RIGHT -> icon = SHARP_RIGHT
+                VehicleNavigationManeuver.SLIGHT_LEFT -> icon = SLIGHT_LEFT
+                VehicleNavigationManeuver.SLIGHT_RIGHT -> icon = SLIGHT_RIGHT
+                VehicleNavigationManeuver.U_TURN_LEFT -> icon = U_TURN_LEFT
+                VehicleNavigationManeuver.U_TURN_RIGHT -> icon = U_TURN_RIGHT
+                VehicleNavigationManeuver.ROUNDABOUT -> {
+                    icon = if (leftHandTraffic) ROUNDABOUT_ENTER_CLOCKWISE else ROUNDABOUT_ENTER
+                    roundaboutExit = guidance.roundaboutExit
+                }
+                VehicleNavigationManeuver.ROUNDABOUT_ENTER ->
+                    icon = if (leftHandTraffic) ROUNDABOUT_ENTER_CLOCKWISE else ROUNDABOUT_ENTER
+                VehicleNavigationManeuver.ROUNDABOUT_EXIT ->
+                    icon = if (leftHandTraffic) ROUNDABOUT_EXIT_CLOCKWISE else ROUNDABOUT_EXIT
+                VehicleNavigationManeuver.DESTINATION -> icon = DESTINATION
+                VehicleNavigationManeuver.STRAIGHT -> icon = STRAIGHT
+                else -> icon = 0
             }
-            val icon = when (type) {
-                1, 20 -> LEFT
-                2, 21 -> RIGHT
-                47 -> SHARP_LEFT
-                48 -> SHARP_RIGHT
-                13, 22, 49, 52 -> SLIGHT_LEFT
-                14, 23, 50, 53 -> SLIGHT_RIGHT
-                4, 18, 19, 26 -> if (leftHandTraffic) U_TURN_RIGHT else U_TURN_LEFT
-                6 -> if (leftHandTraffic) ROUNDABOUT_ENTER_CLOCKWISE else ROUNDABOUT_ENTER
-                7 -> if (leftHandTraffic) ROUNDABOUT_EXIT_CLOCKWISE else ROUNDABOUT_EXIT
-                10, 12, 24, 25, 27 -> DESTINATION
-                3, 5, 8, 9, 11, 51 -> STRAIGHT
-                else -> 0
-            }
-            return BydClusterFrame(icon, 0, distance, road, remainingMeters, remainingSeconds)
+            return BydClusterFrame(icon, roundaboutExit, distance, road, remainingMeters, remainingSeconds)
         }
     }
 }
 
 /**
- * 比亚迪原车仪表盘导航桥接（零 ADB，通过高德标准广播将 CarPlay 路线箭头、距离、路名与剩余时间投射至仪表盘）。
+ * 比亚迪原车仪表盘导航桥接（零 ADB，通过高德标准广播将导航路线箭头、距离、路名与剩余时间投射至仪表盘）。
  */
 internal object BydClusterBridge {
     private const val TAG = "CarO-CarPlay-Cluster"
@@ -115,15 +120,16 @@ internal object BydClusterBridge {
         }
     }
 
-    fun onFrame(frame: Iap2Frame) = synchronized(lock) {
+    fun onGuidance(guidance: VehicleNavigationGuidance?) = synchronized(lock) {
         if (!available) return@synchronized
         if (senderTask == null && scheduler != null) {
             senderTask = scheduler?.scheduleAtFixedRate(::tick, 1, 1, TimeUnit.SECONDS)
         }
-        when (route.accept(frame.messageId, frame.payload)) {
-            BydHudRouteChange.GUIDANCE -> sendCurrentLocked(force = false)
-            BydHudRouteChange.CLEAR -> if (lastSent != null) sendEndLocked()
-            BydHudRouteChange.NONE -> Unit
+        route.update(guidance)
+        if (guidance == null) {
+            if (lastSent != null) sendEndLocked()
+        } else {
+            sendCurrentLocked(force = false)
         }
     }
 
@@ -135,7 +141,7 @@ internal object BydClusterBridge {
     }
 
     private fun tick() = synchronized(lock) {
-        if (lastSent != null && route.currentApple() == null) sendEndLocked()
+        if (lastSent != null && route.currentGuidance() == null) sendEndLocked()
         else if (++ticksSinceSend >= KEEPALIVE_TICKS) sendCurrentLocked(force = true)
     }
 
@@ -144,7 +150,7 @@ internal object BydClusterBridge {
             if (lastSent != null) sendEndLocked()
             return
         }
-        val frame = route.currentApple()?.let(BydClusterFrame::from)
+        val frame = route.currentGuidance()?.let(BydClusterFrame::from)
         if (frame == null) {
             if (lastSent != null) sendEndLocked()
             return

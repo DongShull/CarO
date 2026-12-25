@@ -1,5 +1,7 @@
 package com.shilapi.xcertplay.media
 
+import org.caro.receiver.projection.api.ProjectionVehicleBridge
+
 import android.media.AudioFormat as AndroidAudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -20,7 +22,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicBoolean
 import com.shilapi.xcertplay.network.GeelyHeadUnit
-import com.shilapi.xcertplay.telecom.PhoneAudioRoute
 
 /**
  * Captures one PCM microphone stream and sends it back to the phone as sealed CarPlay RTP.
@@ -52,8 +53,8 @@ internal class MicrophoneUplink(
     /** The pause before each new recorder that [recover] builds; its size is how many it builds per failure. */
     private val rebuildBackoffMillis: List<Long> = REBUILD_BACKOFF_MILLIS,
     private val geelyHeadUnit: () -> Boolean = { GeelyHeadUnit.detected },
-    /** Whether the car's phone audio state handles CarPlay calls; see [PhoneAudioRoute.carPlayCallsUseCarAudio]. */
-    private val carPhoneState: () -> Boolean = { PhoneAudioRoute.carPlayCallsUseCarAudio() },
+    /** Whether the car's phone audio state handles CarPlay calls (via neutral vehicle bridge). */
+    private val carPhoneState: () -> Boolean = { ProjectionVehicleBridge.sink.shouldUseVehiclePhoneAudio() },
     /** The audio mode a call's [MicrophoneCaptureCheck] reads; null when unknown. */
     private val audioMode: () -> Int? = { audioManager?.mode },
     /** The clock of a call's [MicrophoneCaptureCheck], so tests can run a recorder slower than real time. */

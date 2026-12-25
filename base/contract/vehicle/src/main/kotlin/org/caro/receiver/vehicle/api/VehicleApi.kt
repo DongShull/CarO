@@ -284,6 +284,12 @@ interface Vehicle {
     fun currentSetting(setting: VehicleSetting): Boolean? = null
 
     /**
+     * 协议输出适配插槽（导航 HUD/仪表、媒体歌名、通话通道、扫描暂停等）。
+     * `null` 表示当前车型没有这些输出能力，宿主按不支持处理，不伪造成功。
+     */
+    val protocolOutputs: VehicleProtocolOutputs? get() = null
+
+    /**
      * 手动切换车型或退出当前车型时释放适配自己持有的后台资源（控制器、探针、常驻监听等）。
      * 默认不做任何事；实现必须幂等、不得阻塞主线程。
      */

@@ -109,8 +109,6 @@
 
     <!-- 车机系统入口、系统包安装器与文件管理查询声明（安卓 11 起需显式声明）。 -->
     <queries>
-        <package android:name="com.ts.car.someip.service" />
-        <package android:name="com.example.amapservice" />
         <package android:name="com.autonavi.amapauto" />
         <intent>
             <action android:name="android.intent.action.VIEW" />

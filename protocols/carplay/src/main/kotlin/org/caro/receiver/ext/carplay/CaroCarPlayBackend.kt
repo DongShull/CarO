@@ -22,20 +22,16 @@ import com.shilapi.xcertplay.airplay.AirPlaySessionListener
 import com.shilapi.xcertplay.airplay.CarPlayMediaButton
 import com.shilapi.xcertplay.airplay.CarPlayMediaEngine
 import com.shilapi.xcertplay.airplay.forTransport
-import com.shilapi.xcertplay.hud.BydNavigationOutputs
-import com.shilapi.xcertplay.hud.BydOutputSettings
 import com.shilapi.xcertplay.location.AndroidCarPlayLocationProvider
 import com.shilapi.xcertplay.media.AndroidMediaSink
 import com.shilapi.xcertplay.media.AudioChannelMapper
 import com.shilapi.xcertplay.media.MediaAudioBuffer
-import com.shilapi.xcertplay.network.WifiScanPause
 import com.shilapi.xcertplay.orchestration.CarPlayController
 import com.shilapi.xcertplay.orchestration.CarPlayRuntimeConfig
 import com.shilapi.xcertplay.orchestration.CarPlayStatus
 import com.shilapi.xcertplay.orchestration.CarPlayTransport
 import com.shilapi.xcertplay.orchestration.MfiTarget
 import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
-import com.shilapi.xcertplay.telecom.PhoneAudioRoute
 import com.shilapi.xcertplay.transport.Iap2IdentificationConfig
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.projection.api.ProjectionBackend
@@ -43,11 +39,13 @@ import org.caro.receiver.projection.api.ProjectionBackendState
 import org.caro.receiver.projection.api.ProjectionInput
 import org.caro.receiver.projection.api.ProjectionLogProfile
 import org.caro.receiver.projection.api.ProjectionModeOption
+import org.caro.receiver.projection.api.ProjectionCallPhase
 import org.caro.receiver.projection.api.ProjectionPhase
 import org.caro.receiver.projection.api.ProjectionProtocol
 import org.caro.receiver.projection.api.ProjectionSessionOptions
 import org.caro.receiver.projection.api.ProjectionToggleOption
 import org.caro.receiver.projection.api.ProjectionTransport
+import org.caro.receiver.projection.api.ProjectionVehicleBridge
 import org.caro.receiver.projection.api.ProjectionViewState
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -147,8 +145,8 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         emitState(currentState)
     }
 
-    override fun featureToggles(): List<ProjectionToggleOption> {
-        val list = mutableListOf(
+    override fun featureToggles(): List<ProjectionToggleOption> = mutableListOf<ProjectionToggleOption>().apply {
+        add(
             ProjectionToggleOption(
                 id = TOGGLE_SMOOTH_VIDEO,
                 title = "平滑渲染节拍（推荐）",
@@ -157,6 +155,8 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 checked = prefs.smoothVideo,
                 group = ProjectionToggleOption.GROUP_GENERAL,
             ),
+        )
+        add(
             ProjectionToggleOption(
                 id = TOGGLE_AUTO_RECONNECT,
                 title = "无线断线自动重连",
@@ -165,6 +165,8 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 checked = prefs.autoReconnect,
                 group = ProjectionToggleOption.GROUP_GENERAL,
             ),
+        )
+        add(
             ProjectionToggleOption(
                 id = TOGGLE_HEVC,
                 title = "HEVC (H.265) 画面编码",
@@ -173,6 +175,8 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 checked = prefs.hevcEnabled,
                 group = ProjectionToggleOption.GROUP_GENERAL,
             ),
+        )
+        add(
             ProjectionToggleOption(
                 id = TOGGLE_NAV_AUDIO_FOCUS,
                 title = "导航播报压低原车音频",
@@ -181,6 +185,8 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 checked = prefs.navAudioFocus,
                 group = ProjectionToggleOption.GROUP_GENERAL,
             ),
+        )
+        add(
             ProjectionToggleOption(
                 id = TOGGLE_GPS_FORWARDING,
                 title = "车机高精度 GPS 定位转发",
@@ -189,14 +195,20 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 checked = prefs.gpsForwarding,
                 group = ProjectionToggleOption.GROUP_GENERAL,
             ),
-            ProjectionToggleOption(
-                id = TOGGLE_PHONE_AUDIO_ROUTE,
-                title = "车机原厂通话通道（减回声）",
-                summary = "来电时通过系统 Telecom 通话态走车机自带硬件回声消除（Android 8+）",
-                description = "部分车机 CarPlay 通话对方听到回声时开启此项，将通话音频交给车机原厂通话通道处理；若车机不支持会自动安全回退。",
-                checked = BydOutputSettings.phoneAudioRoute(appContext),
-                group = ProjectionToggleOption.GROUP_GENERAL,
-            ),
+        )
+        if (ProjectionVehicleBridge.sink.supportsVehiclePhoneAudio()) {
+            add(
+                ProjectionToggleOption(
+                    id = TOGGLE_PHONE_AUDIO_ROUTE,
+                    title = "车机原厂通话通道（减回声）",
+                    summary = "来电时通过系统 Telecom 通话态走车机自带硬件回声消除（Android 8+）",
+                    description = "部分车机 CarPlay 通话对方听到回声时开启此项，将通话音频交给车机原厂通话通道处理；若车机不支持会自动安全回退。",
+                    checked = ProjectionVehicleBridge.sink.isVehiclePhoneAudioEnabled(),
+                    group = ProjectionToggleOption.GROUP_GENERAL,
+                ),
+            )
+        }
+        add(
             ProjectionToggleOption(
                 id = TOGGLE_AUTO_APPEARANCE,
                 title = "声明自动深浅色外观",
@@ -206,19 +218,6 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 group = ProjectionToggleOption.GROUP_GENERAL,
             ),
         )
-        if (BydOutputSettings.available(appContext)) {
-            list += ProjectionToggleOption(
-                id = TOGGLE_BYD_NAV_OUTPUT,
-                title = "导航投射比亚迪 HUD 与仪表盘",
-                summary = "同步 CarPlay 转向箭头图标、距离与路名（DiLink 4/5 免 ADB）",
-                description = "开启后，使用苹果地图、高德等 CarPlay 导航时自动同步至比亚迪原车仪表与挡风玻璃 HUD（含完整转向图标），实时生效。",
-                checked = BydOutputSettings.enabled(appContext),
-                note = BydOutputSettings.receiverSummary(appContext),
-                noteWarn = false,
-                group = ProjectionToggleOption.GROUP_BYD,
-            )
-        }
-        return list
     }
 
     override fun setFeatureToggle(toggleId: String, enabled: Boolean) {
@@ -245,22 +244,12 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 Log.i(TAG, "CarPlay 车机高精度 GPS 转发设为：${if (enabled) "开" else "关"}")
             }
             TOGGLE_PHONE_AUDIO_ROUTE -> {
-                BydOutputSettings.setPhoneAudioRoute(appContext, enabled)
+                ProjectionVehicleBridge.sink.setVehiclePhoneAudio(enabled)
                 Log.i(TAG, "CarPlay 车机原厂通话通道设为：${if (enabled) "开" else "关"}")
             }
             TOGGLE_AUTO_APPEARANCE -> {
                 prefs.autoAppearance = enabled
                 Log.i(TAG, "CarPlay 自动深浅色外观声明设为：${if (enabled) "开" else "关"}")
-            }
-            TOGGLE_BYD_NAV_OUTPUT -> {
-                BydOutputSettings.setEnabled(appContext, enabled)
-                BydNavigationOutputs.navigationOutputChanged(enabled)
-                Log.i(TAG, "CarPlay 比亚迪 HUD/仪表导航输出设为：${if (enabled) "开" else "关"}")
-            }
-            TOGGLE_BYD_CLUSTER_SONG -> {
-                BydOutputSettings.setClusterSong(appContext, enabled)
-                BydNavigationOutputs.clusterSongChanged(enabled)
-                Log.i(TAG, "CarPlay 比亚迪仪表歌名输出设为：${if (enabled) "开" else "关"}")
             }
         }
         emitState(currentState)
@@ -325,8 +314,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             // 严格与宿主「暂停车机 Wi-Fi 扫描」开关对齐，不再私自通过 ADB 修改车机扫描策略。
             .putBoolean(KEY_WIFI_DIRECT_SCAN_PAUSE, options.wifiScanPauseEnabled)
             .apply()
-        BydOutputSettings.setClusterSong(appContext, options.bydClusterSong)
-        BydNavigationOutputs.clusterSongChanged(options.bydClusterSong)
+        ProjectionVehicleBridge.sink.onVehicleClusterSongOption(options.vehicleClusterSong)
     }
 
     override fun setNightMode(night: Boolean) {
@@ -370,13 +358,13 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
     }
 
     override fun recoverOnAppStart() {
-        runCatching { WifiScanPause.restoreIfNeeded(appContext) }
+        runCatching { ProjectionVehicleBridge.sink.restoreWifiScanPauseOnStartup() }
             .onFailure { Log.w(TAG, "CarPlay 启动恢复 Wi-Fi 扫描暂停状态异常：${it.message}") }
     }
 
     override fun onTaskRemoved() {
-        runCatching { BydNavigationOutputs.endNow() }
-        runCatching { PhoneAudioRoute.carPlayCall(false) }
+        runCatching { CarPlayVehicleOutputs.onSessionEnded() }
+        runCatching { ProjectionVehicleBridge.sink.onCallPhase(ProjectionCallPhase.IDLE) }
     }
 
     override fun addStateListener(listener: (ProjectionBackendState) -> Unit) {
@@ -817,9 +805,9 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                         KeyEvent.KEYCODE_HEADSETHOOK,
                         -> if (isDown) {
                             // 结合 iAP2 实时通话状态：来电振铃时接听，通话中/拨号中则一键挂断。
-                            when (BydNavigationOutputs.currentCallPhase()) {
-                                BydNavigationOutputs.CallPhase.ACTIVE,
-                                BydNavigationOutputs.CallPhase.DIALING,
+                            when (CarPlayVehicleOutputs.currentCallPhase()) {
+                                ProjectionCallPhase.ACTIVE,
+                                ProjectionCallPhase.DIALING,
                                 -> active.endCall()
                                 else -> active.answerCall()
                             }
@@ -1158,8 +1146,6 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         private const val TOGGLE_GPS_FORWARDING = "gps_forwarding"
         private const val TOGGLE_PHONE_AUDIO_ROUTE = "phone_audio_route"
         private const val TOGGLE_AUTO_APPEARANCE = "auto_appearance"
-        private const val TOGGLE_BYD_NAV_OUTPUT = "byd_nav_output"
-        private const val TOGGLE_BYD_CLUSTER_SONG = "byd_cluster_song"
         private const val MAIN_SCREEN_TYPE = 110
         private const val DEFAULT_WIDTH = 1280
         private const val DEFAULT_HEIGHT = 720

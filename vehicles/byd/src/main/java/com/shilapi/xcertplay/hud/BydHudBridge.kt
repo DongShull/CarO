@@ -12,7 +12,7 @@ import android.os.Parcel
 import android.os.SystemClock
 import android.text.format.DateFormat
 import org.caro.receiver.platform.log.Log
-import com.shilapi.xcertplay.iap2.wire.Iap2Frame
+import org.caro.receiver.vehicle.api.VehicleNavigationGuidance
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -102,15 +102,12 @@ internal object BydHudBridge {
         }
     }
 
-    fun onFrame(frame: Iap2Frame) = synchronized(lock) {
+    fun onGuidance(guidance: VehicleNavigationGuidance?) = synchronized(lock) {
         if (senderTask == null && scheduler != null) {
             senderTask = scheduler?.scheduleWithFixedDelay(::tick, BydHudProtocol.REPEAT_MILLIS, BydHudProtocol.REPEAT_MILLIS, TimeUnit.MILLISECONDS)
         }
-        when (route.accept(frame.messageId, frame.payload)) {
-            BydHudRouteChange.GUIDANCE -> sendCurrentLocked()
-            BydHudRouteChange.CLEAR -> clearHudLocked()
-            BydHudRouteChange.NONE -> Unit
-        }
+        route.update(guidance)
+        if (guidance == null) clearHudLocked() else sendCurrentLocked()
     }
 
     fun clear() = synchronized(lock) {

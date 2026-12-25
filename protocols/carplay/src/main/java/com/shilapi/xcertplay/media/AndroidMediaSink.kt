@@ -14,17 +14,16 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import org.caro.receiver.platform.log.Log
+import org.caro.receiver.projection.api.ProjectionVehicleBridge
 import android.view.Surface
 import com.shilapi.xcertplay.airplay.AudioCodecKind
 import com.shilapi.xcertplay.airplay.AudioFormat
 import com.shilapi.xcertplay.airplay.AudioStreamId
 import com.shilapi.xcertplay.airplay.MediaSink
-import com.shilapi.xcertplay.telecom.PhoneAudioRoute
 import com.shilapi.xcertplay.airplay.MicrophoneConfig
 import com.shilapi.xcertplay.airplay.VideoCodec
 import com.shilapi.xcertplay.airplay.toHexString
 import com.shilapi.xcertplay.compat.AudioFocusRequestCompat
-import com.shilapi.xcertplay.hud.BydBluetoothSuspend
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
@@ -634,8 +633,8 @@ class AndroidMediaSink(
      * #1214). The car's phone audio state needs the call mode, so it overrides the driver's choice.
      */
     private fun callPlaysAsMedia(): Boolean =
-        (appContext != null && BydBluetoothSuspend.isSuspendedByUs(appContext)) ||
-            (runCatching(callMediaOutput).getOrDefault(false) && !PhoneAudioRoute.carPlayCallsUseCarAudio())
+        ProjectionVehicleBridge.sink.isVehicleBluetoothSuspended() ||
+            (runCatching(callMediaOutput).getOrDefault(false) && !ProjectionVehicleBridge.sink.shouldUseVehiclePhoneAudio())
 
     private fun enterCommunicationMode(id: AudioStreamId) {
         val manager = audioManager ?: return
@@ -662,7 +661,7 @@ class AndroidMediaSink(
 
     /**
      * A head unit built on a phone chip plays communication audio on an earpiece, which nobody hears in a car: the
-     * Podofo SM4250 in #782 routed a whole call there (`routeType=1`), and the navigation prompts during it. BYD
+     * Podofo SM4250 in #782 routed a whole call there (`routeType=1`), and the navigation prompts during it. Some
      * head units route calls to the loudspeaker (`routeType=2`) and never get here. Once a call's track is routed
      * to the earpiece, the call moves to the loudspeaker as **Calls on the loudspeaker** would, once per call.
      */
@@ -780,7 +779,7 @@ class AndroidMediaSink(
         // A replacement owns a fresh ring: the old worker can still finish a blocking write.
         // The car's phone audio state cancels the echo itself; a second canceller would work against it.
         val echoReference = if (callEchoCancellation && format.audioType == TELEPHONY_AUDIO_TYPE && format.sampleRate > 0 &&
-            !PhoneAudioRoute.carPlayCallsUseCarAudio()) {
+            !ProjectionVehicleBridge.sink.shouldUseVehiclePhoneAudio()) {
             EchoReference(format.sampleRate).also { callEchoReferences[id] = it }
         } else {
             callEchoReferences.remove(id)
@@ -2246,7 +2245,7 @@ private class AudioRenderer(
 
     /**
      * Worker-thread only. The guidance is scaled in [attenuateNavigation] as it is written, not with
-     * AudioTrack.setVolume: on a BYD DiLink 3.0 the track accepted every setVolume and the guidance on
+     * AudioTrack.setVolume: on some DiLink 3.0 head units the track accepted every setVolume and the guidance on
      * stream 14 stayed as loud (#719). Each change is reported once, when it reaches this stream.
      */
     private fun applyNavigationAttenuation() {

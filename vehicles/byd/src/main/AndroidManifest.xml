@@ -5,10 +5,13 @@
     <uses-permission android:name="android.permission.BYDAUTO_BODYWORK_COMMON" />
     <uses-permission android:name="android.permission.BYDAUTO_GEARBOX_COMMON" />
     <uses-permission android:name="android.permission.BYDAUTO_INSTRUMENT_COMMON" />
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
 
     <!-- 比亚迪车机「选择禁止后台启动项」、系统包安装器与自带文件管理查询声明（安卓 11 起需显式声明）。 -->
     <queries>
         <package android:name="com.byd.amapservice" />
+        <package android:name="com.ts.car.someip.service" />
+        <package android:name="com.example.amapservice" />
         <package android:name="com.byd.systemsettings" />
         <provider android:authorities="com.byd.bluetoothprovider" />
         <intent>
@@ -22,6 +25,9 @@
         <package android:name="com.byd.file" />
         <package android:name="com.byd.bluetoothcall" />
         <package android:name="com.byd.carsettings" />
+        <package android:name="com.byd.appmgr" />
+        <package android:name="com.byd.deviceinfo" />
+        <package android:name="com.byd.service" />
         <package android:name="com.byd.mediacenter" />
     </queries>
 
@@ -34,5 +40,14 @@
                 <action android:name="byd.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>
+        <!-- 车机原厂通话音频路由服务（Telecom 自管理通话，仅 Android 8+ 且开启时生效）。 -->
+        <service
+            android:name="com.shilapi.xcertplay.telecom.PhoneAudioConnectionService"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

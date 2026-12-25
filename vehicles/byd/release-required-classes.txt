@@ -1,2 +1,4 @@
 BydCallPopupTool
 BydClusterSongMain
+BydClusterSongTool
+WifiScanPauseMain

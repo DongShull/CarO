@@ -8,3 +8,10 @@
 -keep class org.caro.receiver.byd.BydGearProbeMain {
     public static void main(java.lang.String[]);
 }
+-keep class com.shilapi.xcertplay.hud.BydClusterSongTool {
+    public static void main(java.lang.String[]);
+}
+-keep class com.shilapi.xcertplay.network.WifiScanPauseMain {
+    public static void main(java.lang.String[]);
+}
+-keep class com.shilapi.xcertplay.telecom.PhoneAudioConnectionService { *; }

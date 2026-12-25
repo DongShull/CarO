@@ -1,8 +1,9 @@
 package com.shilapi.xcertplay.hud
 
+import org.caro.receiver.vehicle.api.VehicleNavigationManeuver
 import java.io.ByteArrayOutputStream
 
-/** BYD SOME/IP 挡风玻璃 HUD 协议常量与退避策略。 */
+/** 比亚迪 SOME/IP 挡风玻璃 HUD 协议常量与退避策略。 */
 internal object BydHudProtocol {
     const val SERVICE_TOPIC = 0x000B010A00010000L
     const val NAVIGATION_TOPIC = 0x0004010A00018001L
@@ -13,10 +14,11 @@ internal object BydHudProtocol {
         if (failures <= 0) 0L else (REPEAT_MILLIS shl (failures - 1).coerceAtMost(10)).coerceAtMost(MAX_BIND_RETRY_MILLIS)
 
     fun serviceStarted(code: Int): Boolean = code == 0 || code == 13
+
     fun eventAccepted(code: Int): Boolean = code == 0
 }
 
-/** Apple iAP2 RouteGuidanceManeuverType -> 高德导航动作码与比亚迪原生 HUD 箭头码映射。 */
+/** 中性导航动作 → 高德导航动作码与比亚迪原生 HUD 箭头码映射。 */
 internal object BydManeuverCodes {
     const val NONE = 0
     const val LEFT = 1
@@ -35,29 +37,24 @@ internal object BydManeuverCodes {
     private const val ROUNDABOUT_EXIT_BASE = 24
     private const val ROUNDABOUT_EXIT_BASE_LEFT_HAND = 34
 
-    fun gaode(appleType: Int, drivingSide: Int): Int {
-        val leftHand = drivingSide == 1
-        if (appleType in 28..46) {
-            val exit = appleType - 27
-            return when {
-                exit > 10 -> ROUNDABOUT_ENTER
-                leftHand -> ROUNDABOUT_EXIT_BASE_LEFT_HAND + exit
-                else -> ROUNDABOUT_EXIT_BASE + exit
-            }
-        }
-        return when (appleType) {
-            1, 20 -> LEFT
-            2, 21 -> RIGHT
-            47 -> SHARP_LEFT
-            48 -> SHARP_RIGHT
-            13, 22, 49, 52 -> SLIGHT_LEFT
-            14, 23, 50, 53 -> SLIGHT_RIGHT
-            4, 18, 19, 26 -> if (leftHand) U_TURN_RIGHT else U_TURN_LEFT
-            6 -> ROUNDABOUT_ENTER
-            7 -> ROUNDABOUT_EXIT
-            10, 12, 24, 25, 27 -> DESTINATION
-            3, 5, 8, 9, 11, 51 -> STRAIGHT
-            else -> NONE
+    fun gaode(maneuver: VehicleNavigationManeuver, roundaboutExit: Int = 0, leftHand: Boolean = false): Int = when (maneuver) {
+        VehicleNavigationManeuver.NONE -> NONE
+        VehicleNavigationManeuver.LEFT -> LEFT
+        VehicleNavigationManeuver.RIGHT -> RIGHT
+        VehicleNavigationManeuver.SLIGHT_LEFT -> SLIGHT_LEFT
+        VehicleNavigationManeuver.SLIGHT_RIGHT -> SLIGHT_RIGHT
+        VehicleNavigationManeuver.SHARP_LEFT -> SHARP_LEFT
+        VehicleNavigationManeuver.SHARP_RIGHT -> SHARP_RIGHT
+        VehicleNavigationManeuver.U_TURN_LEFT -> U_TURN_LEFT
+        VehicleNavigationManeuver.U_TURN_RIGHT -> U_TURN_RIGHT
+        VehicleNavigationManeuver.STRAIGHT -> STRAIGHT
+        VehicleNavigationManeuver.ROUNDABOUT_ENTER -> ROUNDABOUT_ENTER
+        VehicleNavigationManeuver.ROUNDABOUT_EXIT -> ROUNDABOUT_EXIT
+        VehicleNavigationManeuver.DESTINATION -> DESTINATION
+        VehicleNavigationManeuver.ROUNDABOUT -> when {
+            roundaboutExit > 10 -> ROUNDABOUT_ENTER
+            leftHand -> ROUNDABOUT_EXIT_BASE_LEFT_HAND + roundaboutExit
+            else -> ROUNDABOUT_EXIT_BASE + roundaboutExit
         }
     }
 

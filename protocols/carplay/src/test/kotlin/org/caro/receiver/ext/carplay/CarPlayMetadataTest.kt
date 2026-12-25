@@ -24,20 +24,25 @@ class CarPlayMetadataTest {
     }
 
     @Test
-    fun bydHudToggleOnlyEligibleWhenCurrentVehicleIsByd() {
-        // 回归：CarPlay 编入且当前车型=generic 时，扩展页不得再显示比亚迪 HUD/仪表开关。
-        assertTrue(com.shilapi.xcertplay.hud.bydHudVehicleEligible("byd"))
-        assertFalse(com.shilapi.xcertplay.hud.bydHudVehicleEligible("generic"))
-        assertFalse(com.shilapi.xcertplay.hud.bydHudVehicleEligible(null))
-        val plugins = org.caro.receiver.platform.vehicleui.VehicleUiPlugins
-        val old = plugins.activeVehicleId()
+    fun neutralVehicleBridgeDefaultsToNoVehicleOutputs() {
+        val previous = org.caro.receiver.projection.api.ProjectionVehicleBridge.sink
         try {
-            plugins.setActiveVehicle("generic")
-            assertFalse(com.shilapi.xcertplay.hud.bydHudVehicleEligible(plugins.activeVehicleId()))
-            plugins.setActiveVehicle("byd")
-            assertTrue(com.shilapi.xcertplay.hud.bydHudVehicleEligible(plugins.activeVehicleId()))
+            org.caro.receiver.projection.api.ProjectionVehicleBridge.reset()
+            val sink = org.caro.receiver.projection.api.ProjectionVehicleBridge.sink
+            assertFalse(sink.supportsVehiclePhoneAudio())
+            assertFalse(sink.isVehiclePhoneAudioEnabled())
+            assertFalse(sink.shouldUseVehiclePhoneAudio())
+            assertFalse(sink.navigationOutputEnabled())
+            assertTrue(sink.navigationReceivers().isEmpty())
+            assertTrue(sink.isVehicleBluetoothSuspended() == false)
+            // 空实现调用不抛异常。
+            sink.onNavigationSessionStarted()
+            sink.onNavigationGuidance(null)
+            sink.onMediaCard(null)
+            sink.onCallPhase(org.caro.receiver.projection.api.ProjectionCallPhase.IDLE)
+            sink.onNavigationSessionEnded()
         } finally {
-            plugins.setActiveVehicle(old)
+            org.caro.receiver.projection.api.ProjectionVehicleBridge.register(previous)
         }
     }
 }

@@ -4,6 +4,7 @@ import org.caro.receiver.CaroApp
 import org.caro.receiver.diagnostics.DiagnosticDecisionLog
 import org.caro.receiver.input.MediaKeys
 import org.caro.receiver.platform.log.Log
+import org.caro.receiver.platform.vehicleui.VehicleUiPlugins
 import org.caro.receiver.projection.api.ProjectionBackend
 import org.caro.receiver.projection.api.ProjectionBackendState
 import org.caro.receiver.projection.api.ProjectionCoordinator
@@ -13,6 +14,7 @@ import org.caro.receiver.projection.api.ProjectionModeOption
 import org.caro.receiver.projection.api.ProjectionProtocol
 import org.caro.receiver.projection.api.ProjectionToggleOption
 import org.caro.receiver.projection.api.ProjectionTransport
+import org.caro.receiver.vehicle.VehicleUi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -146,10 +148,21 @@ internal class ProjectionRegistry(private val app: CaroApp) {
     }
 
     fun setExtensionFeatureToggle(protocolId: String, toggleId: String, enabled: Boolean) {
-        val ext = coordinator.backend(protocolId) ?: return
         DiagnosticDecisionLog.decision("扩展协议功能开关变更：protocol=$protocolId，toggle=$toggleId，enabled=$enabled")
-        runCatching { ext.setFeatureToggle(toggleId, enabled) }
-            .onFailure { Log.w(TAG, "切换扩展协议 $protocolId 功能开关 $toggleId 异常：${it.message}") }
+        val plugin = VehicleUiPlugins.activePlugin()
+        val handled = plugin != null && runCatching {
+            plugin.handleExtensionToggle(protocolId, toggleId, enabled, VehicleUi.host(app))
+        }.onFailure { Log.w(TAG, "车型扩展开关 $toggleId 处理异常：${it.message}") }.getOrDefault(false)
+        if (!handled) {
+            val ext = coordinator.backend(protocolId) ?: return
+            runCatching { ext.setFeatureToggle(toggleId, enabled) }
+                .onFailure { Log.w(TAG, "切换扩展协议 $protocolId 功能开关 $toggleId 异常：${it.message}") }
+        }
+        refreshSnapshots()
+    }
+
+    /** 手动切换车型后立即刷新扩展设置页里由车型插件贡献的开关。 */
+    fun refreshForVehicleChange() {
         refreshSnapshots()
     }
 
@@ -194,9 +207,15 @@ internal class ProjectionRegistry(private val app: CaroApp) {
     }
 
     private fun refreshSnapshots() {
+        val plugin = VehicleUiPlugins.activePlugin()
+        val host by lazy { VehicleUi.host(app) }
         val list = coordinator.extensionProtocols().mapNotNull { proto ->
             val ext = coordinator.backend(proto.id) ?: return@mapNotNull null
             syncExtensionMediaKeys(proto, ext)
+            val backendToggles = runCatching { ext.featureToggles() }.getOrDefault(emptyList())
+            val vehicleToggles = plugin?.let { p ->
+                runCatching { p.extensionToggles(proto.id, host) }.getOrDefault(emptyList())
+            }.orEmpty()
             ExtensionUiSnapshot(
                 protocol = proto,
                 enabled = ext.enabled,
@@ -205,7 +224,7 @@ internal class ProjectionRegistry(private val app: CaroApp) {
                 selectedModeId = ext.selectedModeId,
                 state = ext.state,
                 modes = ext.availableModes(),
-                toggles = runCatching { ext.featureToggles() }.getOrDefault(emptyList()),
+                toggles = backendToggles + vehicleToggles,
             )
         }
         _extensions.value = list

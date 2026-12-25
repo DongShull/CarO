@@ -71,8 +71,10 @@ internal fun selectHotspotInterface(snapshot: HotspotNetworkSnapshot, log: (Stri
             "defaultConflict=${owned && (upstream || snapshot.defaultInterface == iface.name)} up=${iface.up}")
         if (reason != "platform_ap" && reason != "wireless_non_upstream") null
         else (if (owned) 100 else 0) to HotspotSelection(iface.name, iface.index, address!!)
-    }.sortedWith(compareByDescending<Pair<Int, HotspotSelection>> { it.first }.thenBy { it.second.name })
-        .firstOrNull()?.second
+    }.sortedWith(Comparator<Pair<Int, HotspotSelection>> { a, b ->
+        val score = b.first.compareTo(a.first)
+        if (score != 0) score else a.second.name.compareTo(b.second.name)
+    }).firstOrNull()?.second
 }
 
 internal class ManualHotspotReadiness(

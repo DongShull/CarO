@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.caro.receiver.platform.log.Log
+import org.caro.receiver.projection.api.ProjectionToggleOption
 import org.caro.receiver.platform.media.WheelAction
 import org.caro.receiver.platform.media.WheelKey
 import org.caro.receiver.platform.media.WheelKeyConfigSnapshot
@@ -55,6 +56,8 @@ import org.caro.receiver.ui.RowHeader
 import org.caro.receiver.ui.RowNote
 import org.caro.receiver.ui.SettingsGroup
 import org.caro.receiver.ui.SwitchRow
+import com.shilapi.xcertplay.hud.BydNavigationOutputs
+import com.shilapi.xcertplay.hud.BydOutputSettings
 import org.caro.receiver.vehicle.byd.R as BydR
 import org.caro.receiver.vehicle.api.SystemEntry
 
@@ -165,6 +168,49 @@ class BydVehicleUiPlugin : VehicleUiPlugin {
             title = host.context.getString(BydR.string.extensions_byd_group_title),
             summary = host.context.getString(BydR.string.extensions_byd_group_summary),
         )
+
+    override fun extensionToggles(protocolId: String, host: VehicleUiHost): List<ProjectionToggleOption> {
+        if (protocolId != "carplay") return emptyList()
+        val app = host.context.applicationContext
+        if (!BydOutputSettings.available(app)) return emptyList()
+        return listOf(
+            ProjectionToggleOption(
+                id = TOGGLE_BYD_NAV_OUTPUT,
+                title = "导航投射比亚迪 HUD 与仪表盘",
+                summary = "同步 CarPlay 转向箭头图标、距离与路名（DiLink 4/5 免 ADB）",
+                description = "开启后，使用苹果地图、高德等 CarPlay 导航时自动同步至比亚迪原车仪表与挡风玻璃 HUD（含完整转向图标），实时生效。",
+                checked = BydOutputSettings.enabled(app),
+                note = BydOutputSettings.receiverSummary(app),
+                noteWarn = false,
+                group = ProjectionToggleOption.GROUP_VEHICLE,
+            ),
+        )
+    }
+
+    override fun handleExtensionToggle(
+        protocolId: String,
+        toggleId: String,
+        enabled: Boolean,
+        host: VehicleUiHost,
+    ): Boolean {
+        if (protocolId != "carplay") return false
+        val app = host.context.applicationContext
+        return when (toggleId) {
+            TOGGLE_BYD_NAV_OUTPUT -> {
+                BydOutputSettings.setEnabled(app, enabled)
+                BydNavigationOutputs.navigationOutputChanged(enabled)
+                Log.i("CarO-CarPlay", "CarPlay 比亚迪 HUD/仪表导航输出设为：${if (enabled) "开" else "关"}")
+                true
+            }
+            "byd_cluster_song" -> {
+                BydOutputSettings.setClusterSong(app, enabled)
+                BydNavigationOutputs.clusterSongChanged(enabled)
+                Log.i("CarO-CarPlay", "CarPlay 比亚迪仪表歌名输出设为：${if (enabled) "开" else "关"}")
+                true
+            }
+            else -> false
+        }
+    }
 
     override fun hasDiagnosticsCapabilities(host: VehicleUiHost): Boolean = true
 
@@ -312,4 +358,9 @@ class BydVehicleUiPlugin : VehicleUiPlugin {
         }
         if (!opened) Toast.makeText(context, context.getString(org.caro.receiver.platform.R.string.settings_boot_no_settings_page), Toast.LENGTH_LONG).show()
     }
+
+    private companion object {
+        const val TOGGLE_BYD_NAV_OUTPUT = "byd_nav_output"
+    }
+
 }

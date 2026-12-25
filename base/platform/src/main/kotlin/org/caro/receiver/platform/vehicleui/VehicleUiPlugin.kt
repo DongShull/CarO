@@ -3,6 +3,7 @@ package org.caro.receiver.platform.vehicleui
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import org.caro.receiver.projection.api.ProjectionToggleOption
 import org.caro.receiver.vehicle.api.Vehicle
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.media.WheelKeyPreset
@@ -102,6 +103,20 @@ interface VehicleUiPlugin {
 
     /** 协议扩展的车型联动开关分组标题/摘要；返回 null 时底座使用中性文案。 */
     fun extensionToggleGroup(host: VehicleUiHost): VehicleExtensionToggleGroup? = null
+
+    /** 车型为某个扩展协议贡献的附加开关（例如车型专属 HUD / 仪表 / 通话通道开关）；无能力时返回空列表。 */
+    fun extensionToggles(protocolId: String, host: VehicleUiHost): List<ProjectionToggleOption> = emptyList()
+
+    /**
+     * 处理车型贡献的扩展开关（含未显示但由底座同步的联动键，如仪表歌名键）。
+     * 返回 true 表示该车型已接管此开关；返回 false 时由协议后端自行处理。
+     */
+    fun handleExtensionToggle(
+        protocolId: String,
+        toggleId: String,
+        enabled: Boolean,
+        host: VehicleUiHost,
+    ): Boolean = false
 
     /** 诊断页是否有该车型专属的能力检测入口。 */
     fun hasDiagnosticsCapabilities(host: VehicleUiHost): Boolean = false

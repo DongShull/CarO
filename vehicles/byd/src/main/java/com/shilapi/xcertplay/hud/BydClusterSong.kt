@@ -2,15 +2,11 @@ package com.shilapi.xcertplay.hud
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.os.SystemClock
 import android.util.Base64
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.vehicleui.VehicleMetricLog
-import com.shilapi.xcertplay.adb.AdbKeys
-import com.shilapi.xcertplay.adb.LocalAdb
-import com.shilapi.xcertplay.compat.Base64Compat
-import com.shilapi.xcertplay.iap2.body.Iap2BodyReader
-import com.shilapi.xcertplay.iap2.wire.Iap2Frame
+import org.caro.receiver.vehicle.api.VehicleAdbChannel
+import org.caro.receiver.vehicle.api.VehicleMediaMetadata
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.Executors
 
@@ -23,21 +19,21 @@ internal class ClusterSongState {
     private var playing = false
     private var last: ClusterSong? = null
 
-    fun accept(frame: Iap2Frame): ClusterSong? {
-        if (frame.messageId != NOW_PLAYING_UPDATE) return null
-        val body = runCatching { Iap2BodyReader.of(frame) }.getOrNull() ?: return null
-        runCatching { body.optionalGroup(ITEM) }.getOrNull()?.let { item ->
-            val nextTitle = runCatching { item.optionalString(TITLE) }.getOrNull()
+    fun accept(card: VehicleMediaMetadata?): ClusterSong? {
+        if (card == null) {
+            title = null
+            artist = null
+            playing = false
+        } else {
+            val nextTitle = card.title
             if (nextTitle != null) {
                 title = nextTitle
                 if (nextTitle.isBlank()) artist = null
             }
             if (nextTitle?.isBlank() != true) {
-                runCatching { item.optionalString(ARTIST) }.getOrNull()?.let { artist = it }
+                card.artist?.let { artist = it }
             }
-        }
-        runCatching { body.optionalGroup(PLAYBACK)?.optionalU8(STATUS) }.getOrNull()?.let { status ->
-            playing = status == STATUS_PLAYING || status == STATUS_SEEK_FORWARD || status == STATUS_SEEK_BACKWARD
+            playing = card.playing
         }
         val next = text(title, artist)?.let { ClusterSong(it, playing) }
         if (next == last) return null
@@ -55,15 +51,6 @@ internal class ClusterSongState {
     }
 
     companion object {
-        const val NOW_PLAYING_UPDATE = 0x5001
-        private const val ITEM = 0
-        private const val TITLE = 1
-        private const val ARTIST = 12
-        private const val PLAYBACK = 1
-        private const val STATUS = 0
-        private const val STATUS_PLAYING = 1
-        private const val STATUS_SEEK_FORWARD = 3
-        private const val STATUS_SEEK_BACKWARD = 4
         const val MAX_TEXT_BYTES = 255
 
         fun text(title: String?, artist: String?): String? {
@@ -89,7 +76,8 @@ internal object BydClusterSong {
     private const val STATE_PAUSED = 2
     private const val STATE_STOPPED = 3
 
-    private val shell = BydAdbShell(TAG)
+    @Volatile
+    private var shell: BydAdbShell? = null
     private val writer = Executors.newSingleThreadExecutor { Thread(it, "caro-cluster-song").apply { isDaemon = true } }
     private val state = ClusterSongState()
 
@@ -99,15 +87,16 @@ internal object BydClusterSong {
     private var shown: ClusterSong? = null
     private var firstLogged = false
 
-    fun attach(appContext: Context) {
+    fun attach(appContext: Context, adb: VehicleAdbChannel) {
         context = appContext.applicationContext
+        if (shell == null) shell = BydAdbShell(TAG, adb)
     }
 
-    fun onFrame(frame: Iap2Frame) {
+    fun onMetadata(card: VehicleMediaMetadata?) {
         val app = context ?: return
         synchronized(state) {
             val previous = state.current()
-            state.accept(frame)
+            state.accept(card)
             val song = state.current()
             if (song == previous) return
             Log.i(TAG, "CarPlay 元数据变化 enabled=${BydOutputSettings.clusterSong(app)} 有曲目=${song != null}")
@@ -117,7 +106,7 @@ internal object BydClusterSong {
     }
 
     fun settingChanged(enabled: Boolean) {
-        if (enabled) shell.resetBackoff()
+        shell?.resetBackoff()
         val app = context ?: return
         synchronized(state) {
             val song = state.current().takeIf { enabled }
@@ -131,6 +120,13 @@ internal object BydClusterSong {
             state.clear()
             stopLocked(app)
         }
+    }
+
+    fun teardown() {
+        val app = context
+        if (app != null) synchronized(state) { state.clear(); stopLocked(app) }
+        shell?.close()
+        shell = null
     }
 
     private fun showLocked(app: Context, song: ClusterSong) {
@@ -163,8 +159,8 @@ internal object BydClusterSong {
 
     private fun run(app: Context, args: String, clearing: Boolean = false): Boolean {
         val apk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
-        val output = shell.run(app, "CLASSPATH=$apk app_process /system/bin ${BydClusterSongTool::class.java.name} $args")
-            ?: return false.also { VehicleMetricLog.record(app, "仪表", "CarPlay ADB ${shell.lastAccess} 无返回 clear=$clearing") }
+        val output = shell?.run(app, "CLASSPATH=$apk app_process /system/bin ${BydClusterSongTool::class.java.name} $args")
+            ?: return false.also { VehicleMetricLog.record(app, "仪表", "CarPlay ADB ${shell?.lastAccess} 无返回 clear=$clearing") }
         return ClusterSongWriteResult.accepted(output, clearing).also {
             val codes = output.lines().filter { line -> line.matches(Regex("(source|state|text)=-?[0-9]+|write=ERR [A-Za-z0-9_.]+(Exception|Error)")) }
             VehicleMetricLog.record(app, "仪表", "CarPlay clear=$clearing 返回码=$codes 符合预期=$it")
@@ -246,7 +242,7 @@ object BydClusterSongTool {
         }
         args.getOrNull(1)?.takeIf { it != "-" }?.let { println("state=${setState.invoke(device, DEVICE, stateCmd, it.toInt())}") }
         args.getOrNull(2)?.takeIf { it != "-" }?.let { encoded ->
-            val rawText = String(Base64Compat.decode(encoded), Charsets.UTF_8)
+            val rawText = String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)
             var end = minOf(rawText.length, MAX_MCU_TEXT_BYTES / 2)
             while (end > 0 && rawText.substring(0, end).toByteArray(Charsets.UTF_16LE).size > MAX_MCU_TEXT_BYTES) {
                 end--
@@ -255,47 +251,5 @@ object BydClusterSongTool {
             val text = rawText.substring(0, end).toByteArray(Charsets.UTF_16LE)
             println("text=${setInfo.invoke(device, DEVICE, textCmd, text)}")
         }
-    }
-}
-
-internal class BydAdbShell(private val tag: String) {
-    private var adb: LocalAdb? = null
-    private var retryAtMillis = 0L
-    private var unavailableLogged = false
-
-    @Volatile
-    var lastAccess: LocalAdb.Access? = null
-        private set
-
-    @Synchronized
-    fun resetBackoff() { retryAtMillis = 0L }
-
-    @Synchronized
-    fun run(context: Context, command: String, readTimeoutMillis: Int? = null): String? {
-        val now = SystemClock.elapsedRealtime()
-        if (now < retryAtMillis) return null
-        val client = adb ?: LocalAdb(AdbKeys.load(context)).also { adb = it }
-        val access = client.connect(mayAsk = false)
-        lastAccess = access
-        if (access != LocalAdb.Access.READY) {
-            retryAtMillis = now + RETRY_MILLIS
-            if (!unavailableLogged) {
-                unavailableLogged = true
-                Log.w(tag, "本机网络 ADB 暂不可用：$access")
-            }
-            return null
-        }
-        unavailableLogged = false
-        return if (readTimeoutMillis == null) client.shell(command) else client.shell(command, readTimeoutMillis)
-    }
-
-    @Synchronized
-    fun close() {
-        adb?.close()
-        adb = null
-    }
-
-    private companion object {
-        const val RETRY_MILLIS = 30_000L
     }
 }

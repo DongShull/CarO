@@ -1,11 +1,10 @@
 package com.shilapi.xcertplay.network
 
 import android.content.Context
-import android.net.wifi.SupplicantState
 import android.os.Build
 import org.caro.receiver.platform.log.Log
-import com.shilapi.xcertplay.adb.LocalAdb
 import com.shilapi.xcertplay.hud.BydAdbShell
+import org.caro.receiver.wifi.LocalAdbChannel
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -16,7 +15,7 @@ import java.util.concurrent.TimeUnit
  * during a car hotspot session on units that keep their Wi-Fi client searching beside the hotspot.
  *
  * Wi-Fi Direct needs the car's Wi-Fi client switched on. While that client is not joined to a
- * network, BYD firmware searches every band every 10 s (seen on DiLink 3, 4 and 5). The single radio
+ * network, some head-unit firmware searches every band every 10 s. The single radio
  * leaves the CarPlay channel for each search, and the iPhone's audio packets sent meanwhile are lost,
  * so music and voice stutter on a 10 s rhythm. The built-in car hotspot usually runs with the client off
  * and is not affected; where the client stays on beside the hotspot, it is paused there too (see
@@ -61,28 +60,6 @@ internal class WifiScanPause(
         /** app_process start-up on a slow head unit plus the helper's own deadline. */
         internal const val HELPER_TIMEOUT_MS = 15_000
 
-        /**
-         * [clientSearchingBesideHotspot]: the car's Wi-Fi client is on and joined to no network while the
-         * car hotspot runs, so it keeps searching and leaves the hotspot's channel for each search.
-         */
-        fun eligible(backend: WirelessHotspotBackend, sdk: Int = Build.VERSION.SDK_INT,
-            clientSearchingBesideHotspot: Boolean = false): Boolean =
-            (backend == WirelessHotspotBackend.WIFI_P2P ||
-                (clientSearchingBesideHotspot && backend == WirelessHotspotBackend.MANUAL_HOTSPOT)) &&
-                sdk >= Build.VERSION_CODES.N_MR1
-
-        /**
-         * Whether the car's Wi-Fi client is on and joined to no network, so it keeps searching. The
-         * supplicant state is read because Android 10+ hides the network ID (as -1) from an app that
-         * cannot read scan results. Joined or joining (COMPLETED, associating, handshake) is left alone,
-         * and so is any state not listed here.
-         */
-        fun clientSearching(wifiEnabled: Boolean, state: SupplicantState?): Boolean =
-            wifiEnabled && state in SEARCHING_STATES
-
-        private val SEARCHING_STATES = setOf(SupplicantState.DISCONNECTED, SupplicantState.SCANNING,
-            SupplicantState.INACTIVE)
-
         fun restoreIfNeeded(context: Context) = ProcessWifiScanPause.recover(context.applicationContext)
 
         fun command(apk: String, enabled: Boolean): String {
@@ -101,12 +78,12 @@ internal class WifiScanPause(
         }
 
         /** Why the helper did not answer, from what the adb connection reported. */
-        fun unanswered(access: LocalAdb.Access?): WifiScanSwitchResult = when (access) {
-            LocalAdb.Access.NOT_APPROVED -> WifiScanSwitchResult.ADB_NOT_APPROVED
-            LocalAdb.Access.UNREACHABLE -> WifiScanSwitchResult.ADB_OFF
-            LocalAdb.Access.UNSUPPORTED -> WifiScanSwitchResult.ADB_PAIRING_ONLY
+        fun unanswered(access: BydAdbShell.Access?): WifiScanSwitchResult = when (access) {
+            BydAdbShell.Access.NOT_APPROVED -> WifiScanSwitchResult.ADB_NOT_APPROVED
+            BydAdbShell.Access.UNREACHABLE -> WifiScanSwitchResult.ADB_OFF
+            BydAdbShell.Access.UNSUPPORTED -> WifiScanSwitchResult.ADB_PAIRING_ONLY
             // Connected, so the helper may have run before the link failed.
-            LocalAdb.Access.READY, null -> WifiScanSwitchResult.UNKNOWN
+            BydAdbShell.Access.READY, null -> WifiScanSwitchResult.UNKNOWN
         }
     }
 }
@@ -123,7 +100,7 @@ private object ProcessWifiScanPause : WifiScanPauseControl {
     private val worker: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor {
         Thread(it, WifiScanPause.TAG).apply { isDaemon = true }
     }
-    private val adb = BydAdbShell(WifiScanPause.TAG)
+    private var adb: BydAdbShell? = null
     private var session: WifiScanPauseSession? = null
     private var retry: ScheduledFuture<*>? = null
 
@@ -156,7 +133,8 @@ private object ProcessWifiScanPause : WifiScanPauseControl {
             } else {
                 retry?.cancel(false)
                 retry = null
-                adb.close()
+                adb?.close()
+                adb = null
             }
         }
     }
@@ -169,15 +147,16 @@ private object ProcessWifiScanPause : WifiScanPauseControl {
             if (pending) edit.putBoolean(JOURNAL, true) else edit.remove(JOURNAL)
             edit.commit()
         }
+        val shell = adb ?: BydAdbShell(WifiScanPause.TAG, LocalAdbChannel.shared(app)).also { adb = it }
         return WifiScanPauseSession(
-            setEnabled = { enabled -> switch(app, enabled) },
+            setEnabled = { enabled -> switch(app, shell, enabled) },
             loadJournal = { journal.pending },
             saveJournal = journal::save,
         ).also { session = it }
     }
 
-    private fun switch(app: Context, enabled: Boolean): WifiScanSwitchResult {
-        val output = adb.run(app, WifiScanPause.command(app.packageCodePath, enabled), WifiScanPause.HELPER_TIMEOUT_MS)
-        return if (output == null) WifiScanPause.unanswered(adb.lastAccess) else WifiScanPause.parse(output)
+    private fun switch(app: Context, shell: BydAdbShell, enabled: Boolean): WifiScanSwitchResult {
+        val output = shell.run(app, WifiScanPause.command(app.packageCodePath, enabled), WifiScanPause.HELPER_TIMEOUT_MS)
+        return if (output == null) WifiScanPause.unanswered(shell.lastAccess) else WifiScanPause.parse(output)
     }
 }
