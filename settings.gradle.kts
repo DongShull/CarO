@@ -24,8 +24,19 @@ dependencyResolutionManagement {
 
 rootProject.name = "CarO"
 
+// 协议宿主插槽：-Pcaro.protocols（默认 hicar）；空时彻底不编入任何 HiCar 模块，底座走无协议 fallback 薄壳。
+val enabledProtocolNames: List<String> = (
+    providers.gradleProperty("caro.protocols").orNull
+        ?: providers.environmentVariable("CARO_PROTOCOLS").orNull
+        ?: "hicar"
+    )
+    ?.split(',')
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.distinct()
+    .orEmpty()
+
 // 协议核心：纯 Kotlin/JVM，不依赖安卓，可在电脑上直接跑测试。按协议分层拆模块。
-include(":protocols:hicar:common")
 // 多协议投屏扩展契约层：纯 JVM，零 HiCar 依赖；外部扩展模块只依赖本模块与 :platform，支持随时切割。
 include(":base:contract:projection-api")
 // 宿主 UI/服务入口契约层：Compose 入口与服务事件接口，底座只摆位置、不认协议。
@@ -63,25 +74,17 @@ for (vehicleName in enabledVehicleNames) {
     }
     include(":vehicles:$vehicleName")
 }
-include(":protocols:hicar:nearby")
-include(":protocols:hicar:auth")
-include(":protocols:hicar:dmsdp")
-include(":protocols:hicar:hisight")
-// 会话编排：把上面几层串成一次完整连接，并提供基于 java.net 的阻塞 I/O 执行器（纯 JVM）。
-include(":protocols:hicar:session")
-// HiCar 安卓适配层（融合桌面/镜像/能力注册表等），org.caro.receiver.hicar 包落点。
-include(":protocols:hicar:android")
-// 协议宿主插槽：-Pcaro.protocols（默认 hicar）；空时彻底不编入任何协议宿主模块，底座走无协议薄壳。
-val enabledProtocolNames: List<String> = (
-    providers.gradleProperty("caro.protocols").orNull
-        ?: providers.environmentVariable("CARO_PROTOCOLS").orNull
-        ?: "hicar"
-    )
-    ?.split(',')
-    ?.map { it.trim() }
-    ?.filter { it.isNotEmpty() }
-    ?.distinct()
-    .orEmpty()
+if (enabledProtocolNames.contains("hicar")) {
+    include(":protocols:hicar:common")
+    include(":protocols:hicar:nearby")
+    include(":protocols:hicar:auth")
+    include(":protocols:hicar:dmsdp")
+    include(":protocols:hicar:hisight")
+    // 会话编排：把上面几层串成一次完整连接，并提供基于 java.net 的阻塞 I/O 执行器（纯 JVM）。
+    include(":protocols:hicar:session")
+    // HiCar 安卓适配层（融合桌面/镜像/能力注册表等），org.caro.receiver.hicar 包落点。
+    include(":protocols:hicar:android")
+}
 if (enabledProtocolNames.contains("hicar")) {
     include(":protocols:hicar:host")
 }
