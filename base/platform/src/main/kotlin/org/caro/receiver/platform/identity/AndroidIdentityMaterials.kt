@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaDrm
 import android.os.Build
 import android.provider.Settings
+import org.caro.receiver.platform.log.Log
 import java.io.File
 import java.util.UUID
 
@@ -22,6 +23,9 @@ data class ResolvedIdentityMaterials(
 )
 
 object AndroidIdentityMaterials {
+    /** 身份码日志 tag：底座 DeviceIdentity 与本对象共用同一个值，按 tag 捞身份码日志时不会被拆散。 */
+    const val LOG_TAG = "CarO-Identity"
+
     private const val FALLBACK_FILE_DIR = "identity"
     private const val FALLBACK_FILE_NAME = "fallback-id.txt"
     private const val FALLBACK_PREFS = "caro-device-identity"
@@ -90,6 +94,7 @@ object AndroidIdentityMaterials {
     /**
      * 随机降级 ID 双份存储：SharedPreferences + noBackupFiles 文件。
      * 任一份有效就沿用并补齐另一份；两份都缺才首次生成随机 UUID。
+     * 本函数不抛异常：存储读写失败都静默处理；只有「首次生成却一份都没存下」会记一条警告（见函数体）。
      */
     fun ensureFallbackId(context: Context): String {
         val app = context.applicationContext ?: context
@@ -102,14 +107,17 @@ object AndroidIdentityMaterials {
         val fromFile = runCatching { file?.takeIf { it.isFile }?.readText()?.trim() }.getOrNull()
             ?.takeIf { FALLBACK_PATTERN.matches(it) }
         val chosen = fromFile ?: fromPrefs ?: UUID.randomUUID().toString()
-        if (fromPrefs != chosen) {
-            runCatching { prefs?.edit()?.putString(FALLBACK_PREF_KEY, chosen)?.commit() }
-        }
-        if (fromFile != chosen) {
+        val prefsWritten = fromPrefs == chosen ||
+            runCatching { prefs?.edit()?.putString(FALLBACK_PREF_KEY, chosen)?.commit() == true }.getOrDefault(false)
+        val fileWritten = fromFile == chosen ||
             runCatching {
                 file.parentFile?.mkdirs()
                 file.writeText(chosen)
-            }
+            }.isSuccess
+        // 两份存储原本一份都没有、这次又一份都没写进去（磁盘满、存储只读）：返回的是刚现生成的随机 ID，
+        // 下次启动会变成另一个。这种情况不抛异常，所以必须留一条日志（不记值），否则每次启动 ID 都变却查不到原因。
+        if (fromFile == null && fromPrefs == null && !(prefsWritten && fileWritten)) {
+            Log.w(LOG_TAG, "随机降级 ID 首次生成但两份存储都没有写入成功：本次的降级身份不保证跨启动一致")
         }
         return chosen
     }
