@@ -71,8 +71,20 @@ include(":protocols:hicar:hisight")
 include(":protocols:hicar:session")
 // HiCar 安卓适配层（融合桌面/镜像/能力注册表等），org.caro.receiver.hicar 包落点。
 include(":protocols:hicar:android")
-// HiCar 宿主模块：承接原 base/app 内 HiCar 专属状态机/控制器/UI，经 ServiceLoader 装配。
-include(":protocols:hicar:host")
+// 协议宿主插槽：-Pcaro.protocols（默认 hicar）；空时彻底不编入任何协议宿主模块，底座走无协议薄壳。
+val enabledProtocolNames: List<String> = (
+    providers.gradleProperty("caro.protocols").orNull
+        ?: providers.environmentVariable("CARO_PROTOCOLS").orNull
+        ?: "hicar"
+    )
+    ?.split(',')
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.distinct()
+    .orEmpty()
+if (enabledProtocolNames.contains("hicar")) {
+    include(":protocols:hicar:host")
+}
 
 // 安卓适配层（USB、网络、解码、蓝牙、WiFi）。
 include(":base:platform")

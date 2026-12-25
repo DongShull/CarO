@@ -121,6 +121,17 @@ val defaultVehicleNames: List<String> = rootProject.file("vehicles").listFiles()
 val enabledVehicles: List<String> =
     (if (requestedVehicleNames.isEmpty()) defaultVehicleNames else requestedVehicleNames).filter { it != "generic" }
 
+val enabledProtocolNames: List<String> = (
+    providers.gradleProperty("caro.protocols").orNull
+        ?: providers.environmentVariable("CARO_PROTOCOLS").orNull
+        ?: "hicar"
+    )
+    ?.split(',')
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.distinct()
+    .orEmpty()
+
 val diagnosticsToken: String = (
     providers.gradleProperty("caro.reportToken").orNull
         ?: providers.environmentVariable("CARO_REPORT_TOKEN").orNull
@@ -223,6 +234,9 @@ android {
                 res.srcDir("src/creditsEnabled/res")
             } else {
                 kotlin.srcDir("src/creditsDisabled/kotlin")
+            }
+            if (!enabledProtocolNames.contains("hicar")) {
+                kotlin.srcDir("src/fallback/kotlin")
             }
         }
     }
@@ -340,8 +354,10 @@ dependencies {
     implementation(project(":base:contract:vehicle"))
     implementation(project(":vehicles:generic"))
     // 会话编排：把四个协议层串成一次有线连接，执行器用 java.net，安卓上直接用。
-    implementation(project(":protocols:hicar:host"))
     implementation(project(":base:platform"))
+    if (enabledProtocolNames.contains("hicar")) {
+        runtimeOnly(project(":protocols:hicar:host"))
+    }
     for (extName in enabledExtensions) {
         implementation(project(":protocols:$extName"))
     }

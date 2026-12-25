@@ -13,7 +13,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.caro.receiver.protocolhost.ProjectionDrivingMode
 
 class FusionDesktopControllerTest {
 
