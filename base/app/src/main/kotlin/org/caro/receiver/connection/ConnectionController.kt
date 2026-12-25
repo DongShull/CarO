@@ -13,7 +13,7 @@ import org.caro.receiver.IdentityLoader
 import org.caro.receiver.audio.AudioOutput
 import org.caro.receiver.audio.MicInput
 import org.caro.receiver.audio.MicPermission
-import org.caro.receiver.protocolhost.DrivingReporter
+import org.caro.receiver.platform.vehicleui.DrivingReporter
 import org.caro.receiver.vehicle.VehicleBridge
 import org.caro.receiver.connection.stack.UsbSocketRunner
 import org.caro.receiver.core.auth.AuthFailure

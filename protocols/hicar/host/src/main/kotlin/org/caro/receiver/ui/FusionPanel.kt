@@ -1,5 +1,7 @@
 package org.caro.receiver.ui
 
+import org.caro.receiver.platform.vehicleui.ProjectionDrivingMode
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
@@ -88,7 +90,6 @@ import org.caro.receiver.protocolhost.isPhoneDataRequest
 import org.caro.receiver.protocolhost.FusionNavRelayState
 import org.caro.receiver.protocolhost.FusionPresentation
 import org.caro.receiver.protocolhost.FusionSceneItem
-import org.caro.receiver.protocolhost.ProjectionDrivingMode
 import org.caro.receiver.platform.log.Log
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers

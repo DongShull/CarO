@@ -24,7 +24,7 @@ import org.caro.receiver.R
 import org.caro.receiver.audio.AudioOutput
 import org.caro.receiver.audio.MicInput
 import org.caro.receiver.audio.MicPermission
-import org.caro.receiver.protocolhost.DrivingReporter
+import org.caro.receiver.platform.vehicleui.DrivingReporter
 import org.caro.receiver.vehicle.VehicleBridge
 import org.caro.receiver.connection.BluetoothAddressPolicy
 import org.caro.receiver.connection.BluetoothSource

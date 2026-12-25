@@ -1,5 +1,7 @@
 package org.caro.receiver.protocolhost
 
+import org.caro.receiver.platform.vehicleui.ProjectionDrivingMode
+
 import org.caro.receiver.vehicle.api.Gear
 import kotlin.test.Test
 import kotlin.test.assertEquals

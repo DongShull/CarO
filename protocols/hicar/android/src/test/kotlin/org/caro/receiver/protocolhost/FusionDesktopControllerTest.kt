@@ -1,5 +1,7 @@
 package org.caro.receiver.protocolhost
 
+import org.caro.receiver.platform.vehicleui.ProjectionDrivingMode
+
 import org.caro.receiver.core.common.Base64
 import org.caro.receiver.core.dmsdp.FusionAppSocketProbe
 import org.caro.receiver.core.session.DesktopMode

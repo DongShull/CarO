@@ -13,4 +13,5 @@ object HostRuntimeCallbacks {
     @Volatile var removeCapabilityPlugListener: (((Int, Boolean) -> Unit) -> Unit)? = null
     @Volatile var isCapabilityPlugged: ((Int) -> Boolean)? = null
     @Volatile var isVirtualModemProbe: (() -> Boolean)? = null
+    @Volatile var updateCapability: ((Int, String, String, String?, String?, String?, String?, String?, String?) -> Unit)? = null
 }

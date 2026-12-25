@@ -257,6 +257,21 @@ class CaroApp : Application() {
         org.caro.receiver.platform.host.HostRuntimeCallbacks.isVirtualModemProbe = {
             org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.modemProbe == org.caro.receiver.core.dmsdp.ModemProbe.VIRTUAL
         }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.updateCapability = { type, state, evidence, missingSignal, impact, stepRaw, stepTranslated, stepSend, stepAck ->
+            runCatching {
+                org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
+                    type = type,
+                    state = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.valueOf(state),
+                    evidence = evidence,
+                    missingSignal = missingSignal,
+                    impact = impact,
+                    stepRaw = stepRaw,
+                    stepTranslated = stepTranslated,
+                    stepSend = stepSend,
+                    stepAck = stepAck,
+                )
+            }
+        }
         val onCreateStart = SystemClock.elapsedRealtime()
         org.caro.receiver.update.AppUpdater.restoreChannel(this)
         org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.init(this)
