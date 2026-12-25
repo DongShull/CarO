@@ -69,7 +69,7 @@ enum class AutoHold {
 }
 
 /**
- * 「蓝牙连上自动连接」现在能不能起作用（纯逻辑，JVM 单元测试覆盖；接线见 [WirelessController]）。
+ * 「蓝牙连上自动连接」现在能不能起作用（纯逻辑，JVM 单元测试覆盖；接线见 宿主无线控制器实现）。
  * 按优先级取第一个不满足的条件；都满足返回 [AutoHold.READY]。
  */
 internal object ReconnectPolicy {
@@ -123,7 +123,7 @@ internal object ReconnectPolicy {
 }
 
 /**
- * 车机主动回连什么时候拨、拨谁（纯逻辑，JVM 单元测试覆盖；接线见 [WirelessController]）。只在一个线程上调用。
+ * 车机主动回连什么时候拨、拨谁（纯逻辑，JVM 单元测试覆盖；接线见 宿主无线控制器实现）。只在一个线程上调用。
  *
  * 分「问」和「记」两步：[onBluetoothConnected]、[onUiShown] 只回答拨不拨；真的开始拨了（连接建出来了）才调 [commitDial] 记下。
  * 没拨成（前置条件不过、有线在进行、界面没出来……）不占名额，条件补上以后还会拨。

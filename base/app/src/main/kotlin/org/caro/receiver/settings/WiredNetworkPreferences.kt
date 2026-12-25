@@ -8,7 +8,7 @@ import androidx.core.content.edit
  *
  * 两条路的区别（USB 层完全一样，都是 [org.caro.receiver.platform.usb.NcmUsbLink]）：
  * - **TUN**：要 VPN 授权，手机和车机之间的 IP 包走内核转发，开销小、吞吐高。
- * - **用户态协议栈**：不要任何授权，TCP/IP 由应用自己跑（[org.caro.receiver.connection.stack.UsbSocketRunner]），
+ * - **用户态协议栈**：不要任何授权，TCP/IP 由应用自己跑（用户态协议栈执行器），
  *   但纯 Kotlin 实现，吞吐和 CPU 占用都不如内核转发。
  */
 enum class WiredNetworkMode(val storageValue: String) {
