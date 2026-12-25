@@ -334,15 +334,12 @@ if (!includeUpdater) {
 }
 
 dependencies {
-    implementation(project(":protocols:hicar:common"))
     implementation(project(":base:contract:projection-api"))
     implementation(project(":base:contract:host-ui"))
     // 车型插槽契约（纯 JVM）：底座只经它认车型，不直接引用任何车型模块的类。
     implementation(project(":base:contract:vehicle"))
     implementation(project(":vehicles:generic"))
     // 会话编排：把四个协议层串成一次有线连接，执行器用 java.net，安卓上直接用。
-    implementation(project(":protocols:hicar:session"))
-    implementation(project(":protocols:hicar:android"))
     implementation(project(":protocols:hicar:host"))
     implementation(project(":base:platform"))
     for (extName in enabledExtensions) {
