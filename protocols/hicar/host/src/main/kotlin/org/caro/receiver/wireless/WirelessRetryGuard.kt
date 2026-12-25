@@ -10,7 +10,7 @@ import org.caro.receiver.diagnostics.RetryCounter
  * 统一管理「自动回连」「认证失败」「热点开启」「蓝牙拨号」四组 [RetryCounter]，
  * 防止任意场景陷入无限重试，并在认证失败达上限时明确停掉自动回连并引导重新扫码。
  */
-internal class WirelessRetryGuard(
+class WirelessRetryGuard(
     private val log: (String) -> Unit,
     authMaxRetries: Int = DEFAULT_AUTH_MAX_RETRIES,
     hotspotMaxRetries: Int = DEFAULT_HOTSPOT_MAX_RETRIES,

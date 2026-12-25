@@ -9,7 +9,7 @@ package org.caro.receiver.diagnostics
  * - 连续失败达到 `maxRetries + 1` 次或收到 `retryable = false` 时进入 [exhausted] 状态，阻止无限重试；
  * - [onSuccess] 或 [reset] 清零失败计数并解除耗尽/退避状态。
  */
-internal class RetryCounter(
+class RetryCounter(
     val name: String,
     val maxRetries: Int,
     val baseDelayMillis: Long = 0L,

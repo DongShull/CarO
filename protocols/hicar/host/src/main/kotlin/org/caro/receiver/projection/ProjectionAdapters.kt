@@ -9,7 +9,7 @@ import org.caro.receiver.projection.api.ProjectionViewState
 import org.caro.receiver.wireless.WirelessPhase
 
 /** HiCar 输入类型与多协议通用输入之间的无损转换。 */
-internal fun HiSightInput.toProjectionInput(): ProjectionInput = when (this) {
+fun HiSightInput.toProjectionInput(): ProjectionInput = when (this) {
     is HiSightInput.Touch -> ProjectionInput.Touch(
         action = when (action) {
             HiSightInput.Touch.Action.DOWN -> ProjectionInput.Touch.Action.DOWN
@@ -31,7 +31,7 @@ internal fun HiSightInput.toProjectionInput(): ProjectionInput = when (this) {
     is HiSightInput.Text -> ProjectionInput.Text(text)
 }
 
-internal fun ProjectionInput.toHiSightInput(): HiSightInput = when (this) {
+fun ProjectionInput.toHiSightInput(): HiSightInput = when (this) {
     is ProjectionInput.Touch -> HiSightInput.Touch(
         action = when (action) {
             ProjectionInput.Touch.Action.DOWN -> HiSightInput.Touch.Action.DOWN
@@ -53,7 +53,7 @@ internal fun ProjectionInput.toHiSightInput(): HiSightInput = when (this) {
     is ProjectionInput.Text -> HiSightInput.Text(text)
 }
 
-internal fun ConnectionUiState.toProjectionViewState(fullScreen: Boolean = true): ProjectionViewState =
+fun ConnectionUiState.toProjectionViewState(fullScreen: Boolean = true): ProjectionViewState =
     ProjectionViewState(
         videoWidth = videoWidth,
         videoHeight = videoHeight,
@@ -62,7 +62,7 @@ internal fun ConnectionUiState.toProjectionViewState(fullScreen: Boolean = true)
         fullScreen = fullScreen,
     )
 
-internal fun Phase.toProjectionPhase(): ProjectionPhase = when (this) {
+fun Phase.toProjectionPhase(): ProjectionPhase = when (this) {
     Phase.IDLE -> ProjectionPhase.IDLE
     Phase.PREPARING -> ProjectionPhase.PREPARING
     Phase.WAITING_FOR_PHONE,
@@ -77,7 +77,7 @@ internal fun Phase.toProjectionPhase(): ProjectionPhase = when (this) {
     Phase.STOPPING -> ProjectionPhase.STOPPING
 }
 
-internal fun WirelessPhase.toProjectionPhase(): ProjectionPhase = when (this) {
+fun WirelessPhase.toProjectionPhase(): ProjectionPhase = when (this) {
     WirelessPhase.IDLE -> ProjectionPhase.IDLE
     WirelessPhase.PREPARING -> ProjectionPhase.PREPARING
     WirelessPhase.WAITING_FOR_SCAN -> ProjectionPhase.WAITING

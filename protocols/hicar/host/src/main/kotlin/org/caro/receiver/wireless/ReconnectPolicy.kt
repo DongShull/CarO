@@ -72,7 +72,7 @@ enum class AutoHold {
  * 「蓝牙连上自动连接」现在能不能起作用（纯逻辑，JVM 单元测试覆盖；接线见 宿主无线控制器实现）。
  * 按优先级取第一个不满足的条件；都满足返回 [AutoHold.READY]。
  */
-internal object ReconnectPolicy {
+object ReconnectPolicy {
 
     /** 判断时的条件快照。 */
     class Conditions(
@@ -136,7 +136,7 @@ internal object ReconnectPolicy {
  * - 同一台手机两次拨号至少隔 [cooldownMillis]：车机拨号本身会让手机蓝牙「连上」，系统会再报一次连上，
  *   比亚迪的广播还要排队几秒，可能在这次拨号失败之后才到，不挡就会接着再拨。冷却里收到的「连上」不算新的一次蓝牙连接。
  */
-internal class ReconnectTriggers(
+class ReconnectTriggers(
     private val cooldownMillis: Long = DEFAULT_COOLDOWN_MILLIS,
     private val fastRetryMinMillis: Long = DEFAULT_FAST_RETRY_MIN_MILLIS,
 ) {
