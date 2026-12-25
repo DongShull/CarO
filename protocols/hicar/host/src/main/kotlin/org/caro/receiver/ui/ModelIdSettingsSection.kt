@@ -32,7 +32,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import org.caro.receiver.IdentityLoader
-import org.caro.receiver.R
+import org.caro.receiver.protocol.hicar.host.R
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.settings.AppSettings
 import org.caro.receiver.settings.ModelIdPolicy
@@ -46,7 +46,7 @@ import org.caro.receiver.settings.ModelIdPolicy
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ModelIdSettingsSection(settings: AppSettings) {
+fun ModelIdSettingsSection(settings: AppSettings) {
     val context = LocalContext.current
     val defaultModelId = remember(context) {
         when (val loaded = IdentityLoader.load(context)) {

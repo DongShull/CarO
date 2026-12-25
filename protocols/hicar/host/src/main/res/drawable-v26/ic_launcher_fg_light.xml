@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.76"
+        android:scaleY="0.76">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M334,167 A116,116 0 1,0 334,345"
+            android:strokeLineCap="round"
+            android:strokeWidth="36">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="350"
+                    android:endY="372"
+                    android:startX="140"
+                    android:startY="140"
+                    android:type="linear">
+                    <item android:color="#FFFFFFFF" android:offset="0.0" />
+                    <item android:color="#FFE0E7FF" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M299,208 A64,64 0 1,0 299,304"
+            android:strokeAlpha="0.88"
+            android:strokeLineCap="round"
+            android:strokeWidth="26">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="320"
+                    android:endY="320"
+                    android:startX="192"
+                    android:startY="192"
+                    android:type="linear">
+                    <item android:color="#FFFFFFFF" android:offset="0.0" />
+                    <item android:color="#FFE0E7FF" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M256,234 A22,22 0 1,0 256,278 A22,22 0 1,0 256,234 Z" />
+    </group>
+</vector>

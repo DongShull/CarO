@@ -1,0 +1,4 @@
+<resources>
+    <color name="caro_launch_background">#EFF1F6</color>
+    <drawable name="caro_launch_symbol">@drawable/ic_launcher_symbol</drawable>
+</resources>

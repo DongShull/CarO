@@ -6,16 +6,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import org.caro.receiver.R
+import org.caro.receiver.protocol.hicar.host.R
 import org.caro.receiver.audio.MicPermission
 import org.caro.receiver.core.dmsdp.audio.AudioCodec
 import org.caro.receiver.settings.*
 import kotlin.reflect.KMutableProperty0
 
-internal fun requestRecording(enabled: Boolean, granted: Boolean) = enabled && !granted
+fun requestRecording(enabled: Boolean, granted: Boolean) = enabled && !granted
 
 @Composable
-internal fun MicSetting(prefs: AudioPreferences) {
+fun MicSetting(prefs: AudioPreferences) {
     val context = LocalContext.current
     var enabled by remember { mutableStateOf(prefs.micEnabled) }
     var granted by remember { mutableStateOf(MicPermission.granted(context)) }
@@ -44,7 +44,7 @@ private fun DebugSwitch(title: Int, hint: Int, pref: KMutableProperty0<Boolean>)
 }
 
 @Composable
-internal fun AudioOptions(prefs: AudioPreferences) {
+fun AudioOptions(prefs: AudioPreferences) {
     var aac by remember { mutableStateOf(prefs.codec == AudioCodec.AAC) }
     ChoiceRow(stringResource(R.string.settings_audio_codec), listOf("PCM", "AAC"), if (aac) 1 else 0) {
         aac = it == 1
@@ -56,7 +56,7 @@ internal fun AudioOptions(prefs: AudioPreferences) {
 }
 
 @Composable
-internal fun FramePacingSetting() {
+fun FramePacingSetting() {
     val context = LocalContext.current
     val prefs = remember { VideoPreferences(context) }
     DebugSwitch(R.string.settings_video_frame_pacing, R.string.settings_video_frame_pacing_hint, prefs::framePacing)
@@ -65,7 +65,7 @@ internal fun FramePacingSetting() {
 }
 
 @Composable
-internal fun BeaconOptions() {
+fun BeaconOptions() {
     val context = LocalContext.current
     val prefs = remember { WirelessPreferences(context) }
     DebugSwitch(R.string.settings_wireless_gatt, R.string.settings_wireless_gatt_hint, prefs::gattServer)
