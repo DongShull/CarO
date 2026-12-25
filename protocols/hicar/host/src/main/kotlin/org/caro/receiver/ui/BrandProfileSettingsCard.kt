@@ -49,7 +49,7 @@ import org.caro.receiver.settings.BrandProfileStore
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun BrandProfileEditor(
+fun BrandProfileEditor(
     entryPoint: String,
     compact: Boolean = LocalCompact.current,
 ) {

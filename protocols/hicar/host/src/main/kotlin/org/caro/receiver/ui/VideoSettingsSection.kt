@@ -8,7 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import org.caro.receiver.R
+import org.caro.receiver.protocol.hicar.host.R
 import org.caro.receiver.connection.DisplayPlan
 import org.caro.receiver.connection.ScreenSpec
 import org.caro.receiver.core.session.DesktopMode
@@ -20,7 +20,7 @@ import org.caro.receiver.settings.AppSettings
  * 新的画面设置做成一行（[ChoiceRow] / [SwitchRow]）放进这一组。
  */
 @Composable
-internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
+fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
     var fps by remember { mutableIntStateOf(settings.fps) }
     val fpsLabel = if (fps == 0) stringResource(R.string.settings_choice_auto) else stringResource(R.string.settings_fps_fixed, fps)
 
@@ -116,7 +116,7 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
 
 /** 帧率：自动（按屏幕刷新率）或固定几档。 */
 @Composable
-internal fun FpsSetting(screen: ScreenSpec, fps: Int, onChange: (Int) -> Unit) {
+fun FpsSetting(screen: ScreenSpec, fps: Int, onChange: (Int) -> Unit) {
     val values = listOf(0) + DisplayPlan.FPS_CHOICES
     ChoiceRow(
         title = stringResource(R.string.settings_fps),
@@ -134,7 +134,7 @@ internal fun FpsSetting(screen: ScreenSpec, fps: Int, onChange: (Int) -> Unit) {
 
 /** 界面大小：声明给手机的 DPI 按百分比缩小，大屏车机上手机界面显得太大时用。下次连接生效。 */
 @Composable
-internal fun UiScaleSetting(settings: AppSettings) {
+fun UiScaleSetting(settings: AppSettings) {
     var percent by remember { mutableIntStateOf(settings.uiScalePercent) }
     val values = DisplayPlan.UI_SCALE_CHOICES
     ChoiceRow(
@@ -155,7 +155,7 @@ internal fun UiScaleSetting(settings: AppSettings) {
 
 /** 「全屏显示」开关：关掉后保留底部导航栏，画面让出它的位置。改动在下次连接时生效。 */
 @Composable
-internal fun FullScreenSetting(settings: AppSettings) {
+fun FullScreenSetting(settings: AppSettings) {
     var on by remember { mutableStateOf(settings.fullScreen) }
     SwitchRow(
         title = stringResource(R.string.settings_full_screen),

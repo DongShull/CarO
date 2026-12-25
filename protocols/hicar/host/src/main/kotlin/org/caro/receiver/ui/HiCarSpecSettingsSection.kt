@@ -145,7 +145,7 @@ private fun buildSections(
  * - 点按条目平滑展开：实时 5 步链路时间轴、简洁说明、502 高级车标入口，以及二级折叠的协议字段详情。
  */
 @Composable
-internal fun HiCarSpecSettingsSection(settings: AppSettings) {
+fun HiCarSpecSettingsSection(settings: AppSettings) {
     val entries by ProtocolCapabilityRegistry.entries.collectAsState()
     val compact = LocalCompact.current
     val redact by AppSettings.observeRedactLogs(LocalContext.current).collectAsState()

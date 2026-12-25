@@ -3,11 +3,10 @@ package org.caro.receiver.ui
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
-import org.caro.receiver.MainActivity
 import org.caro.receiver.platform.log.Log
 
 /** The package manager retains the selected alias across reboots and updates. */
-internal object LauncherIconController {
+object LauncherIconController {
     enum class Icon(val alias: String, val label: String) {
         LIGHT("LauncherLight", "炫彩蓝"),
         DARK("LauncherDark", "深邃蓝"),
@@ -16,7 +15,7 @@ internal object LauncherIconController {
     }
 
     private fun Icon.component(context: Context) =
-        ComponentName(context.packageName, MainActivity::class.java.name.substringBeforeLast('.') + "." + alias)
+        ComponentName(context.packageName, "org.caro.receiver." + alias)
 
     private fun Icon.enabled(context: Context) = when (context.packageManager.getComponentEnabledSetting(component(context))) {
         PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> this == Icon.LIGHT

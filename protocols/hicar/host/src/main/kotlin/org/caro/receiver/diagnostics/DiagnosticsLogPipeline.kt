@@ -11,7 +11,7 @@ import java.util.Locale
  *    解析为易读中文；无法精准解析的底层英文行保留原文，不丢失任何关键信息；
  * 3. **可切换关键信息脱敏**：支持一键开启/关闭脱敏（MAC、IP、Wi-Fi SSID/密码、公钥/序列号/Token、经纬度、手机号）。
  */
-internal object DiagnosticsLogPipeline {
+object DiagnosticsLogPipeline {
     const val CHANNEL_ALL = "all"
     const val CHANNEL_APP = "app"
     const val BADGE_APP = "App"
@@ -614,7 +614,7 @@ internal object DiagnosticsLogPipeline {
         val message: String,
     )
 
-    internal fun audioSystemNoise(line: String): Boolean {
+    fun audioSystemNoise(line: String): Boolean {
         if ("AudioSystem" !in line) return false
         val parts = splitThreadtime(line) ?: return false
         return parts.tag == "AudioSystem" && parts.level in "VDI"
