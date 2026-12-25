@@ -28,6 +28,8 @@ rootProject.name = "CarO"
 include(":protocols:hicar:common")
 // 多协议投屏扩展契约层：纯 JVM，零 HiCar 依赖；外部扩展模块只依赖本模块与 :platform，支持随时切割。
 include(":base:contract:projection-api")
+// 宿主 UI/服务入口契约层：Compose 入口与服务事件接口，底座只摆位置、不认协议。
+include(":base:contract:host-ui")
 // 车型插槽契约：纯 JVM，零安卓依赖、零协议依赖；通用底座与 vehicles/<车型> 之间唯一的编译期接口。
 include(":base:contract:vehicle")
 // 原生安卓兜底车型（无车型适配命中时使用）；真实车型适配放在 vehicles/<车型>。
