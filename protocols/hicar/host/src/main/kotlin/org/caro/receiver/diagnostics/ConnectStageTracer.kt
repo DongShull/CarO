@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicLong
  * - 首帧到达（`first_frame`）或异常结束时汇总分段明细，保证各段之和与总耗时可核对；
  * - 断开清理（`teardown_*`）独立计时，与连接阶段互不混淆。
  */
-internal class ConnectStageTracer(
+class ConnectStageTracer(
     val connectId: String,
     val transport: String,
     private val nowMs: () -> Long = SystemClock::elapsedRealtime,

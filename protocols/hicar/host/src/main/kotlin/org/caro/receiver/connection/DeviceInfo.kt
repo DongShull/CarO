@@ -8,7 +8,7 @@ import android.view.Display
 import org.caro.receiver.platform.media.DisplayRefreshRate
 
 /** 从系统读车机的蓝牙地址属性和屏幕参数。 */
-internal object DeviceInfo {
+object DeviceInfo {
 
     /** 各调用入口共用同一份探测和进程缓存。可能涉及文件或本机 ADB，须在后台调用。 */
     fun systemBluetoothAddress(context: Context): String? = HostBluetoothAddress.read(context)

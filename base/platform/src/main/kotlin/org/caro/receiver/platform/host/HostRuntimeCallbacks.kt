@@ -14,4 +14,5 @@ object HostRuntimeCallbacks {
     @Volatile var isCapabilityPlugged: ((Int) -> Boolean)? = null
     @Volatile var isVirtualModemProbe: (() -> Boolean)? = null
     @Volatile var updateCapability: ((Int, String, String, String?, String?, String?, String?, String?, String?) -> Unit)? = null
+    @Volatile var currentVehicle: ((android.content.Context) -> org.caro.receiver.vehicle.api.Vehicle)? = null
 }

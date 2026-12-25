@@ -257,6 +257,9 @@ class CaroApp : Application() {
         org.caro.receiver.platform.host.HostRuntimeCallbacks.isVirtualModemProbe = {
             org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.modemProbe == org.caro.receiver.core.dmsdp.ModemProbe.VIRTUAL
         }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.currentVehicle = { ctx ->
+            org.caro.receiver.vehicle.VehicleRuntime.current(ctx)
+        }
         org.caro.receiver.platform.host.HostRuntimeCallbacks.updateCapability = { type, state, evidence, missingSignal, impact, stepRaw, stepTranslated, stepSend, stepAck ->
             runCatching {
                 org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(

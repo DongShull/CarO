@@ -13,7 +13,7 @@ import java.util.ArrayDeque
  * - 所有按键 [ProjectionInput.Key] 与文本 [ProjectionInput.Text]；
  * - 触点数量或触点 ID 集合发生变化的 [ProjectionInput.Touch.Action.MOVE]（多指按压增减的边界事件）。
  */
-internal class TouchInputCoalescer {
+class TouchInputCoalescer {
     private val pending = ArrayDeque<ProjectionInput>()
     private var scheduled = false
 

@@ -1,6 +1,7 @@
 package org.caro.receiver.vehicle
 
 import android.content.Context
+import org.caro.receiver.platform.host.HostRuntimeCallbacks
 import org.caro.receiver.vehicle.api.AccessibilityKeepAlive
 import org.caro.receiver.vehicle.api.DefaultMirrorFrameSpec
 import org.caro.receiver.vehicle.api.MediaCard
@@ -26,18 +27,18 @@ import org.caro.receiver.vehicle.api.VehicleWheelKeys
  *
  * 车型没有某项能力（对应插槽是 null）时什么都不做；要「没建过就不建」的几处由车型适配自己判断。
  */
-internal object VehicleBridge {
+object VehicleBridge {
     /** 当前的车型输出（当前车型没有车辆输出时为 null）。 */
-    fun outputs(context: Context): VehicleOutputs? = VehicleRuntime.current(context).outputs
+    fun outputs(context: Context): VehicleOutputs? = ((HostRuntimeCallbacks.currentVehicle?.invoke(context) ?: error("车型运行时尚未装配"))).outputs
 
     /** 当前的车辆信号源（当前车型没有时为 null）。 */
-    fun signals(context: Context): VehicleSignals? = VehicleRuntime.current(context).signals
+    fun signals(context: Context): VehicleSignals? = ((HostRuntimeCallbacks.currentVehicle?.invoke(context) ?: error("车型运行时尚未装配"))).signals
 
     /** 当前车型的方控差异（键码表 / 广播）；当前车型没有时为 null。 */
-    fun wheelKeys(context: Context): VehicleWheelKeys? = VehicleRuntime.current(context).wheelKeys
+    fun wheelKeys(context: Context): VehicleWheelKeys? = ((HostRuntimeCallbacks.currentVehicle?.invoke(context) ?: error("车型运行时尚未装配"))).wheelKeys
 
     /** 当前车型的显示差异；当前车型没有时为 null。 */
-    fun display(context: Context): VehicleDisplay? = VehicleRuntime.current(context).display
+    fun display(context: Context): VehicleDisplay? = ((HostRuntimeCallbacks.currentVehicle?.invoke(context) ?: error("车型运行时尚未装配"))).display
 
     /** 当前车型的镜像小窗几何默认值；车型没提供时用通用安卓默认值。 */
     fun mirrorFrame(context: Context): MirrorFrameSpec =
@@ -57,10 +58,10 @@ internal object VehicleBridge {
     ): VehicleInsets? = display(context)?.safeInsetsPx(screen, density, statusBarPx, navigationBarPx)
 
     /** 当前车型的生命周期差异（自启引导深链 / 开机点火钩子）；当前车型没有时为 null。 */
-    fun lifecycle(context: Context): VehicleLifecycle? = VehicleRuntime.current(context).lifecycle
+    fun lifecycle(context: Context): VehicleLifecycle? = ((HostRuntimeCallbacks.currentVehicle?.invoke(context) ?: error("车型运行时尚未装配"))).lifecycle
 
     /** 当前车型的无障碍保活能力（真绑定状态 / 自愈 / 设置入口）；当前车型没有时为 null。 */
-    fun accessibility(context: Context): AccessibilityKeepAlive? = VehicleRuntime.current(context).accessibility
+    fun accessibility(context: Context): AccessibilityKeepAlive? = ((HostRuntimeCallbacks.currentVehicle?.invoke(context) ?: error("车型运行时尚未装配"))).accessibility
 
     /** 当前车型给的无障碍开关页入口候选（按优先级）；没有车型适配时为空。 */
     fun accessibilityEntries(context: Context): List<SystemEntry> = accessibility(context)?.settingsEntries.orEmpty()
@@ -157,16 +158,16 @@ internal object VehicleBridge {
 
     /** 当前车型的身份分类标签（只用于上报目录/日志头；缺失或异常时返回 null，由调用方退回 generic）。 */
     fun identityProvider(context: Context): VehicleIdentityProvider? =
-        VehicleRuntime.current(context).identityProvider
+        ((HostRuntimeCallbacks.currentVehicle?.invoke(context) ?: error("车型运行时尚未装配"))).identityProvider
 
     /** 当前车型（只读，供需要整只车型对象的地方用）。 */
-    fun vehicle(context: Context): Vehicle = VehicleRuntime.current(context)
+    fun vehicle(context: Context): Vehicle = (HostRuntimeCallbacks.currentVehicle?.invoke(context) ?: error("车型运行时尚未装配"))
 
     /** 某项车型联动开关当前生效值（车型适配自己读存量偏好）；车型不提供时返回 null。 */
     fun setting(context: Context, setting: VehicleSetting): Boolean? =
-        VehicleRuntime.current(context).currentSetting(setting)
+        ((HostRuntimeCallbacks.currentVehicle?.invoke(context) ?: error("车型运行时尚未装配"))).currentSetting(setting)
 
     /** 网络 ROM 差异：投屏时是否暂停 WiFi 扫描（依据车型契约 + 用户设置）。 */
     fun scanPauseWanted(context: Context, userEnabled: Boolean): Boolean =
-        VehicleRuntime.current(context).network?.scanPauseWanted(userEnabled) ?: userEnabled
+        ((HostRuntimeCallbacks.currentVehicle?.invoke(context) ?: error("车型运行时尚未装配"))).network?.scanPauseWanted(userEnabled) ?: userEnabled
 }
