@@ -42,7 +42,7 @@ sealed class BeaconStatus {
  * 资源记账：[gattOpen]、[advertising]、[timerPending] 在发出「开」的动作时置位、发出「关」的动作时清掉
  * （平台对象自己失败结束的也清掉）；[stop] 之后三者都是 false（[isClean]），迟到的平台回调不会再开任何东西。
  */
-internal class ReconnectBeaconMachine(
+class ReconnectBeaconMachine(
     private val config: Config,
     /** 下一个序列号（每次重新发布取一个）。 */
     private val nextSequence: () -> Int,

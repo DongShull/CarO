@@ -18,7 +18,7 @@ import org.caro.receiver.wireless.ReconnectBeaconMachine.Action
  *
  * 用法：会话的蓝牙控制监听开好后 [onListenerReady]；手机经蓝牙连上、会话结束、兜底收尾时 [stop]（可重复）。
  */
-internal class ReconnectBeacon(
+class ReconnectBeacon(
     context: Context,
     private val adapter: BluetoothAdapter,
     private val host: HostIdentity,
