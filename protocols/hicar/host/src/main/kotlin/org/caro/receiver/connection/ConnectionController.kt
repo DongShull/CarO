@@ -134,27 +134,27 @@ class ConnectionController(context: Context) {
     val state: StateFlow<ConnectionUiState> = mutableState.asStateFlow()
 
     private val mutableMirror = MutableStateFlow<MirrorPresentation?>(null)
-    internal val mirrorWindow = mutableMirror.asStateFlow()
+    val mirrorWindow = mutableMirror.asStateFlow()
 
     private val mutableFusion = MutableStateFlow<FusionPresentation?>(null)
-    internal val fusionWindow = mutableFusion.asStateFlow()
+    val fusionWindow = mutableFusion.asStateFlow()
 
-    internal fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
+    fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
         attempt?.takeUnless { it.tearingDown }?.mirror?.userAction(id, resolution)
-        (app as? org.caro.receiver.CaroApp)?.syncMirrorOverlay("有线镜像本地操作")
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("有线镜像本地操作")
     }
 
-    internal fun fusionShowOverlay(id: Int) = post {
+    fun fusionShowOverlay(id: Int) = post {
         Log.i(TAG, "[$id] [点击] 融合 收起投屏并回融合页 当前投屏=${mutableFusion.value?.projectionSource}")
         attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showOverlay(id)
     }
 
-    internal fun fusionShowProjection(id: Int) {
+    fun fusionShowProjection(id: Int) {
         Log.i(TAG, "[$id] [点击] 融合 进入 HiCar 当前投屏=${mutableFusion.value?.projectionSource}")
         fusionLaunchApp(id, FusionDesktopController.HICAR_DESKTOP_PACKAGE)
     }
 
-    internal fun fusionRefreshApps(id: Int) = post {
+    fun fusionRefreshApps(id: Int) = post {
         Log.i(TAG, "[$id] [点击] 融合 刷新列表 当前投屏=${mutableFusion.value?.projectionSource}")
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id) return@post
@@ -171,25 +171,25 @@ class ConnectionController(context: Context) {
         }
     }
 
-    internal fun fusionSaveOrder(id: Int, packages: List<String>) = post {
+    fun fusionSaveOrder(id: Int, packages: List<String>) = post {
         attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.saveOrder(id, packages)
     }
 
-    internal fun fusionLaunchApp(id: Int, appPackage: String) = post {
+    fun fusionLaunchApp(id: Int, appPackage: String) = post {
         Log.i(TAG, "[$id] [点击] 融合 打开应用 $appPackage 当前投屏=${mutableFusion.value?.projectionSource}")
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id || appPackage.isBlank()) return@post
         current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
     }
 
-    internal fun fusionDismissNavRelay(id: Int) = post {
+    fun fusionDismissNavRelay(id: Int) = post {
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id) return@post
         current.fusion.dismissNavRelay()
     }
 
     /** 融合桌面 531 授权/弹框消息用户点击按钮后的官方 MessageDataResp 回包入口。 */
-    internal fun fusionReply531Message(
+    fun fusionReply531Message(
         id: Int,
         message: FusionMessageItem,
         buttonIndex: Int,
@@ -238,7 +238,7 @@ class ConnectionController(context: Context) {
     }
 
     /** 融合桌面 529 应用启动发送入口。 */
-    internal fun sendFusionAppStart(appPackage: String) = post {
+    fun sendFusionAppStart(appPackage: String) = post {
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (appPackage.isBlank()) return@post
         current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
@@ -262,7 +262,7 @@ class ConnectionController(context: Context) {
     /** 前台服务真的进了前台（服务自己报）。开机静默连接据此判断后台等待建立起来没有。 */
     @Volatile
     var serviceInForeground: Boolean = false
-        internal set
+        set
 
     private val hostListeners = CopyOnWriteArrayList<HostListener>()
 
@@ -553,7 +553,7 @@ class ConnectionController(context: Context) {
         } catch (e: IOException) {
             return block(Notice.TrustStoreUnavailable(e.message ?: e.javaClass.simpleName))
         }
-        (app as? org.caro.receiver.CaroApp)?.awaitBluetoothPreProbe()
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.awaitBluetoothPreProbe?.invoke()
         val bluetooth = BluetoothAddressPolicy.choose(DeviceInfo.systemBluetoothAddress(app), settings.manualBluetoothAddress)
         DiagnosticDecisionLog.decisionIfChanged(
             "wired_bt_mac",
@@ -1034,7 +1034,7 @@ class ConnectionController(context: Context) {
                     apply(ConnectionSignal.VideoSize(width, height))
                     if (current.config.desktop?.mirrorActive == true) {
                         current.mirror.onDecoderVideoSizeChanged(width, height)
-                        (app as? org.caro.receiver.CaroApp)?.syncMirrorOverlay("有线视频尺寸变更")
+                        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("有线视频尺寸变更")
                     }
                 }
             }
@@ -1198,7 +1198,7 @@ class ConnectionController(context: Context) {
                 )
                 if (!current.tearingDown) {
                     current.mirror.show()
-                    (app as? org.caro.receiver.CaroApp)?.syncMirrorOverlay("有线首帧就绪")
+                    org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("有线首帧就绪")
                     current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
                     if (current.config.desktop?.fusionActive == true) current.fusion.onVideoReady()
@@ -1236,7 +1236,7 @@ class ConnectionController(context: Context) {
                 }
                 Log.i(TAG, "[${current.id}] 设备就绪 entryMode=${current.config.desktop?.entryMode ?: DesktopMode.CLASSIC}")
                 CarHome.onDeviceSessionReady()
-                (app as? org.caro.receiver.CaroApp)?.let { VehicleBridge.appYieldAuthenticated(it, "有线 HiCar #${current.id}") }
+                app.let { VehicleBridge.appYieldAuthenticated(it, "有线 HiCar #${current.id}") }
                 val dark = org.caro.receiver.ui.Palette.dark
                 val sysNight = app.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
                 val plug501 = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(501)
@@ -1465,7 +1465,7 @@ class ConnectionController(context: Context) {
                 if (current.peer101AtMillis == 0L) {
                     current.peer101AtMillis = SystemClock.elapsedRealtime()
                 }
-                (app as? org.caro.receiver.CaroApp)?.let {
+                app.let {
                     VehicleBridge.callLinkChanged(it, current, active = true, phoneAddress = current.config.desktop?.pairedPhoneAddress)
                 }
                 if (!current.meta514Scheduled) {
@@ -1663,7 +1663,7 @@ class ConnectionController(context: Context) {
                 }
                 if (event.type == 503 && org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(503)) {
                     val focus = runCatching { org.json.JSONObject(event.rawPreview).optString("navFocus") }.getOrNull()
-                    val yieldApp = app as? org.caro.receiver.CaroApp
+                    val yieldApp: android.content.Context? = app
                     when (focus) {
                         "HICAR" -> yieldApp?.let { VehicleBridge.appYieldAuthenticated(it, "503 HICAR") }
                         "HICAR_STOP" -> yieldApp?.let { VehicleBridge.appYieldEnded(it, "503 HICAR_STOP") { false } }
@@ -1686,7 +1686,7 @@ class ConnectionController(context: Context) {
                         TAG,
                         "[${current.id}] 523 RX payload=${event.rawPreview} -> TX payload=${event.replyPayload ?: "未回复"} (${event.disposition})",
                     )
-                    (app as? org.caro.receiver.CaroApp)?.let {
+                    app.let {
                         VehicleBridge.callLinkChanged(it, current, active = true, phoneAddress = current.config.desktop?.pairedPhoneAddress)
                     }
                 }
@@ -1794,7 +1794,7 @@ class ConnectionController(context: Context) {
                 if (event.module == 1L && event.type == 546) {
                     if (!current.tearingDown) {
                         current.mirror.receive(event.data)
-                        (app as? org.caro.receiver.CaroApp)?.syncMirrorOverlay("有线收到546")
+                        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("有线收到546")
                     }
                 } else if (event.module == 1L && event.type == 506) {
                     if (org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(506)) {
@@ -1836,7 +1836,7 @@ class ConnectionController(context: Context) {
                     stepSend = if (plugged) "已回 MediaDataResp=100000 并推仪表" else "已阻断（插头已拔出，未回100000未推仪表）",
                     stepAck = if (plugged) "已回 100000" else "未应答（插头断开）",
                 )
-                val appInst = app as? org.caro.receiver.CaroApp
+                val appInst = app as? android.content.Context
                 if (plugged) appInst?.let { VehicleBridge.showClusterSong(it, event.title, event.artist, event.playing) }
                 if (trackChanged && org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(556)) {
                     sendMedia556Query(current, "515切歌查询")
@@ -1919,7 +1919,7 @@ class ConnectionController(context: Context) {
                     }
                     515 -> if (!plugged) {
                         Log.i(TAG, "[${current.id}] [插拔开关] 515 已拔出，清空仪表盘残留歌名")
-                        (app as? org.caro.receiver.CaroApp)?.let { VehicleBridge.clearClusterSong(it) }
+                        app.let { VehicleBridge.clearClusterSong(it) }
                     }
                     556 -> if (plugged) {
                         sendMedia556Query(current, "插头重插查询", force = true)
@@ -2257,7 +2257,7 @@ class ConnectionController(context: Context) {
                 outputs
             }
             if (mediaEvent.trackOrStatusChanged) {
-                (app as? org.caro.receiver.CaroApp)?.let {
+                app.let {
                     VehicleBridge.showClusterSong(
                         it,
                         title = merged?.name,
@@ -2538,12 +2538,12 @@ class ConnectionController(context: Context) {
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
         val handlerStart = SystemClock.elapsedRealtime()
-        (app as? org.caro.receiver.CaroApp)?.let {
+        app.let {
             VehicleBridge.callLinkChanged(it, current, active = false, phoneAddress = null)
         }
         if (current.config.desktop?.mirrorActive == true) current.mirror.clear()
         mutableMirror.value = null
-        (app as? org.caro.receiver.CaroApp)?.syncMirrorOverlay("有线连接收尾")
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("有线连接收尾")
         current.fusion.clear()
         mutableFusion.value = null
         val usbRunnerToClose = synchronized(current.usbRunnerLock) {
@@ -2624,7 +2624,7 @@ class ConnectionController(context: Context) {
         }
         if (current.wired != null && !current.wiredEnded) return
         current.finished = true
-        (app as? org.caro.receiver.CaroApp)?.let { VehicleBridge.clearClusterSong(it) }
+        app.let { VehicleBridge.clearClusterSong(it) }
         current.wiredDrainStop?.let(handler::removeCallbacks)
         current.wiredStopTimeout?.let(handler::removeCallbacks)
         stopFusionRequests(current)
@@ -2654,8 +2654,8 @@ class ConnectionController(context: Context) {
         if (replugPending) gate.arm(SystemClock.elapsedRealtime(), phonePresent())
         if (!keepConnecting) connectionWanted = false
         apply(ConnectionSignal.AttemptFinished(cause, replugPending, keepConnecting))
-        (app as? org.caro.receiver.CaroApp)?.let { appInst ->
-            VehicleBridge.appYieldEnded(appInst, "有线 HiCar #${current.id}") { appInst.hasAnyProjectionActive() }
+        app.let { appInst ->
+            VehicleBridge.appYieldEnded(appInst, "有线 HiCar #${current.id}") { org.caro.receiver.platform.host.HostRuntimeCallbacks.isAnyProjectionActive?.invoke() == true }
         }
         if (!keepConnecting) {
             releaseForeground()
@@ -2715,15 +2715,9 @@ class ConnectionController(context: Context) {
         if (wantsForeground) return true
         // 先置位：服务起来时据此决定留在前台还是退出。
         wantsForeground = true
-        return try {
-            ContextCompat.startForegroundService(app, Intent(app, ConnectionService::class.java))
-            true
-        } catch (e: RuntimeException) {
-            // 例如安卓 12 起应用在后台时不能起前台服务。
-            Log.e(TAG, "起不了前台服务", e)
-            wantsForeground = false
-            false
-        }
+        val started = org.caro.receiver.platform.host.HostRuntimeCallbacks.startConnectionService?.invoke(app) == true
+        if (!started) wantsForeground = false
+        return started
     }
 
     private fun releaseForeground() {

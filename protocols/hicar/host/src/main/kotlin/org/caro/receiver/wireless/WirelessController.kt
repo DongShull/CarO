@@ -19,8 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import org.caro.receiver.IdentityLoader
-import org.caro.receiver.CaroApp
-import org.caro.receiver.R
+import org.caro.receiver.protocol.hicar.host.R
 import org.caro.receiver.audio.AudioOutput
 import org.caro.receiver.audio.MicInput
 import org.caro.receiver.audio.MicPermission
@@ -67,7 +66,6 @@ import org.caro.receiver.projection.toHiSightInput
 import org.caro.receiver.core.session.DesktopSession
 import org.caro.receiver.diagnostics.ConnectStageTracer
 import org.caro.receiver.diagnostics.DiagnosticDecisionLog
-import org.caro.receiver.input.CaroWheelKeyService
 import org.caro.receiver.input.MediaKeys
 import org.caro.receiver.input.TouchInputCoalescer
 import org.caro.receiver.platform.bluetooth.BleBeacon
@@ -95,7 +93,6 @@ import org.caro.receiver.settings.WirelessMode
 import org.caro.receiver.settings.WirelessNetworkPreferences
 import org.caro.receiver.settings.WirelessPreferences
 import org.caro.receiver.startup.BluetoothSilentPolicy
-import org.caro.receiver.startup.BootStart
 import org.caro.receiver.startup.BootStartPolicy
 import org.caro.receiver.trust.FileTrustStore
 import org.caro.receiver.trust.TrustStoreCorruptException
@@ -174,14 +171,13 @@ class WirelessController(
     }
 
     private val app: Context = context.applicationContext ?: context
-    private val caroApp: CaroApp? get() = app as? CaroApp
 
     /** 「连接时暂停车机 WiFi 扫描」；单元测试里没有应用对象时为 null。 */
-    private val scanPause: ScanPause? get() = caroApp?.scanPause
-    private val carHotspotAuto: CarHotspotAuto? get() = caroApp?.carHotspotAuto
+    private val scanPause: ScanPause? get() = org.caro.receiver.platform.host.HostRuntimeCallbacks.scanPause?.invoke() as? ScanPause
+    private val carHotspotAuto: CarHotspotAuto? get() = org.caro.receiver.platform.host.HostRuntimeCallbacks.carHotspotAuto?.invoke() as? CarHotspotAuto
     private val fallbackHostHotspotProvisioner by lazy { HostHotspotProvisioner(app) }
     private val hostHotspotProvisioner: HostHotspotProvisioner
-        get() = caroApp?.hostHotspotProvisioner ?: fallbackHostHotspotProvisioner
+        get() = (org.caro.receiver.platform.host.HostRuntimeCallbacks.hostHotspotProvisioner?.invoke() as? HostHotspotProvisioner) ?: fallbackHostHotspotProvisioner
     private val settings = AppSettings(app)
     private val dataGrants = ProtocolDataGrants(app)
     private val worker = HandlerThread("CarO-Wireless").also { it.start() }
@@ -195,27 +191,27 @@ class WirelessController(
     val state: StateFlow<WirelessUiState> = mutableState.asStateFlow()
 
     private val mutableMirror = MutableStateFlow<MirrorPresentation?>(null)
-    internal val mirrorWindow = mutableMirror.asStateFlow()
+    val mirrorWindow = mutableMirror.asStateFlow()
 
     private val mutableFusion = MutableStateFlow<FusionPresentation?>(null)
-    internal val fusionWindow = mutableFusion.asStateFlow()
+    val fusionWindow = mutableFusion.asStateFlow()
 
-    internal fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
+    fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
         attempt?.takeUnless { it.tearingDown }?.mirror?.userAction(id, resolution)
-        caroApp?.syncMirrorOverlay("无线镜像本地操作")
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("无线镜像本地操作")
     }
 
-    internal fun fusionShowOverlay(id: Int) = post {
+    fun fusionShowOverlay(id: Int) = post {
         Log.i(TAG, "[$id] [点击] 融合 收起投屏并回融合页 当前投屏=${mutableFusion.value?.projectionSource}")
         attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showOverlay(id)
     }
 
-    internal fun fusionShowProjection(id: Int) {
+    fun fusionShowProjection(id: Int) {
         Log.i(TAG, "[$id] [点击] 融合 进入 HiCar 当前投屏=${mutableFusion.value?.projectionSource}")
         fusionLaunchApp(id, FusionDesktopController.HICAR_DESKTOP_PACKAGE)
     }
 
-    internal fun fusionRefreshApps(id: Int) = post {
+    fun fusionRefreshApps(id: Int) = post {
         Log.i(TAG, "[$id] [点击] 融合 刷新列表 当前投屏=${mutableFusion.value?.projectionSource}")
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id) return@post
@@ -232,25 +228,25 @@ class WirelessController(
         }
     }
 
-    internal fun fusionSaveOrder(id: Int, packages: List<String>) = post {
+    fun fusionSaveOrder(id: Int, packages: List<String>) = post {
         attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.saveOrder(id, packages)
     }
 
-    internal fun fusionLaunchApp(id: Int, appPackage: String) = post {
+    fun fusionLaunchApp(id: Int, appPackage: String) = post {
         Log.i(TAG, "[$id] [点击] 融合 打开应用 $appPackage 当前投屏=${mutableFusion.value?.projectionSource}")
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id || appPackage.isBlank()) return@post
         current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
     }
 
-    internal fun fusionDismissNavRelay(id: Int) = post {
+    fun fusionDismissNavRelay(id: Int) = post {
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id) return@post
         current.fusion.dismissNavRelay()
     }
 
     /** 融合桌面 531 授权/弹框消息用户点击按钮后的官方 MessageDataResp 回包入口。 */
-    internal fun fusionReply531Message(
+    fun fusionReply531Message(
         id: Int,
         message: FusionMessageItem,
         buttonIndex: Int,
@@ -299,7 +295,7 @@ class WirelessController(
     }
 
     /** 融合桌面 529 应用启动发送入口。 */
-    internal fun sendFusionAppStart(appPackage: String) = post {
+    fun sendFusionAppStart(appPackage: String) = post {
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (appPackage.isBlank()) return@post
         current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
@@ -323,7 +319,7 @@ class WirelessController(
     /** 前台服务真的进了前台（服务自己报）。开机静默连接据此判断后台等待建立起来没有。 */
     @Volatile
     var serviceInForeground: Boolean = false
-        internal set
+        set
 
     /** 有一次无线连接在进行（含等已配对的手机回连）。 */
     val isActive: Boolean get() = state.value.active
@@ -344,7 +340,7 @@ class WirelessController(
     private val networkPrefs = WirelessNetworkPreferences(app)
 
     /** 「退出后恢复车机 WiFi」：连接结束后复查车机 WiFi，安卓 10 起打不开时 [WifiRestorer.needsUser] 给无线页显示提示。 */
-    internal val wifiRestore = WifiRestorer(app, handler, { networkPrefs.restoreWifiOnExit }) { Log.i(TAG, it) }
+    val wifiRestore = WifiRestorer(app, handler, { networkPrefs.restoreWifiOnExit }) { Log.i(TAG, it) }
 
     // ---------------------------------------------------------------- 以下只在调度线程上访问
 
@@ -485,7 +481,7 @@ class WirelessController(
      */
     fun prewarmForKnownPhone(address: String, source: String) {
         if (wirelessPrefs.wiredOnly || wiredActive() || otherProtocolActive()) return
-        if ((app as? CaroApp)?.hasAnyProjectionActive() == true) return
+        if (org.caro.receiver.platform.host.HostRuntimeCallbacks.isAnyProjectionActive?.invoke() == true) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastPrewarmAtMs < PREWARM_DEDUP_MS) {
             Log.i(TAG, "并行预热幂等跳过（来源=$source，距上次 ${now - lastPrewarmAtMs}ms）")
@@ -715,7 +711,7 @@ class WirelessController(
                 return@post
             }
             if (connected) {
-                if ((app as? CaroApp)?.hasAnyProjectionActive() == true) {
+                if (org.caro.receiver.platform.host.HostRuntimeCallbacks.isAnyProjectionActive?.invoke() == true) {
                     Log.i(TAG, "已有投屏，忽略新蓝牙连接（${(address ?: "(无)")}）")
                     return@post
                 }
@@ -903,7 +899,7 @@ class WirelessController(
         if (attempt != null) return
         userStopped = false
         // 熄火不一定结束进程：之前暂停的车机 WiFi 扫描或自动打开的热点没恢复成的，有待恢复记号时才补一次。
-        caroApp?.recoverAdbSwitchesIfNeeded("开始无线连接")
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.recoverAdbSwitchesIfNeeded?.invoke("开始无线连接")
         if (wirelessPrefs.wiredOnly) return blocked(kind, WirelessNotice.WiredOnly, AutoHold.WIRED_ONLY)
         if (wiredActive()) return blocked(kind, WirelessNotice.WiredActive, AutoHold.WIRED_ACTIVE)
         if (otherProtocolActive()) {
@@ -930,7 +926,7 @@ class WirelessController(
                 return blocked(kind, WirelessNotice.IdentityInvalid(loaded.reason), AutoHold.IDENTITY_MISSING)
         }
         // 二维码、握手、认证里的车机身份都由它推出，必须是真实地址：仅等蓝牙 MAC 探测（不被慢速热点探测阻塞）。
-        caroApp?.awaitBluetoothPreProbe()
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.awaitBluetoothPreProbe?.invoke()
         val systemAddress = DeviceInfo.systemBluetoothAddress(app)
         val bluetooth = BluetoothAddressPolicy.chooseForWireless(systemAddress, settings.manualBluetoothAddress)
         DiagnosticDecisionLog.decisionIfChanged(
@@ -1249,22 +1245,22 @@ class WirelessController(
                     syncHotspotStandby()
                     return
                 }
-                val a11yBound = CaroWheelKeyService.isConnected
+                val a11yBound = (org.caro.receiver.platform.host.HostRuntimeCallbacks.wheelKeyConnected?.invoke() == true)
                 val silentDecision = BluetoothSilentPolicy.evaluateTrigger(
                     silentEnabled = wirelessPrefs.bluetoothSilentMode,
-                    bootStartEnabled = BootStart.isEnabled(app),
+                    bootStartEnabled = (org.caro.receiver.platform.host.HostRuntimeCallbacks.bootStartEnabled?.invoke(app) == true),
                     appInForeground = uiVisible(),
                     wiredOnly = wirelessPrefs.wiredOnly,
                     accessibilityBound = a11yBound,
                 )
                 when (silentDecision) {
                     BluetoothSilentPolicy.TriggerDecision.BLOCKED_ACCESSIBILITY_UNBOUND -> {
-                        val bindState = CaroWheelKeyService.queryBindState(app)
+                        val bindState = org.caro.receiver.platform.host.HostRuntimeCallbacks.wheelKeyBindState?.invoke(app) ?: "UNKNOWN"
                         Log.i(
                             TAG,
                             "蓝牙触发静默运行：无障碍服务暂未绑定（状态=$bindState），不阻塞连接主链，继续直连（绑定后方向盘键自动生效）",
                         )
-                        if (bindState == CaroWheelKeyService.BindState.DISABLED) {
+                        if (bindState == "DISABLED") {
                             notifySilentAccessibilityUnbound(bindState)
                         }
                         when (val decision = triggers.onBluetoothConnected(key, wirelessPrefs.knownPhones, SystemClock.elapsedRealtime())) {
@@ -1473,7 +1469,7 @@ class WirelessController(
         if (logReason != null) Log.i(TAG, logReason)
     }
 
-    private fun uiVisible(): Boolean = (app as? CaroApp)?.uiVisibility?.visible != false
+    private fun uiVisible(): Boolean = org.caro.receiver.platform.host.HostRuntimeCallbacks.uiVisible?.invoke() != false
 
     /**
      * 车机主动回连前把界面带到前台；界面已经在前台返回 false，否则发出打开请求后返回 true。
@@ -1489,14 +1485,14 @@ class WirelessController(
             "车机主动回连：界面不在前台，先带到前台（$why）" + if (overlayGranted()) "" else "；没有悬浮窗权限，多半被系统拦下",
         )
         try {
-            app.startActivity(BootStart.surfaceIntent(app))
+            app.startActivity(org.caro.receiver.platform.host.HostRuntimeCallbacks.bootStartSurfaceIntent?.invoke(app) ?: Intent())
         } catch (e: RuntimeException) {
             Log.w(TAG, "带不到前台：${e.javaClass.simpleName}：${e.message}")
         }
         return true
     }
 
-    private fun overlayGranted(): Boolean = !BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT) || BootStart.canDrawOverlays(app)
+    private fun overlayGranted(): Boolean = !BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT) || (org.caro.receiver.platform.host.HostRuntimeCallbacks.bootStartCanDrawOverlays?.invoke(app) == true)
 
     /** 车机蓝牙记下的这台手机的名字（请手机开认证子通道时当业务标签；实车只验证过和手机蓝牙名一致的情况）。 */
     @SuppressLint("MissingPermission")
@@ -1533,7 +1529,7 @@ class WirelessController(
 
     /** 清单里「手机蓝牙连上」的入口：「自动连接手机」「蓝牙触发静默运行」任一开启时启用。 */
     private fun syncBluetoothReceiver() {
-        BluetoothConnectionReceiver.sync(
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncBluetoothReceiver?.invoke(
             app,
             BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode),
         )
@@ -1541,7 +1537,7 @@ class WirelessController(
 
     /** 蓝牙触发静默运行因无障碍服务未真实绑定被拦截时，发出可点击直达无障碍开关的系统提醒（绝不静默失败）。 */
     @SuppressLint("MissingPermission")
-    private fun notifySilentAccessibilityUnbound(bindState: CaroWheelKeyService.BindState) {
+    private fun notifySilentAccessibilityUnbound(bindState: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -1554,7 +1550,7 @@ class WirelessController(
                 .build()
             nm.createNotificationChannel(channel)
             val pm = app.packageManager
-            val targetIntent = org.caro.receiver.vehicle.AccessibilitySettingsLauncher.intents(app).firstOrNull { candidate ->
+            val targetIntent = (org.caro.receiver.platform.host.HostRuntimeCallbacks.accessibilityIntents?.invoke(app).orEmpty()).firstOrNull { candidate ->
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         pm.resolveActivity(candidate, PackageManager.ResolveInfoFlags.of(0)) != null
@@ -1565,14 +1561,14 @@ class WirelessController(
                 } catch (_: RuntimeException) {
                     false
                 }
-            }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: BootStart.surfaceIntent(app)
+            }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: (org.caro.receiver.platform.host.HostRuntimeCallbacks.bootStartSurfaceIntent?.invoke(app) ?: Intent())
             val pi = PendingIntent.getActivity(
                 app,
                 SILENT_A11Y_NOTIFICATION_ID,
                 targetIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val textRes = if (bindState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND) {
+            val textRes = if (bindState == "ENABLED_NOT_BOUND") {
                 R.string.wireless_silent_a11y_stale_text
             } else {
                 R.string.wireless_silent_a11y_disabled_text
@@ -1891,7 +1887,7 @@ class WirelessController(
                         events = events,
                         switch = if (carHotspotAutoOpen) hotspotSwitch(id) else null,
                         prepare = { cancelled ->
-                            caroApp?.awaitHotspotPreProbe()
+                            org.caro.receiver.platform.host.HostRuntimeCallbacks.awaitHotspotPreProbe?.invoke()
                             hostHotspotProvisioner.prepare(
                                 preferredBand = carHotspotBand,
                                 canOpen = { carHotspotAuto?.canOpenQuietly()?.hotspotOpenFailure() ?: "自动打开车机热点不可用" },
@@ -2187,11 +2183,11 @@ class WirelessController(
                 )
                 current.stageTracer.markMilestone(
                     "a11y_at_first_frame",
-                    detail = "bound=${CaroWheelKeyService.isConnected}",
+                    detail = "bound=${(org.caro.receiver.platform.host.HostRuntimeCallbacks.wheelKeyConnected?.invoke() == true)}",
                 )
                 if (!current.tearingDown) {
                     current.mirror.show()
-                    caroApp?.syncMirrorOverlay("无线首帧就绪")
+                    org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("无线首帧就绪")
                     current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
                     if (current.config.desktop?.fusionActive == true) current.fusion.onVideoReady()
@@ -2240,7 +2236,7 @@ class WirelessController(
                 }
                 Log.i(TAG, "[${current.id}] 设备就绪 entryMode=${current.config.desktop?.entryMode ?: DesktopMode.CLASSIC}")
                 CarHome.onDeviceSessionReady()
-                caroApp?.let { VehicleBridge.appYieldAuthenticated(it, "无线 HiCar #${current.id}") }
+                app.let { VehicleBridge.appYieldAuthenticated(it, "无线 HiCar #${current.id}") }
                 val dark = org.caro.receiver.ui.Palette.dark
                 val sysNight = app.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
                 val plug501 = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(501)
@@ -2491,7 +2487,7 @@ class WirelessController(
                 }
                 val phoneMac = current.config.desktop?.pairedPhoneAddress
                     ?: current.bluetoothTrigger
-                (app as? org.caro.receiver.CaroApp)?.let {
+                app.let {
                     VehicleBridge.callLinkChanged(it, current, active = true, phoneAddress = phoneMac)
                 }
                 if (!current.meta514Scheduled) {
@@ -2690,7 +2686,7 @@ class WirelessController(
                 }
                 if (event.type == 503 && org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(503)) {
                     val focus = runCatching { org.json.JSONObject(event.rawPreview).optString("navFocus") }.getOrNull()
-                    val yieldApp = app as? org.caro.receiver.CaroApp
+                    val yieldApp: android.content.Context? = app
                     when (focus) {
                         "HICAR" -> yieldApp?.let { VehicleBridge.appYieldAuthenticated(it, "503 HICAR") }
                         "HICAR_STOP" -> yieldApp?.let { VehicleBridge.appYieldEnded(it, "503 HICAR_STOP") { false } }
@@ -2715,7 +2711,7 @@ class WirelessController(
                     )
                     val phoneMac = current.config.desktop?.pairedPhoneAddress
                         ?: current.bluetoothTrigger
-                    (app as? org.caro.receiver.CaroApp)?.let {
+                    app.let {
                         VehicleBridge.callLinkChanged(it, current, active = true, phoneAddress = phoneMac)
                     }
                 }
@@ -2823,7 +2819,7 @@ class WirelessController(
                 if (event.module == 1L && event.type == 546) {
                     if (!current.tearingDown) {
                         current.mirror.receive(event.data)
-                        caroApp?.syncMirrorOverlay("无线收到546")
+                        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("无线收到546")
                     }
                 } else if (event.module == 1L && event.type == 506) {
                     if (org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(506)) {
@@ -2865,7 +2861,7 @@ class WirelessController(
                     stepSend = if (plugged) "已回 MediaDataResp=100000 并推仪表" else "已阻断（插头已拔出，未回100000未推仪表）",
                     stepAck = if (plugged) "已回 100000" else "未应答（插头断开）",
                 )
-                if (plugged) caroApp?.let { VehicleBridge.showClusterSong(it, event.title, event.artist, event.playing) }
+                if (plugged) app.let { VehicleBridge.showClusterSong(it, event.title, event.artist, event.playing) }
                 if (trackChanged && org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(556)) {
                     sendMedia556Query(current, "515切歌查询")
                 }
@@ -2946,7 +2942,7 @@ class WirelessController(
                     }
                     515 -> if (!plugged) {
                         Log.i(TAG, "[${current.id}] [插拔开关] 515 已拔出，清空仪表盘残留歌名")
-                        caroApp?.let { VehicleBridge.clearClusterSong(it) }
+                        VehicleBridge.clearClusterSong(app)
                     }
                     556 -> if (plugged) {
                         sendMedia556Query(current, "插头重插查询", force = true)
@@ -3284,7 +3280,7 @@ class WirelessController(
                 outputs
             }
             if (mediaEvent.trackOrStatusChanged) {
-                caroApp?.let {
+                app.let {
                     VehicleBridge.showClusterSong(
                         it,
                         title = merged?.name,
@@ -3460,7 +3456,7 @@ class WirelessController(
                     apply(WirelessSignal.VideoSize(width, height))
                     if (current.config.desktop?.mirrorActive == true) {
                         current.mirror.onDecoderVideoSizeChanged(width, height)
-                        caroApp?.syncMirrorOverlay("无线视频尺寸变更")
+                        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("无线视频尺寸变更")
                     }
                 }
             }
@@ -3611,12 +3607,12 @@ class WirelessController(
         if (current.tearingDown) return
         val handlerStart = SystemClock.elapsedRealtime()
         current.tearingDown = true
-        (app as? org.caro.receiver.CaroApp)?.let {
+        app.let {
             VehicleBridge.callLinkChanged(it, current, active = false, phoneAddress = null)
         }
         if (current.config.desktop?.mirrorActive == true) current.mirror.clear()
         mutableMirror.value = null
-        caroApp?.syncMirrorOverlay("无线连接收尾")
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("无线连接收尾")
         current.fusion.clear()
         mutableFusion.value = null
         current.plugListener?.let {
@@ -3688,8 +3684,8 @@ class WirelessController(
     private fun finishAttemptState(current: Attempt) {
         if (current.finished) return
         current.finished = true
-        caroApp?.let { VehicleBridge.clearClusterSong(it) }
-        caroApp?.scanPauseIfCreated?.sessionEnded(current.id)
+        VehicleBridge.clearClusterSong(app)
+        (org.caro.receiver.platform.host.HostRuntimeCallbacks.scanPauseIfCreated?.invoke() as? ScanPause)?.sessionEnded(current.id)
         if (attempt === current) {
             attempt = null
             inputTarget = null
@@ -3697,8 +3693,8 @@ class WirelessController(
         val cause = current.causes.result()
         Log.i(TAG, "第 ${current.id} 次无线连接已收尾（异步清理后台进行中）：$cause")
         apply(WirelessSignal.AttemptFinished(cause))
-        caroApp?.let { appInst ->
-            VehicleBridge.appYieldEnded(appInst, "无线 HiCar #${current.id}") { appInst.hasAnyProjectionActive() }
+        app.let { appInst ->
+            VehicleBridge.appYieldEnded(appInst, "无线 HiCar #${current.id}") { org.caro.receiver.platform.host.HostRuntimeCallbacks.isAnyProjectionActive?.invoke() == true }
         }
         afterAttempt(current)
     }
@@ -3826,10 +3822,10 @@ class WirelessController(
             if (attempt != null || wiredActive() || otherProtocolActive() || phoneOnCable()) return@Runnable
             val decision = BluetoothSilentPolicy.evaluateTrigger(
                 silentEnabled = wirelessPrefs.bluetoothSilentMode,
-                bootStartEnabled = BootStart.isEnabled(app),
+                bootStartEnabled = (org.caro.receiver.platform.host.HostRuntimeCallbacks.bootStartEnabled?.invoke(app) == true),
                 appInForeground = uiVisible(),
                 wiredOnly = wirelessPrefs.wiredOnly,
-                accessibilityBound = CaroWheelKeyService.isConnected,
+                accessibilityBound = (org.caro.receiver.platform.host.HostRuntimeCallbacks.wheelKeyConnected?.invoke() == true),
             )
             if (decision != BluetoothSilentPolicy.TriggerDecision.RUN_SILENT &&
                 decision != BluetoothSilentPolicy.TriggerDecision.BLOCKED_ACCESSIBILITY_UNBOUND
@@ -3856,15 +3852,9 @@ class WirelessController(
     private fun requestForeground(): Boolean {
         if (wantsForeground) return true
         wantsForeground = true
-        return try {
-            ContextCompat.startForegroundService(app, Intent(app, WirelessService::class.java))
-            true
-        } catch (e: RuntimeException) {
-            // 例如安卓 12 起应用在后台时不能起前台服务。
-            Log.e(TAG, "起不了前台服务", e)
-            wantsForeground = false
-            false
-        }
+        val started = org.caro.receiver.platform.host.HostRuntimeCallbacks.startWirelessService?.invoke(app) == true
+        if (!started) wantsForeground = false
+        return started
     }
 
     private fun releaseForeground() {

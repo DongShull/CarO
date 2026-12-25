@@ -257,6 +257,65 @@ class CaroApp : Application() {
         org.caro.receiver.platform.host.HostRuntimeCallbacks.isVirtualModemProbe = {
             org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.modemProbe == org.caro.receiver.core.dmsdp.ModemProbe.VIRTUAL
         }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay = { reason -> syncMirrorOverlay(reason) }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.awaitBluetoothPreProbe = { awaitBluetoothPreProbe() }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.awaitHotspotPreProbe = { awaitHotspotPreProbe() }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.recoverAdbSwitchesIfNeeded = { why -> recoverAdbSwitchesIfNeeded(why) }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.uiVisible = { uiVisibility.visible }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.scanPause = { scanPause }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.scanPauseIfCreated = { scanPauseIfCreated }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.carHotspotAuto = { carHotspotAuto }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.hostHotspotProvisioner = { hostHotspotProvisioner }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.startConnectionService = { ctx ->
+            try {
+                androidx.core.content.ContextCompat.startForegroundService(
+                    ctx, android.content.Intent(ctx, org.caro.receiver.connection.ConnectionService::class.java),
+                )
+                true
+            } catch (e: RuntimeException) {
+                Log.e("CarO-Connection", "起不了前台服务", e)
+                false
+            }
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.startWirelessService = { ctx ->
+            try {
+                androidx.core.content.ContextCompat.startForegroundService(
+                    ctx, android.content.Intent(ctx, org.caro.receiver.wireless.WirelessService::class.java),
+                )
+                true
+            } catch (e: RuntimeException) {
+                Log.e("CarO-Wireless", "起不了前台服务", e)
+                false
+            }
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncBluetoothReceiver = { ctx, enabled ->
+            org.caro.receiver.wireless.BluetoothConnectionReceiver.sync(ctx, enabled)
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.wheelKeyConnected = {
+            org.caro.receiver.input.CaroWheelKeyService.isConnected
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.wheelKeyBindState = { ctx ->
+            org.caro.receiver.input.CaroWheelKeyService.queryBindState(ctx).name
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.bootStartSurfaceIntent = { ctx ->
+            org.caro.receiver.startup.BootStart.surfaceIntent(ctx)
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.bootStartCanDrawOverlays = { ctx ->
+            org.caro.receiver.startup.BootStart.canDrawOverlays(ctx)
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.bootStartEnabled = { ctx ->
+            org.caro.receiver.startup.BootStart.isEnabled(ctx)
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.accessibilityIntents = { ctx ->
+            org.caro.receiver.vehicle.AccessibilitySettingsLauncher.intents(ctx)
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.wakeStartupPreProbe = { reason -> ensureStartupPreProbe(reason) }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.prewarmKnownPhone = { address, source ->
+            wirelessIfCreated?.prewarmForKnownPhone(address, source)
+        }
+        org.caro.receiver.platform.host.HostRuntimeCallbacks.onPhoneBluetooth = { connected, address ->
+            wirelessIfCreated?.onPhoneBluetooth(connected, address, pendingResult = null)
+        }
         org.caro.receiver.platform.host.HostRuntimeCallbacks.currentVehicle = { ctx ->
             org.caro.receiver.vehicle.VehicleRuntime.current(ctx)
         }
