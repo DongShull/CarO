@@ -9,7 +9,7 @@ package org.caro.receiver.startup
  * 3. 当「只用数据线连接」开启时，蓝牙静默不生效；
  * 4. 触发静默运行前必须核验方向盘按键无障碍服务是否真实处于 Bound 状态，未绑定时明确拦截并提示，绝不静默失效。
  */
-internal object BluetoothSilentPolicy {
+object BluetoothSilentPolicy {
     const val EXTRA_SILENT_SOURCE = "org.caro.receiver.extra.SILENT_SOURCE"
     const val EXTRA_SILENT_AUTO_FULLSCREEN = "org.caro.receiver.extra.SILENT_AUTO_FULLSCREEN"
     const val SOURCE_BLUETOOTH_SILENT = "bluetooth_silent"

@@ -4,13 +4,13 @@ import org.caro.receiver.platform.wifi.CarHotspotPreparation
 import org.caro.receiver.platform.wifi.CarHotspotSettings
 import org.caro.receiver.platform.wifi.WifiBand
 
-internal data class HotspotCacheKey(
+data class HotspotCacheKey(
     val preferredBand: WifiBand,
     val allowAutoOpen: Boolean,
     val manualFingerprint: Int,
 )
 
-internal enum class HotspotCacheInvalidation(val label: String) {
+enum class HotspotCacheInvalidation(val label: String) {
     NO_CACHE("尚无预探测缓存"),
     EXPIRED("缓存已过期"),
     PREFS_CHANGED("热点偏好或自动打开开关已变更"),
@@ -18,7 +18,7 @@ internal enum class HotspotCacheInvalidation(val label: String) {
     MANUAL_INVALIDATED("设置变更主动失效"),
 }
 
-internal sealed interface HotspotCacheLookup {
+sealed interface HotspotCacheLookup {
     data class Hit(
         val preparation: CarHotspotPreparation,
         val ageMillis: Long,
@@ -37,7 +37,7 @@ internal sealed interface HotspotCacheLookup {
  *   3. 期望频段、「自动打开车机热点」开关、手动回退配置任意变化；
  *   4. 接入瞬间本地轻量快查发现宿主机热点开关状态（开/关）与缓存快照不一致。
  */
-internal class HostHotspotCache(
+class HostHotspotCache(
     private val readyTtlMillis: Long = DEFAULT_READY_TTL_MS,
     private val blockedTtlMillis: Long = DEFAULT_BLOCKED_TTL_MS,
 ) {

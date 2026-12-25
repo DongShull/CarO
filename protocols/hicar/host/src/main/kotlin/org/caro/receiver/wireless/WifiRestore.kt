@@ -85,7 +85,7 @@ object WifiRestorePolicy {
  *
  * 线程：复查在 [handler]（无线调度线程）上；[onHotspotRequested]、[dismiss] 可以在任意线程调用。
  */
-internal class WifiRestorer(
+class WifiRestorer(
     context: Context,
     private val handler: Handler,
     private val settingEnabled: () -> Boolean,

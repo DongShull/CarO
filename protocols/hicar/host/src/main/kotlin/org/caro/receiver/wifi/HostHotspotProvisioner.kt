@@ -6,6 +6,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import org.caro.receiver.platform.host.HostRuntimeCallbacks
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.wifi.CarHotspotPreparation
 import org.caro.receiver.platform.wifi.CarHotspotSettings
@@ -27,7 +28,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /** 给设置页展示的热点预探测摘要（不含明文密码）。 */
-internal data class HotspotProbeUiNotice(
+data class HotspotProbeUiNotice(
     val state: HostHotspotState,
     val message: String,
     val warn: Boolean,
@@ -45,7 +46,7 @@ internal data class HotspotProbeUiNotice(
  *   7. 网络接口 ap0/softap/swlan/wlan1 + IPv4 旁证。
  * - 单路超时 300ms、总预算 2s，超时路记「超时」绝不拖死整体；
  */
-internal class HostHotspotProvisioner(private val app: Context) {
+class HostHotspotProvisioner(private val app: Context) {
     private val adb = HostHotspotAdb(app)
     private val cache = HostHotspotCache()
     private val mutableUiNotice = MutableStateFlow<HotspotProbeUiNotice?>(null)
@@ -137,7 +138,7 @@ internal class HostHotspotProvisioner(private val app: Context) {
         notes += summarize(readings, decision.state)
         val result = when (decision) {
             is HostHotspotDecision.Reuse -> {
-                val vehicleAllows = org.caro.receiver.vehicle.VehicleRuntime.current(app).network
+                val vehicleAllows = HostRuntimeCallbacks.currentVehicle?.invoke(app)?.network
                     ?.allowHotspotReuse(decision.settings.networkName, !decision.openNetwork) ?: true
                 if (!vehicleAllows) {
                     notes += "决策=当前车型适配不允许复用系统热点凭据（状态=${decision.state.label}，" +

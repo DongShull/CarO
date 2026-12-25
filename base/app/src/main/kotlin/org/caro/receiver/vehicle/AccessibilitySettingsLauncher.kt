@@ -11,7 +11,7 @@ import org.caro.receiver.platform.log.Log
  * 无障碍开关页面跳转（底座宿主侧）：车型契约给的专用入口优先，最后回退标准 Android 无障碍设置页。
  * 原 CaroWheelKeyService 里的车型/入口常量已全部迁到车型适配，这里只做中性 Intent 还原与拉起。
  */
-internal object AccessibilitySettingsLauncher {
+object AccessibilitySettingsLauncher {
     private const val TAG = "CarO-WheelKeySvc"
 
     fun intents(context: Context): List<Intent> =

@@ -12,7 +12,7 @@ import java.util.Timer
 import java.util.TimerTask
 
 /** 仅复用已有授权；输出只用于解析，不能写入诊断日志。 */
-internal class HostHotspotAdb(private val app: Context) {
+class HostHotspotAdb(private val app: Context) {
     fun read(): List<HotspotReading> {
         val readings = mutableListOf<HotspotReading>()
         val status = withAdb { client ->

@@ -5,7 +5,7 @@ import org.caro.receiver.platform.wifi.CarHotspotPreparation
 import org.caro.receiver.platform.wifi.CarHotspotSettings
 import org.caro.receiver.platform.wifi.WifiBand
 
-internal enum class HotspotReadStatus(val label: String) {
+enum class HotspotReadStatus(val label: String) {
     FOUND("有候选或状态"),
     EMPTY("空"),
     DENIED("无权限"),
@@ -16,7 +16,7 @@ internal enum class HotspotReadStatus(val label: String) {
 }
 
 /** 宿主机热点四态判定（宁可不动，绝不乱覆盖用户已有热点）。 */
-internal enum class HostHotspotState(val label: String) {
+enum class HostHotspotState(val label: String) {
     /** 权威路读到非空合法 SSID 且密码明文可读（或确认为开放网络）→ 复用原样不改写。 */
     REUSABLE("已有配置可复用"),
 
@@ -31,7 +31,7 @@ internal enum class HostHotspotState(val label: String) {
 }
 
 /** 热点探测单路读数；[describe] 按结构化字段输出完整探测值，由诊断日志脱敏管线按开关控制显示或遮掩。 */
-internal class HotspotReading(
+class HotspotReading(
     val route: Int,
     val source: String,
     val status: HotspotReadStatus,
@@ -79,7 +79,7 @@ internal class HotspotReading(
     override fun toString(): String = "第${route}路 $source：${describe()}"
 }
 
-internal sealed interface HostHotspotDecision {
+sealed interface HostHotspotDecision {
     val state: HostHotspotState
 
     data class Reuse(
@@ -98,8 +98,8 @@ internal sealed interface HostHotspotDecision {
     ) : HostHotspotDecision
 }
 
-internal object HostHotspotPolicy {
-    internal const val MIN_ABSENT_ROUTES = 2
+object HostHotspotPolicy {
+    const val MIN_ABSENT_ROUTES = 2
 
     fun validSsid(text: String): Boolean = text.isNotBlank() &&
         text.toByteArray(Charsets.UTF_8).size in 1..32 &&
