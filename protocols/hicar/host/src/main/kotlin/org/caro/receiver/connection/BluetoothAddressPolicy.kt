@@ -101,7 +101,7 @@ object BluetoothAddressPolicy {
     }
 
     /** 格式标准化，保留占位符供诊断分类。 */
-    internal fun canonical(text: String?): String? {
+    fun canonical(text: String?): String? {
         val trimmed = text?.trim() ?: return null
         val withSeparators = if (trimmed.length == 12 && trimmed.all { it.isAsciiHex() }) {
             trimmed.chunked(2).joinToString(":")

@@ -18,7 +18,7 @@ import java.lang.ref.WeakReference
  *   [STARTUP_WINDOW_MS] 内的第一次暂停忽略，之后的照常处理。
  * - 回桌面用标准的「主屏幕」意图，从前台界面发出，不受后台启动界面的限制。
  */
-internal object CarHome {
+object CarHome {
     private const val TAG = "CarO-CarHome"
 
     /** 设备会话就绪后这么久之内的第一次暂停当成启动竞态。 */

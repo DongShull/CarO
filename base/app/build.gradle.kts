@@ -343,6 +343,7 @@ dependencies {
     // 会话编排：把四个协议层串成一次有线连接，执行器用 java.net，安卓上直接用。
     implementation(project(":protocols:hicar:session"))
     implementation(project(":protocols:hicar:android"))
+    implementation(project(":protocols:hicar:host"))
     implementation(project(":base:platform"))
     for (extName in enabledExtensions) {
         implementation(project(":protocols:$extName"))

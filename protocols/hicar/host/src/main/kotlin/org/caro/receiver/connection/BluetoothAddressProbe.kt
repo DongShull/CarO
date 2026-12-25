@@ -12,7 +12,7 @@ import java.net.SocketTimeoutException
  * - T2（10 分）：静态文件与本地管理地址降档（ro.bt.bdaddr_path 文件、bt_config.conf、/sys 节点、bit1=1 本地管理地址），
  *   只作旁证，永不单独定案。
  */
-internal enum class BluetoothTrustTier(val weight: Int, val code: String, val label: String) {
+enum class BluetoothTrustTier(val weight: Int, val code: String, val label: String) {
     T0(100, "T0", "系统运行时真值"),
     T0_PRIVILEGED(100, "T0'", "特权通道"),
     T1(60, "T1", "运行时 API"),
@@ -20,7 +20,7 @@ internal enum class BluetoothTrustTier(val weight: Int, val code: String, val la
 }
 
 /** 同一来源下的多个键或命令，至多为同一地址贡献一次权重。 */
-internal enum class BluetoothEvidence(val tier: BluetoothTrustTier, val route: Int) {
+enum class BluetoothEvidence(val tier: BluetoothTrustTier, val route: Int) {
     ADAPTER(BluetoothTrustTier.T1, 1),
     SECURE(BluetoothTrustTier.T0, 2),
     PROPERTY(BluetoothTrustTier.T0, 3),
@@ -32,7 +32,7 @@ internal enum class BluetoothEvidence(val tier: BluetoothTrustTier, val route: I
     COMMAND(BluetoothTrustTier.T1, 7),
 }
 
-internal enum class BluetoothProbeStatus {
+enum class BluetoothProbeStatus {
     /** 通过分级加权定案（总分 >= 60 且至少有一路非降档 T0/T0'/T1）。 */
     VERIFIED,
 
@@ -47,7 +47,7 @@ internal enum class BluetoothProbeStatus {
 }
 
 /** 对外只读快照（供首页硬件面板、设置页提示与诊断日志使用）。 */
-internal data class BluetoothProbeSnapshot(
+data class BluetoothProbeSnapshot(
     val address: String? = null,
     val status: BluetoothProbeStatus = BluetoothProbeStatus.EMPTY,
     val score: Int = 0,
@@ -66,16 +66,16 @@ internal data class BluetoothProbeSnapshot(
     }
 }
 
-internal enum class BluetoothProbeSkip(val label: String) {
+enum class BluetoothProbeSkip(val label: String) {
     NO_ADB_KEY("没有既有 ADB 钥匙"),
     ADB_NOT_APPROVED("ADB 未授权"),
     ADB_UNSUPPORTED("当前 ADB 通道不可用"),
     ADB_INTERRUPTED("前一条 ADB 查询中断"),
 }
 
-internal class BluetoothProbeSkipped(val reason: BluetoothProbeSkip) : Exception()
+class BluetoothProbeSkipped(val reason: BluetoothProbeSkip) : Exception()
 
-internal class BluetoothAddressProbe(
+class BluetoothAddressProbe(
     private val now: () -> Long,
     private val retryMillis: Long,
     private val verifiedTtlMillis: Long = DEFAULT_VERIFIED_TTL_MS,
