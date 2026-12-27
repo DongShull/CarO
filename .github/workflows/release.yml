@@ -1,0 +1,132 @@
+name: CarO 打包与发布
+run-name: ${{ inputs.operation }} · ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: main 出正式版，功能分支出测试版
+        type: choice
+        required: true
+        default: 检查配置
+        options:
+          - 检查配置
+          - 只打包
+          - 打包并发布
+      notes:
+        description: 本版更新说明（打包必填，多条用中文分号隔开）
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+# Both channels allocate versions from the same Gitee master branch.
+concurrency:
+  group: caro-gitee-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref_type == 'branch' && github.ref_name != 'website'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: 核对源码分支与操作
+        env:
+          OPERATION: ${{ inputs.operation }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "refs/remotes/origin/$GITHUB_REF_NAME")" = "$GITHUB_SHA"
+          channel=$(python3 tools/release_channel.py)
+          echo "CARO_CHANNEL=$channel" >> "$GITHUB_ENV"
+          echo "发布渠道 $channel"
+          case "$OPERATION" in
+            检查配置) ;;
+            只打包|打包并发布) python3 tools/actions_release.py notes ;;
+            *) exit 2 ;;
+          esac
+
+      - name: 源码隐私与双渠道发布回归测试
+        run: |
+          python3 tools/check_public_tree.py
+          python3 tools/test_privacy.py
+          python3 tools/test_publish_gitee.py
+          python3 tools/test_actions_release.py
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 验证身份、签名证书及密码
+        env:
+          CARO_IDENTITY_B64: ${{ secrets.CARO_IDENTITY_B64 }}
+          CARO_RELEASE_KEYSTORE_B64: ${{ secrets.CARO_RELEASE_KEYSTORE_B64 }}
+          CARO_RELEASE_KEY_PASSWORD: ${{ secrets.CARO_RELEASE_KEY_PASSWORD }}
+        run: python3 tools/actions_release.py signing
+
+      - name: 验证 Gitee 发布凭据（只读）
+        if: inputs.operation != '只打包'
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          CARO_REPORT_TOKEN: ${{ secrets.CARO_REPORT_TOKEN }}
+        run: python3 tools/actions_release.py gitee
+
+      - name: 检查版本基线
+        if: inputs.operation == '检查配置'
+        run: python3 tools/publish_gitee.py --next-version
+
+      - name: Release 单测、签名打包及 APK 校验
+        if: inputs.operation == '只打包' || inputs.operation == '打包并发布'
+        env:
+          CARO_SIGNING: ${{ runner.temp }}/caro-signing/signing.properties
+          CARO_IDENTITY_FILE: ${{ runner.temp }}/caro-signing/identity.json
+          CARO_REPORT_TOKEN: ${{ secrets.CARO_REPORT_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$CARO_REPORT_TOKEN"
+          if [ -f base/app/build.gradle.kts ]; then
+            module=:base:app
+            app=base/app
+          else
+            module=:app
+            app=app
+          fi
+          ./gradlew "$module:testReleaseUnitTest" "-Pcaro.channel=$CARO_CHANNEL" --max-workers=3
+          python3 tools/publish_gitee.py --build --channel "$CARO_CHANNEL" --notes "$RUNNER_TEMP/notes.md"
+          apk="$app/build/outputs/apk/release/app-release.apk"
+          test -s "$apk"
+          mkdir "$RUNNER_TEMP/caro-apk"
+          cp "$apk" "$RUNNER_TEMP/caro-apk/app-release.apk"
+          cp "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/caro-apk/"
+          sha256sum "$apk"
+
+      - name: 清理签名材料与身份文件
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/caro-signing"
+
+      - name: 保存校验通过的 APK 与更新说明
+        if: inputs.operation == '只打包' || inputs.operation == '打包并发布'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: CarO-${{ env.CARO_CHANNEL }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/caro-apk/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: 复核版本与签名，发布至 Gitee 并公网回读
+        if: inputs.operation == '打包并发布'
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GITEE_TOKEN"
+          python3 tools/publish_gitee.py "$RUNNER_TEMP/caro-apk/app-release.apk" --channel "$CARO_CHANNEL" --notes "$RUNNER_TEMP/notes.md" --publish
