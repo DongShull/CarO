@@ -1,5 +1,7 @@
 package org.caro.receiver.core.session
 
+import org.caro.receiver.core.dmsdp.MirrorCommand
+
 import org.caro.receiver.core.auth.AuthFailure
 import org.caro.receiver.core.auth.HiCarAuthAction
 import org.caro.receiver.core.common.MalformedMessageException
@@ -174,11 +176,23 @@ class ReceiverSession internal constructor(
     /** 这一轮喂视频时交出的帧带的断档情况，喂完各写一条诊断。 */
     private val videoGaps = ArrayList<VideoGap>()
 
+    private var mirrorSecure = false
+    private var videoSuppressed = false
+    private var suppressPartialFrame = false
+
     private val sinkAdapter = AccessUnitSink { unit ->
         framesDelivered++
         unit.gapBefore?.let { videoGaps += it }
         try {
-            videoSink.onAccessUnit(unit)
+            // 在协议线程上截断受保护画面，不让它进入解码器和重放缓存，也不依赖主线程遮罩的时序。
+            if (mirrorSecure || suppressPartialFrame) {
+                suppressPartialFrame = false
+                if (!videoSuppressed) videoSink.onVideoSuppressed()
+                videoSuppressed = true
+            } else {
+                videoSuppressed = false
+                videoSink.onAccessUnit(unit)
+            }
         } catch (e: Exception) {
             throw SinkFailure(describe(e))
         }
@@ -421,7 +435,9 @@ class ReceiverSession internal constructor(
             dmsdpControl -> {
                 handleDmsdp(call(SessionLayer.DMSDP) { checkNotNull(dmsdp).onClosed(DmsdpChannel.CONTROL, nowMillis) }, out)
                 if (!ended) {
-                    if (hisightActive()) {
+                    if (config.mirror != null && hisightActive()) {
+                        finish(EndReason.PeerClosed(SessionChannel.DMSDP_CONTROL, "手机镜像无法继续接收隐私状态"), out)
+                    } else if (hisightActive()) {
                         diag(SessionLayer.SESSION, "设备控制连接被手机关闭，投屏继续", out)
                     } else {
                         finish(EndReason.PeerClosed(SessionChannel.DMSDP_CONTROL, "投屏还没开始"), out)
@@ -501,7 +517,7 @@ class ReceiverSession internal constructor(
      * 动作顺序不对时抛 [IllegalStateException]，会话不受影响。与其他方法一样要在协议线程上调用。
      */
     fun sendInput(input: HiSightInput): List<SessionOutput> {
-        if (ended || hisightEnded) return emptyList()
+        if (ended || hisightEnded || mirrorSecure) return emptyList()
         val hs = hisight ?: return emptyList()
         val outputs = hs.sendInput(input)
         if (outputs.isEmpty()) return emptyList()
@@ -621,7 +637,7 @@ class ReceiverSession internal constructor(
     }
 
     fun sendShortcutKey(keyCode: String, allowWhenUnplugged: Boolean = false): List<SessionOutput> {
-        if (ended) return emptyList()
+        if (ended || mirrorSecure) return emptyList()
         val layer = dmsdp ?: return emptyList()
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendShortcutKey(keyCode, allowWhenUnplugged) }, out) }
     }
@@ -632,7 +648,7 @@ class ReceiverSession internal constructor(
             config.traceHiCar("BLOCKED 550 HiSight action=$actionCode reason=$reason")
             return emptyList()
         }
-        if (ended || hisightEnded) return blocked("投屏已结束")
+        if (ended || hisightEnded || mirrorSecure) return blocked("投屏已结束或处于隐私遮挡")
         if (!config.isDataTypePlugged(550)) return blocked("开关关闭")
         val ep = remote?.takeIf { it.state == State.OPEN } ?: return blocked("回控连接未打开")
         val frame = hisight?.sendVirtualKeyEvent(actionCode) ?: return blocked("未协商对应虚拟键或编码器未就绪")
@@ -724,6 +740,17 @@ class ReceiverSession internal constructor(
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendVoiceWakeup(start) }, out) }
+    }
+
+    /** 窗口只能请求模式切换，首帧由视频通道确认。 */
+    fun sendMirror(command: MirrorCommand): List<SessionOutput> {
+        if (ended || hisightEnded || mirrorSecure || config.mirror == null || command == MirrorCommand.FIRST_FRAME) return emptyList()
+        return session { out -> mirrorCommand(command, out) }
+    }
+
+    private fun mirrorCommand(command: MirrorCommand, out: Out) {
+        val layer = dmsdp ?: return
+        handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMirror(command) }, out)
     }
 
     /** 发送通用设备控制数据（如 HiCar 融合桌面通道）。 */
@@ -877,6 +904,9 @@ class ReceiverSession internal constructor(
                     authSucceeded = true
                     phoneVersion = a.phoneVersion
                     out.add(SessionEvent.Authenticated(a.mode))
+                    if (config.desktop?.mode == DesktopMode.MIRROR) {
+                        out.add(SessionEvent.MirrorChanged(config.mirror?.initialState))
+                    }
                     if (pendingDmsdpRequests.isNotEmpty()) {
                         val waiting = ArrayList(pendingDmsdpRequests)
                         pendingDmsdpRequests.clear()
@@ -1001,6 +1031,16 @@ class ReceiverSession internal constructor(
                     config.desktop?.inspectDevice(o.device, config.traceHiCar)
                     diag(SessionLayer.DMSDP, o.toString(), out)
                     out.add(SessionEvent.PeerDeviceInfoExchanged)
+                }
+                is DmsdpEvent.MirrorChanged -> {
+                    val enteringSecure = o.state.secure && !mirrorSecure
+                    mirrorSecure = o.state.secure
+                    out.add(SessionEvent.MirrorChanged(o.state, windowUpdate = true))
+                    // 不能只在界面吞掉后续输入，否则遮挡前按下的触点或按键会一直留在手机和回控编码器里。
+                    val hs = hisight
+                    if (enteringSecure && hs != null && !hisightEnded) {
+                        handleHiSight(call(SessionLayer.HISIGHT) { hs.releaseInputs() }, out)
+                    }
                 }
                 is DmsdpEvent.UnhandledDeviceData ->
                     out.add(SessionEvent.DeviceData(o.module, o.type, o.data))
@@ -1208,11 +1248,15 @@ class ReceiverSession internal constructor(
         val hs = checkNotNull(hisight)
         val before = framesDelivered
         call(SessionLayer.HISIGHT) { hs.feedVideo(data, offset, length) }
+        if (mirrorSecure && length > 0) suppressPartialFrame = hs.hasPartialVideoFrame
         for (gap in videoGaps) {
             diag(SessionLayer.HISIGHT, "视频断档：$gap（手机发送端拥塞时会整批丢掉普通帧），从下一帧接上，解码等关键帧", out)
         }
         videoGaps.clear()
-        if (before == 0L && framesDelivered > 0L) out.add(SessionEvent.VideoStarted(videoParameters))
+        if (before == 0L && framesDelivered > 0L) {
+            out.add(SessionEvent.VideoStarted(videoParameters))
+            if (config.mirror != null) mirrorCommand(MirrorCommand.FIRST_FRAME, out)
+        }
     }
 
     /**
@@ -1240,15 +1284,6 @@ class ReceiverSession internal constructor(
     private fun finish(reason: EndReason, out: Out) {
         if (ended) return
         ended = true
-        // 在关闭控制连接之前送出结束通知，避免任务排在执行器停止之后。
-        val controlLayer = dmsdp
-        if (config.desktop?.mirrorActive == true && config.isDataTypePlugged(546) &&
-            controlLayer != null && dmsdpControl?.state == State.OPEN) {
-            val raw = MirrorMessage.reply(10)
-            val outputs = quietly { controlLayer.sendDeviceData(1L, 546, raw.toByteArray()) }
-            for (o in outputs) if (o is DmsdpAction.Send) write(dmsdpEndpoint(o.channel), o.bytes, out)
-            config.traceHiCar("546 结束 send=$raw 生成写入=${outputs.any { it is DmsdpAction.Send }} ack=未确认")
-        }
         val hs = hisight
         if (hs != null && !hisightEnded) {
             hisightEnded = true

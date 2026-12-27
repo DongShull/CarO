@@ -1,11 +1,28 @@
 package org.caro.receiver.protocolhost
 
+import org.caro.receiver.core.dmsdp.MirrorState
+import org.caro.receiver.core.session.SessionEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class HiCarCapabilityRegistryTest {
+    @Test
+    fun mirrorDiagnosticsSeparateNegotiationFromWindowTrafficAndClearOnFallback() {
+        val registry = ProtocolCapabilityRegistry
+        registry.resetForTest()
+        fun status() = registry.entries.value.single { it.type == 546 }.state
+        val mirror = MirrorState(false, false, false, 360, 720)
+        registry.updateMirror(SessionEvent.MirrorChanged(mirror))
+        assertEquals(ProtocolCapabilityRegistry.Availability.WAITING, status())
+        registry.updateMirror(SessionEvent.MirrorChanged(mirror, windowUpdate = true))
+        assertEquals(ProtocolCapabilityRegistry.Availability.AVAILABLE, status())
+        registry.updateMirror(SessionEvent.MirrorChanged(null))
+        assertEquals(ProtocolCapabilityRegistry.Availability.PHONE_NOT_OPENED, status())
+        registry.resetForTest()
+    }
+
     @Test
     fun registryIncludesMirrorAlongsideOriginalTypes() {
         val types = ProtocolCapabilityRegistry.entries.value.map { it.type }

@@ -1,5 +1,9 @@
 package org.caro.receiver.core.session
 
+import org.caro.receiver.core.dmsdp.MirrorCommand
+import org.caro.receiver.core.dmsdp.IndependentLayout
+import org.caro.receiver.core.dmsdp.IndependentArea
+
 import org.caro.receiver.core.auth.AuthFailure
 import org.caro.receiver.core.auth.HcError
 import org.caro.receiver.core.auth.HiCarAuthAction
@@ -15,6 +19,7 @@ import org.caro.receiver.core.hisight.HiSightEndReason
 import org.caro.receiver.core.hisight.HiSightInput
 import org.caro.receiver.core.hisight.HiSightOutput
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -28,7 +33,7 @@ class ReceiverSessionTest {
 
     /** 记下动作里出现的 id 与通道，把输出描述成便于比较的短文本。 */
     private class Driver(
-        config: ReceiverConfig = Synthetic.config(),
+        val config: ReceiverConfig = Synthetic.config(),
         sink: AccessUnitSink = AccessUnitSink { },
     ) {
         val layers = FakeLayers()
@@ -156,6 +161,101 @@ class ReceiverSessionTest {
     }
 
     private fun List<String>.endReason(): String = single { it.startsWith("event Ended") }
+
+    private fun mirrorConfig() = Synthetic.config(desktop = DesktopSession(
+        DesktopMode.MIRROR, { null }, { _, _ -> },
+        independentLayout = IndependentLayout.COMPACT,
+        independentArea = IndependentArea(1200, 680),
+    )).also { it.authDeviceInfo(mirrorHandshake()) }
+
+    @Test
+    fun mirrorSharesOneCanvasAndSendsFirstFrameOnlyOnce() {
+        val d = Driver(mirrorConfig())
+        val display = d.config.dmsdpDisplay()
+        val video = d.config.hisightConfig()
+        assertEquals(1920, display.width)
+        assertEquals(1088, display.height)
+        assertEquals(display.width, video.videoWidth)
+        assertEquals(display.height, video.videoHeight)
+        d.toPlaying()
+        assertTrue(d.session.sendMirror(MirrorCommand.FIRST_FRAME).isEmpty())
+        val notification = "write DMSDP_CONTROL mirror:FIRST_FRAME"
+        assertTrue(notification in d.data(SessionChannel.VIDEO, "frame"))
+        assertFalse(notification in d.data(SessionChannel.VIDEO, "frame"))
+        assertFalse(notification in d.stop())
+    }
+
+    @Test
+    fun protectedFramesNeverReachTheDecoderOrItsReplayCache() {
+        val calls = mutableListOf<String>()
+        val d = Driver(mirrorConfig(), object : AccessUnitSink {
+            override fun onAccessUnit(unit: AccessUnit) { calls += "video" }
+            override fun onVideoSuppressed() { calls += "clear" }
+        })
+        d.toPlaying()
+        val state = d.config.mirror!!.initialState
+        d.layers.dmsdp.onFeed = { _, text -> listOf(DmsdpEvent.MirrorChanged(state.copy(secure = text == "hide"))) }
+        d.data(SessionChannel.VIDEO, "frame")
+        d.data(SessionChannel.DMSDP_CONTROL, "hide")
+        repeat(3) { d.data(SessionChannel.VIDEO, "frame") }
+        d.data(SessionChannel.DMSDP_CONTROL, "show")
+        assertEquals(listOf("video", "clear"), calls)
+        d.data(SessionChannel.VIDEO, "frame")
+        d.data(SessionChannel.DMSDP_CONTROL, "hide")
+        d.data(SessionChannel.VIDEO, "frame")
+        assertEquals(listOf("video", "clear", "video", "clear"), calls)
+        d.stop()
+    }
+
+    @Test
+    fun privacyFollowsAPartialFrameAcrossUnmaskWithoutDroppingTheFollowingFrame() {
+        val calls = mutableListOf<String>()
+        val d = Driver(mirrorConfig(), object : AccessUnitSink {
+            override fun onAccessUnit(unit: AccessUnit) { calls += "video" }
+            override fun onVideoSuppressed() { calls += "clear" }
+        })
+        d.toPlaying()
+        val state = d.config.mirror!!.initialState
+        d.layers.dmsdp.onFeed = { _, text -> listOf(DmsdpEvent.MirrorChanged(state.copy(secure = text == "hide"))) }
+        d.data(SessionChannel.DMSDP_CONTROL, "hide")
+        d.data(SessionChannel.VIDEO, "partial")
+        d.data(SessionChannel.DMSDP_CONTROL, "show")
+        d.data(SessionChannel.VIDEO, "tail+frame")
+        assertEquals(listOf("clear", "video"), calls)
+        d.data(SessionChannel.DMSDP_CONTROL, "hide")
+        d.data(SessionChannel.DMSDP_CONTROL, "show")
+        d.data(SessionChannel.VIDEO, "frame")
+        assertEquals(listOf("clear", "video", "video"), calls)
+    }
+
+    @Test
+    fun mirrorEndsWhenThePrivacyControlChannelCloses() {
+        val d = Driver(mirrorConfig())
+        d.toPlaying()
+        assertTrue("隐私状态" in d.closed(SessionChannel.DMSDP_CONTROL).endReason())
+        assertTrue(d.session.sendMirror(MirrorCommand.ENTER).isEmpty())
+    }
+
+    @Test
+    fun mirrorPrivacyReleasesActiveInputsAndBlocksQueuedOnesUntilThePhoneClearsIt() {
+        val d = Driver(mirrorConfig())
+        d.toPlaying()
+        val state = d.config.mirror!!.initialState
+        d.layers.dmsdp.onFeed = { _, text -> listOf(DmsdpEvent.MirrorChanged(state.copy(secure = text == "hide"))) }
+        val touch = HiSightInput.Touch(HiSightInput.Touch.Action.DOWN, listOf(HiSightInput.Point(0, 2, 3)), 360, 720)
+        val key = HiSightInput.Key(HiSightInput.Key.Action.DOWN, 4, 0L)
+        assertTrue(d.session.sendInput(touch).isNotEmpty())
+        assertTrue(d.session.sendInput(key).isNotEmpty())
+        assertTrue("write REMOTE_CONTROL release" in d.data(SessionChannel.DMSDP_CONTROL, "hide"))
+        assertFalse("write REMOTE_CONTROL release" in d.data(SessionChannel.DMSDP_CONTROL, "hide"))
+        assertTrue(d.session.sendInput(touch).isEmpty())
+        assertTrue(d.session.sendInput(key).isEmpty())
+        assertTrue(d.session.sendMirror(MirrorCommand.ENTER).isEmpty())
+        d.data(SessionChannel.DMSDP_CONTROL, "show")
+        assertTrue(d.session.sendMirror(MirrorCommand.ENTER).isNotEmpty())
+        assertTrue(d.session.sendInput(touch).isNotEmpty())
+        assertTrue(d.session.sendInput(key).isNotEmpty())
+    }
 
     // ---------------- 完整顺序 ----------------
 

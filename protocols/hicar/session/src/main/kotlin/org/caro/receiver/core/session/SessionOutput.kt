@@ -169,6 +169,13 @@ class VideoParameters(
  * 大致按出现的先后排列。
  */
 sealed class SessionEvent : SessionOutput {
+    class MirrorChanged(
+        val state: org.caro.receiver.core.dmsdp.MirrorState?,
+        val windowUpdate: Boolean = false,
+    ) : SessionEvent() {
+        override fun toString() = "MirrorChanged(启用=${state != null})"
+    }
+
 
     /** 控制监听已经开好：现在可以发 carInfo，让手机切成 USB 网卡来连。 */
     class ControlListening(val port: Int) : SessionEvent() {

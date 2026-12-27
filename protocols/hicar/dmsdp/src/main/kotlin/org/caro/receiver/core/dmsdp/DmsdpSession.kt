@@ -63,6 +63,18 @@ class DmsdpSession(
 
     // 扬声器的 2102 要看连上的是哪台手机，所以在回服务声明时才问扬声器（它在下面才建，用到时早已建好）。
     private val devices = DeviceMessageHandler(config) { speaker?.declaredProfile() ?: "" }
+    private val mirror = config.mirror?.let {
+        MirrorSession(it) { type, data, out -> sendRecord(MODULE_MANAGEMENT, type, data, out, silentTrace = true) }
+    }
+
+    fun sendMirror(command: MirrorCommand): List<DmsdpOutput> {
+        val target = mirror ?: return emptyList()
+        if (failed || closed || !isEncrypted || !config.isDataTypePlugged(MirrorSession.WINDOW)) return emptyList()
+        val out = Outputs()
+        target.command(command, out)
+        return out.list
+    }
+
     private val files = config.fileShare?.let { IncomingFileTransfer(config, it) }
     private val fusionManagement = if (config.fusionManagement) FusionManagementChannel(config) else null
     private val speaker = config.speaker?.let {
@@ -924,7 +936,12 @@ class DmsdpSession(
     }
 
     private fun onDeviceRecord(record: DeviceRecord, nowMillis: Long, out: Outputs) {
+        if (mirror != null && record.module == MODULE_MANAGEMENT && record.type == MirrorSession.WINDOW) {
+            mirror.receive(record.data, out)
+            return
+        }
         if (record.module == PhoneStateMessages.MODULE_CONTROL &&
+            record.type != MirrorSession.WINDOW &&
             record.type != TYPE_CALL_META_DATA &&
             record.type != TYPE_MEDIA_METADATA &&
             record.type !in RESERVED_UNSPECIFIED_TYPES
@@ -1974,7 +1991,7 @@ class DmsdpSession(
         return DmsdpEvent.CodecAbilityReceived(isSupport, raw)
     }
 
-    private data class ParsedMediaMetadata(
+    private class ParsedMediaMetadata(
         val event: DmsdpEvent.MediaMetadataUpdated?,
         val silentElapsedOnly: Boolean = false,
     )

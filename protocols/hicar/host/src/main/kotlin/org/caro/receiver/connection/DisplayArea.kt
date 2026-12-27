@@ -21,6 +21,9 @@ object DisplayArea {
     @Volatile
     var measuredNavigationBarHeight: Int = 0
 
+    @Volatile var measuredStatusBarHeight: Int? = null
+    @Volatile var measuredCutoutTop: Int = 0
+
     /** 声明用的屏幕参数：全屏时是整块屏幕，不全屏时高度减去底部导航栏；DPI 与安全区按当前车型显示策略调整。 */
     fun screenFor(context: Context, fullScreen: Boolean): ScreenSpec {
         val base = DeviceInfo.screen(context)
@@ -44,7 +47,8 @@ object DisplayArea {
     }
 
     @SuppressLint("DiscouragedApi", "InternalInsetResource")
-    private fun statusBarHeight(context: Context): Int {
+    fun statusBarHeight(context: Context): Int {
+        measuredStatusBarHeight?.let { return it }
         val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
         return if (id != 0) context.resources.getDimensionPixelSize(id) else 0
     }

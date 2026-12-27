@@ -109,6 +109,8 @@ sealed class DmsdpAction : DmsdpOutput {
 
 /** 协议事件。toString 不输出设备标识、JSON 正文或文件内容。 */
 sealed class DmsdpEvent : DmsdpOutput {
+    data class MirrorChanged(val state: MirrorState) : DmsdpEvent()
+
 
     // ---------- 控制连接 ----------
 
@@ -213,11 +215,11 @@ sealed class DmsdpEvent : DmsdpOutput {
     }
 
     /**
-     * 本层不处理的设备消息（module/type 组合），原样交出，没有应答。例如镜像相关的 module 1 / type 546，
+     * 本层不处理的设备消息（module/type 组合），原样交出，没有应答。例如未协商镜像时的 module 1 / type 546，
      * 以及没开文件分享时的 module 1 / type 17。要回复时用 [DmsdpSession.sendDeviceData]。
      */
     class UnhandledDeviceData(val module: Long, val type: Int, val data: ByteArray) : DmsdpEvent() {
-        override fun toString() = "UnhandledDeviceData(module=$module, type=$type, ${data.size} 字节：${preview(data)})"
+        override fun toString() = "UnhandledDeviceData(module=$module, type=$type, ${data.size} 字节)"
 
         private companion object {
             const val PREVIEW_BYTES = 160

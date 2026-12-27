@@ -1,0 +1,21 @@
+<resources>
+    <string name="mirror_window_failed">无法显示悬浮窗，已停止投屏。请检查悬浮窗权限。</string>
+    <string name="mirror_unsupported">本次连接未能启用手机镜像，已使用普通 HiCar。</string>
+    <string name="mirror_enter">独立投屏</string>
+    <string name="mirror_exit">返回镜像</string>
+    <string name="mirror_exit_hint">请先解锁手机或退出应用内全屏，再返回镜像</string>
+    <string name="mirror_private">手机正在显示隐私内容</string>
+    <string name="mirror_minimize">收起</string>
+    <string name="mirror_restore">展开投屏</string>
+    <string name="mirror_stop">停止投屏</string>
+    <string name="mirror_expand">放大窗口</string>
+    <string name="mirror_compact">缩小窗口</string>
+    <string name="mirror_resize">拖动调整宽高</string>
+    <string name="mirror_move">拖动窗口</string>
+    <string name="mirror_wait">等待手机</string>
+    <string name="mirror_guide_independent">仅部分应用支持独立投屏。在手机上打开应用，投屏图标亮起后即可切换。</string>
+    <string name="mirror_guide_size">放大 / 缩小</string>
+    <string name="mirror_guide_restore">轻点悬浮球恢复窗口</string>
+    <string name="mirror_guide_resize">小窗右下角可调大小</string>
+    <string name="mirror_preferences">HiCar 桌面与独立投屏</string>
+</resources>

@@ -13,12 +13,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.Window
 import android.widget.FrameLayout
-import org.caro.receiver.platform.display.MirrorSurfaceBridge
-import org.caro.receiver.platform.display.MirrorVideoHost
 import org.caro.receiver.projection.api.ProjectionInput
-import org.caro.receiver.projection.api.MirrorSize
-import org.caro.receiver.input.MirrorTouchSmoother
-import org.caro.receiver.platform.log.Log
 import org.caro.receiver.platform.media.DisplayRefreshRate
 import org.caro.receiver.platform.media.TouchMapper
 import org.caro.receiver.platform.media.VideoDecoder
@@ -48,7 +43,7 @@ import org.caro.receiver.platform.media.onMotionEvent
 class ProjectionView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
-) : FrameLayout(context, attrs), MirrorVideoHost {
+) : FrameLayout(context, attrs) {
 
     /** 输出 Surface 的接收方，在界面线程上同步回调。传 null 时必须在返回前停止往原来的 Surface 上画。 */
     fun interface SurfaceListener {
@@ -56,12 +51,10 @@ class ProjectionView @JvmOverloads constructor(
     }
 
     /** 换算好的触摸事件，在主线程上依次回调；没设置时触摸照常跟踪但不发出。 */
-    override fun view(): android.view.View = this
-
-    override var onInput: ((ProjectionInput) -> Unit)? = null
+    var onInput: ((ProjectionInput) -> Unit)? = null
 
     /** 挂到窗口上时是否藏起状态栏和导航栏（离开窗口时恢复）。 */
-    override var immersive: Boolean = true
+    var immersive: Boolean = true
         set(value) {
             if (field == value) return
             field = value
@@ -71,17 +64,16 @@ class ProjectionView @JvmOverloads constructor(
 
     private val surfaceView = SurfaceView(context)
     private val touchMapper = TouchMapper(edgeSlopPx = EDGE_SLOP_DP * resources.displayMetrics.density)
-    private val mirrorTouchSmoother = MirrorTouchSmoother(deliver = { touch -> onInput?.invoke(touch) })
     private var surface: Surface? = null
     private var surfaceListener: SurfaceListener? = null
     private var attachedDecoder: VideoDecoder? = null
     private var videoWidth = 0
     private var videoHeight = 0
     private var barsHidden = false
-    private var fixedMirrorSurfaceSize: MirrorSize? = null
-    private val mirrorSurfaceApplier = MirrorSurfaceBridge.SurfaceApplier { fixedSize, reason ->
-        applyMirrorSurfaceSize(fixedSize, reason)
-    }
+    private var contentWidth = 0
+    // 悬浮窗跟随系统分发节拍，仍展开 HiCar 手势的历史采样点。
+    internal var floating = false
+    internal val mirrorSurface: Surface? get() = if (floating) surface else null
 
     init {
         setBackgroundColor(Color.BLACK)
@@ -101,7 +93,7 @@ class ProjectionView @JvmOverloads constructor(
     }
 
     /** 把画面交给 [decoder]（null 解绑）。换解码器时旧的先收到 null。主线程调用，重复传同一个解码器没有影响。 */
-    override fun attachDecoder(decoder: VideoDecoder?) {
+    fun attachDecoder(decoder: VideoDecoder?) {
         if (decoder === attachedDecoder) return
         replaceSurfaceListener(
             decoder?.let { d ->
@@ -122,12 +114,13 @@ class ProjectionView @JvmOverloads constructor(
     }
 
     /** 视频画面尺寸（解码器 onVideoSizeChanged 给的），决定显示比例和触摸换算；0 表示还不知道。任意线程。 */
-    override fun setVideoSize(width: Int, height: Int) {
+    fun setVideoSize(width: Int, height: Int, visibleWidth: Int = width) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            post { setVideoSize(width, height) }
+            post { setVideoSize(width, height, visibleWidth) }
             return
         }
-        if (width == videoWidth && height == videoHeight) return
+        if (width == videoWidth && height == videoHeight && visibleWidth == contentWidth) return
+        contentWidth = visibleWidth
         videoWidth = width
         videoHeight = height
         requestLayout()
@@ -138,14 +131,12 @@ class ProjectionView @JvmOverloads constructor(
      * 一般是回控连接就绪前的输入被静默丢弃了）时调用：这时补发抬起也会被拒。还按着的手指忽略到抬起为止，
      * 下一次按下重新开始。主线程调用。
      */
-    override fun resetTouches() {
-        mirrorTouchSmoother.reset()
+    fun resetTouches() {
         touchMapper.reset()
     }
 
     /** 失焦、离开窗口：手机上按着的一组按上次的位置抬起，免得手机那边一直按着。 */
     private fun releaseTouches() {
-        mirrorTouchSmoother.reset()
         deliver(touchMapper.cancel())
     }
 
@@ -153,7 +144,7 @@ class ProjectionView @JvmOverloads constructor(
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         val viewport = viewportFor(measuredWidth, measuredHeight) ?: return
         surfaceView.measure(
-            MeasureSpec.makeMeasureSpec(viewport.width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(viewport.surfaceWidth, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(viewport.height, MeasureSpec.EXACTLY),
         )
     }
@@ -162,7 +153,7 @@ class ProjectionView @JvmOverloads constructor(
         super.onLayout(changed, left, top, right, bottom)
         // 显示画面的 Surface 摆在等比缩放后的矩形里，触摸按同一个矩形换算。
         val viewport = viewportFor(right - left, bottom - top)
-        if (viewport != null) surfaceView.layout(viewport.left, viewport.top, viewport.right, viewport.bottom)
+        if (viewport != null) surfaceView.layout(viewport.surfaceLeft, viewport.top, viewport.surfaceLeft + viewport.surfaceWidth, viewport.bottom)
         deliver(touchMapper.setViewport(viewport))
     }
 
@@ -171,57 +162,21 @@ class ProjectionView @JvmOverloads constructor(
      * HiCar 本地 UIBC 适合高频原生手感；CarPlay 经 Wi-Fi 加密 TCP 发送 HID 报文，关闭非缓冲可按 60Hz VSync 合并，
      * 防止上行小包风暴抢占无线信道、拖慢画面与跟手度。
      */
-    override var unbufferedTouch: Boolean = true
+    var unbufferedTouch: Boolean = true
 
-    /**
-     * 是否处于镜像小窗模式：开启时仅对小窗触摸启用 60Hz 合并与一阶低通平滑（不展开历史采样点），
-     * 抑制小窗 2.5~3x 坐标增益下的手抖窜动；全屏投屏、经典、融合模式为 false，完全不走此分支。
-     */
-    override var mirrorSmallWindow: Boolean = false
-        set(value) {
-            if (field == value) return
-            field = value
-            mirrorTouchSmoother.reset()
-        }
-
-    // 触摸原样转给手机，本地没有点击动作，无障碍的 performClick 没有意义。
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val useUnbuffered = unbufferedTouch && !mirrorSmallWindow
-        if (useUnbuffered && event.actionMasked == MotionEvent.ACTION_DOWN) {
-            requestUnbufferedDispatch(event)
-        }
-        val touches = touchMapper.onMotionEvent(event, includeHistory = useUnbuffered)
-        if (mirrorSmallWindow) {
-            for (touch in touches) mirrorTouchSmoother.offer(touch)
-        } else {
-            deliver(touches)
-        }
+        if (!floating && unbufferedTouch && event.actionMasked == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(event)
+        deliver(touchMapper.onMotionEvent(event, includeHistory = unbufferedTouch))
         return true
-    }
-
-    /** 同步设置或恢复镜像小窗 SurfaceHolder 缓冲区尺寸（仅在镜像模式调用，全屏/经典/融合保持默认）。 */
-    override fun applyMirrorSurfaceSize(fixedSize: MirrorSize?, reason: String) {
-        if (fixedSize == fixedMirrorSurfaceSize) return
-        val prev = fixedMirrorSurfaceSize
-        fixedMirrorSurfaceSize = fixedSize
-        if (fixedSize != null) {
-            surfaceView.holder.setFixedSize(fixedSize.width, fixedSize.height)
-            Log.i("CarO-MirrorSurface", "SurfaceHolder.setFixedSize(${fixedSize.width}x${fixedSize.height}) prev=$prev reason=$reason")
-        } else {
-            surfaceView.holder.setSizeFromLayout()
-            Log.i("CarO-MirrorSurface", "SurfaceHolder.setSizeFromLayout() prev=$prev reason=$reason")
-        }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        MirrorSurfaceBridge.register(mirrorSurfaceApplier)
         if (immersive) hideSystemBars()
     }
 
     override fun onDetachedFromWindow() {
-        MirrorSurfaceBridge.unregister(mirrorSurfaceApplier)
         releaseTouches()
         restoreSystemBars()
         super.onDetachedFromWindow()
@@ -253,7 +208,7 @@ class ProjectionView @JvmOverloads constructor(
 
     private fun viewportFor(width: Int, height: Int): VideoViewport? =
         if (width > 0 && height > 0 && videoWidth > 0 && videoHeight > 0) {
-            VideoViewport(width, height, videoWidth, videoHeight)
+            VideoViewport(width, height, videoWidth, videoHeight, contentWidth)
         } else {
             null
         }
@@ -264,7 +219,7 @@ class ProjectionView @JvmOverloads constructor(
     }
 
     /** 「全屏显示」：false 时只藏状态栏、保留底部导航栏（见 [SystemBars.hide]）。在 [immersive] 之前设。 */
-    override var fullScreen: Boolean = true
+    var fullScreen: Boolean = true
 
     private fun hideSystemBars() {
         val window = hostWindow() ?: return

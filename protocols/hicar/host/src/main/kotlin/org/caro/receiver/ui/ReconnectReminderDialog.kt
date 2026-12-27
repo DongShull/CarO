@@ -28,6 +28,10 @@ fun pendingSettingsSnapshot(context: Context, settings: AppSettings): Map<Pendin
                 settings.fusionDpi.toString()
             } else ""
             PendingSetting.CLARITY -> ClarityPreferences(context).clarity.key
+            PendingSetting.DESKTOP_MODE -> if (settings.desktopMode == org.caro.receiver.core.session.DesktopMode.MIRROR) {
+                listOf(settings.desktopMode, org.caro.receiver.startup.BootStart.canDrawOverlays(context),
+                    settings.independentLayout, settings.expandIndependent).joinToString()
+            } else settings.desktopMode.name
             PendingSetting.FULL_SCREEN -> settings.fullScreen.toString()
             PendingSetting.MEDIA_KEYS -> MediaKeyPreferences(context).anyEnabled.toString()
             PendingSetting.BLUETOOTH_ADDRESS -> settings.manualBluetoothAddress.orEmpty()
@@ -63,6 +67,7 @@ private fun PendingSetting.label(): Int = when (this) {
     PendingSetting.UI_SCALE -> R.string.settings_ui_scale
     PendingSetting.FUSION_DPI -> R.string.settings_fusion_dpi
     PendingSetting.CLARITY -> R.string.settings_clarity
+    PendingSetting.DESKTOP_MODE -> R.string.mirror_preferences
     PendingSetting.FULL_SCREEN -> R.string.settings_full_screen
     PendingSetting.MEDIA_KEYS -> R.string.settings_media_keys
     PendingSetting.BLUETOOTH_ADDRESS -> R.string.settings_bt

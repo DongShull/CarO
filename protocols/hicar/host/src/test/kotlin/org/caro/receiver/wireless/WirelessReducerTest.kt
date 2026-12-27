@@ -3,6 +3,7 @@ package org.caro.receiver.wireless
 import org.caro.receiver.connection.Phase
 import org.caro.receiver.core.auth.AuthMode
 import org.caro.receiver.core.dmsdp.KeepAliveMode
+import org.caro.receiver.core.dmsdp.MirrorState
 import org.caro.receiver.core.session.SessionEvent
 import org.caro.receiver.core.session.SessionLayer
 import org.caro.receiver.core.session.VideoParameters
@@ -45,6 +46,21 @@ class WirelessReducerTest {
         wireless(WirelessEvent.DataChannelNegotiated(5745)),
         wireless(WirelessEvent.ConnectionInfoSent(41000, "02:aa:bb:cc:dd:ee", 149)),
     )
+
+    @Test
+    fun bluetoothMirrorSurvivesWifiStartAndClearsOnNewAttempt() {
+        val mirror = MirrorState(false, false, false, 360, 720)
+        val state = run(
+            *untilJoin, session(SessionEvent.MirrorChanged(mirror)),
+            session(SessionEvent.PhoneConnected("192.168.49.2")),
+            session(SessionEvent.VideoNegotiated(video)), session(SessionEvent.VideoStarted(video)),
+        )
+        assertEquals(Phase.PROJECTING, state.projection.phase)
+        assertEquals(mirror, state.projection.mirror)
+        val next = run(WirelessSignal.AttemptStarted(2), from = state)
+        assertNull(next.projection.mirror)
+        assertFalse(next.projection.mirrorUnavailable)
+    }
 
     @Test
     fun startsIdleAndPreparesOnStart() {

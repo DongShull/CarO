@@ -45,7 +45,8 @@ internal object DesktopNegotiation {
 
     fun decide(mode: DesktopMode, phone: List<Int>, remembered: Int?): Decision {
         val supported = if (mode == DesktopMode.FUSION) priority + 1 else priority
-        val common = phone.filter { it in supported }.distinct()
+        val common = if (mode == DesktopMode.MIRROR) priority.filter { it in phone }
+            else phone.filter { it in supported }.distinct()
         if (mode == DesktopMode.CLASSIC) return Decision(common, null, "经典档")
         if (phone.size < 2) return Decision(common, null, "手机列表不足两个")
         if (common.size < 2) return Decision(common, null, "交集不足两个")

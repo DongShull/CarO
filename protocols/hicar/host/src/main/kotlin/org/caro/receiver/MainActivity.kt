@@ -80,7 +80,7 @@ import org.caro.receiver.ui.currentHomeWarnings
 import org.caro.receiver.ui.HomeScreen
 import org.caro.receiver.ui.CaroTheme
 import org.caro.receiver.ui.Palette
-import org.caro.receiver.ui.MirrorPanel
+import org.caro.receiver.mirror.MirrorSystemBars
 import org.caro.receiver.ui.ProjectionScreen
 import org.caro.receiver.ui.ReconnectReminderDialog
 import org.caro.receiver.ui.SettingsScreen
@@ -213,7 +213,7 @@ class MainActivity : ComponentActivity() {
         (application as? CaroApp)?.refreshPreProbeIfStale("界面恢复")
         CarHome.attach(this)
         measureNavigationBar()
-        (application as? CaroApp)?.syncMirrorOverlay("主界面恢复前台")
+        MirrorSystemBars.attach(window)
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -250,6 +250,10 @@ class MainActivity : ComponentActivity() {
         // 记下底部导航栏的实际高度（不管此刻显不显示），「全屏显示」关时按它让出画面、算声明尺寸。
         window.decorView.post {
             val insets = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView) ?: return@post
+            org.caro.receiver.connection.DisplayArea.measuredStatusBarHeight = insets.getInsetsIgnoringVisibility(
+                androidx.core.view.WindowInsetsCompat.Type.statusBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout(),
+            ).top
+            org.caro.receiver.connection.DisplayArea.measuredCutoutTop = insets.displayCutout?.safeInsetTop ?: 0
             val bar = insets.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.navigationBars()).bottom
             if (bar > 0) org.caro.receiver.connection.DisplayArea.measuredNavigationBarHeight = bar
         }
@@ -264,6 +268,7 @@ class MainActivity : ComponentActivity() {
         if (isFinishing) {
             (application as? CaroApp)?.restoreVehicleYieldOnExit("主界面关闭")
         }
+        MirrorSystemBars.detach(window)
         super.onDestroy()
     }
 
@@ -830,14 +835,22 @@ private fun AppRoot(
                 selectedProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionWireless = true
-                route = if (activeWirelessFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
+                route = when {
+                    wState.projection.mirror != null -> Screen.HOME
+                    activeWirelessFusion != null -> Screen.FUSION_HOME
+                    else -> Screen.PROJECTION
+                }
             }
             (state.phase == Phase.PROJECTING || activeWiredFusion != null) && autoShownAttempt != state.attempt -> {
                 autoShownAttempt = state.attempt
                 selectedProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionWireless = false
-                route = if (activeWiredFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
+                route = when {
+                    state.mirror != null -> Screen.HOME
+                    activeWiredFusion != null -> Screen.FUSION_HOME
+                    else -> Screen.PROJECTION
+                }
             }
             projectingExt != null && autoShownExtKey != extKey -> {
                 autoShownExtKey = extKey
@@ -924,7 +937,9 @@ private fun AppRoot(
             },
             onStop = wireless::stop,
             onShowProjection = {
-                if (wirelessProjecting) {
+                if (wState.projection.mirror != null && wirelessProjecting) {
+                    (context.applicationContext as? CaroApp)?.restoreMirror(true)
+                } else if (wirelessProjecting) {
                     projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                     projectionWireless = true
                     route = if (activeWirelessFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
@@ -957,25 +972,7 @@ private fun AppRoot(
         )
     }
 
-    val mirror by (if (projectionWireless) wireless.mirrorWindow else controller.mirrorWindow).collectAsState()
-    val caroApp = context.applicationContext as? CaroApp
-    val mirrorOverlayActive by (caroApp?.mirrorOverlay?.overlayActive
-        ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
-    val mirrorOverlayMissingPerm by (caroApp?.mirrorOverlay?.permissionMissing
-        ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
-    LaunchedEffect(mirror, screen) {
-        caroApp?.syncMirrorOverlay("主界面状态同步(screen=$screen)")
-    }
-    val openOverlaySettings = remember(context) {
-        {
-            runCatching {
-                context.startActivity(org.caro.receiver.startup.BootStart.overlaySettingsIntent(context))
-            }.onFailure {
-                runCatching { context.startActivity(org.caro.receiver.startup.BootStart.appDetailsIntent(context)) }
-            }
-            Unit
-        }
-    }
+    val mirror = if (projectionWireless) wState.projection.mirror else state.mirror
     val hiCarContent: @Composable () -> Unit = {
         val decoder by (if (projectionWireless) wireless.decoder else controller.decoder).collectAsState()
         val resets by (if (projectionWireless) wireless.touchResets else controller.touchResets).collectAsState()
@@ -985,7 +982,6 @@ private fun AppRoot(
             decoder = decoder,
             touchResets = resets,
             immersive = screen == Screen.PROJECTION || screen == Screen.FUSION_HOME,
-            mirrorSmallWindow = mirror?.fullscreen == false,
             onInput = { input ->
                 if (projectionWireless) wireless.sendInput(input) else controller.sendInput(input)
             },
@@ -1003,7 +999,7 @@ private fun AppRoot(
         }
     }
     val floating = screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
-        mirror?.fullscreen == false
+        mirror != null
     if (screen == Screen.HOME || floating) {
         HomeScreen(
             wired = state,
@@ -1012,7 +1008,9 @@ private fun AppRoot(
             actions = actions,
             wirelessActions = wirelessActions,
             onShowProjection = {
-                if (state.phase == Phase.PROJECTING) {
+                if (state.mirror != null && state.phase == Phase.PROJECTING) {
+                    (context.applicationContext as? CaroApp)?.restoreMirror(false)
+                } else if (state.phase == Phase.PROJECTING) {
                     projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                     projectionWireless = false
                     route = if (activeWiredFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
@@ -1062,27 +1060,8 @@ private fun AppRoot(
                     onSurfaceChanged = extBackend::attachSurface,
                 )
             }
-        } else if (fusion == null) {
-            // 系统悬浮窗接管小窗时，主界面不再重复挂载页内 MirrorPanel 与 VideoDecoder，避免双 Surface 抢占；退回车机桌面悬浮窗继续保留。
-            if (!mirrorOverlayActive) {
-                if (projectionWireless) {
-                    MirrorPanel(
-                        state = mirror,
-                        action = wireless::mirrorAction,
-                        overlayPermissionMissing = mirrorOverlayMissingPerm,
-                        onRequestOverlayPermission = openOverlaySettings,
-                        content = hiCarContent,
-                    )
-                } else {
-                    MirrorPanel(
-                        state = mirror,
-                        action = controller::mirrorAction,
-                        overlayPermissionMissing = mirrorOverlayMissingPerm,
-                        onRequestOverlayPermission = openOverlaySettings,
-                        content = hiCarContent,
-                    )
-                }
-            }
+        } else if (fusion == null && mirror == null) {
+            hiCarContent()
         }
     }
     if (fusion != null && (screen == Screen.FUSION_HOME || screen == Screen.PROJECTION)) {

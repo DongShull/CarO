@@ -278,6 +278,17 @@ class VideoDecoder @JvmOverloads constructor(
     /** 最近一帧到达的时间（毫秒，任意线程可读），还没收到过为 -1。 */
     @Volatile
     private var lastArrivalMs = -1L
+    val frameSilenceMs: Long get() = lastArrivalMs.let { if (it < 0) 0 else now() - it }
+
+    /** 隐私遮挡期间丢弃解码缓存，恢复时从关键帧开始。 */
+    fun onVideoSuppressed() {
+        lock.withLock {
+            if (!closed) {
+                clearDelayedLocked()
+                teardownLocked(null)
+            }
+        }
+    }
 
     // ---------------------------------------------------------------- 解码线程独占
 
@@ -1358,7 +1369,7 @@ class VideoDecoder @JvmOverloads constructor(
             // 登记后交给解码线程释放；条目与 runnable 一一对应，close() 可据此补齐未执行的释放。
             pendingAsyncReleases.add(released)
             handler.post {
-                val c = synchronized(lock) { pendingAsyncReleases.removeFirstOrNull() }
+                val c = lock.withLock { pendingAsyncReleases.removeFirstOrNull() }
                 c?.let { releaseQuietly(it) }
             }
             return null

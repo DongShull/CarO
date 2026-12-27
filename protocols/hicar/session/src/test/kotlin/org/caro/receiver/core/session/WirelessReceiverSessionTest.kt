@@ -26,9 +26,22 @@ class WirelessReceiverSessionTest {
     }
 
 
-    private class Driver(timeouts: WirelessTimeouts = WirelessTimeouts()) {
+    @Test
+    fun wirelessMirrorSurvivesBluetoothToWifiHandoff() {
+        val d = Driver(desktop = DesktopSession(DesktopMode.MIRROR, { null }, { _, _ -> }))
+        d.config.authDeviceInfo(mirrorHandshake())
+        d.toWifiConnected()
+        val state = d.outputs.filterIsInstance<WirelessOutput.Common>()
+            .map { it.output }.filterIsInstance<SessionEvent.MirrorChanged>().single().state
+        val wifi = checkNotNull(d.layers.wifiConfig)
+        assertEquals(wifi.mirror!!.initialState, state)
+        assertEquals(1600, wifi.hisightConfig().videoWidth)
+        assertEquals(900, wifi.dmsdpDisplay().height)
+    }
+
+    private class Driver(timeouts: WirelessTimeouts = WirelessTimeouts(), desktop: DesktopSession? = null) {
         val layers = FakeWirelessLayers()
-        val config = WirelessSynthetic.config(timeouts)
+        val config = WirelessSynthetic.config(timeouts, desktop = desktop)
         val session = WirelessReceiverSession(config, AccessUnitSink { }, layers)
         var now = 1_000L
         val rfcomm = HashMap<WirelessChannel, WirelessAction.ListenRfcomm>()

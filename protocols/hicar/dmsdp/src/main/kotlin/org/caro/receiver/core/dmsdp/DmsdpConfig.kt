@@ -108,6 +108,7 @@ class DmsdpConfig(
     val traceHiCar: (String) -> Unit = {},
     val isDataTypePlugged: (Int) -> Boolean = { true },
     val modemProbe: ModemProbe = ModemProbe.STOCK,
+    val mirror: MirrorConfig? = null,
 ) {
     val bluetoothMac: String = bluetoothMac.uppercase()
 
@@ -170,7 +171,10 @@ class DmsdpConfig(
             val defaultBitrate: Int,
             val maxBitrate: Int,
             val minBitrate: Int,
-        )
+        ) {
+            // Android 6 没有 Kotlin 默认生成的 Integer.hashCode(int)。
+            override fun hashCode(): Int = (defaultBitrate * 31 + maxBitrate) * 31 + minBitrate
+        }
 
         /** 统一码率夹取与推导（查证自原厂范围 500kbps..20Mbps），保证 101 properties 与 carDetail 严格同源同值。 */
         fun resolvedBitrates(): ResolvedBitrates {

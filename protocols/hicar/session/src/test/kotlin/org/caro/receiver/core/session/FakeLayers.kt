@@ -1,5 +1,7 @@
 package org.caro.receiver.core.session
 
+import org.caro.receiver.core.dmsdp.MirrorCommand
+
 import org.caro.receiver.core.auth.AuthFailure
 import org.caro.receiver.core.auth.AuthMode
 import org.caro.receiver.core.auth.HiCarAuthAction
@@ -44,6 +46,7 @@ internal object Synthetic {
         controlLocalFilter: Boolean = true,
         wallMillis: Long = 1_767_312_000_000L,
         audio: AudioSettings? = null,
+        desktop: DesktopSession? = null,
     ) = ReceiverConfig(
         identity = IDENTITY,
         bluetoothAddress = BLUETOOTH,
@@ -57,6 +60,7 @@ internal object Synthetic {
         wallClock = { wallMillis },
         timeZone = TimeZone.getTimeZone("UTC"),
         audio = audio,
+        desktop = desktop,
     )
 
     fun authRequest() = NearbyOutput.SocketRequest(19, 6, "hicarAuth", null)
@@ -185,6 +189,9 @@ internal class FakeAuth(private val calls: MutableList<String>) : AuthLayer {
  * `display` 通告投屏端口 7000。
  */
 internal class FakeDmsdp(private val calls: MutableList<String>) : DmsdpLayer {
+    override fun sendMirror(command: MirrorCommand) =
+        listOf(DmsdpAction.Send(DmsdpChannel.CONTROL, "mirror:$command".bytes()))
+
     override var nextTickAtMillis: Long? = null
     var onFeed: (DmsdpChannel, String) -> List<DmsdpOutput> = { channel, text ->
         when {
@@ -323,10 +330,26 @@ internal class FakeHiSight(private val calls: MutableList<String>) : HiSightLaye
     private fun maybePlay() =
         if (videoConnected && remoteConnected) listOf(HiSightOutput.Send(HiSightChannel.CONTROL, "PLAY".bytes())) else emptyList()
 
+    override var hasPartialVideoFrame = false
     override fun feedVideo(data: ByteArray, offset: Int, length: Int) {
         calls += "hisight.feedVideo($length)"
-        if (!ended) sink.onAccessUnit(unit)
+        if (ended) return
+        hasPartialVideoFrame = when (data.text(offset, length)) {
+            "partial" -> true
+            "tail+frame" -> {
+                sink.onAccessUnit(unit)
+                sink.onAccessUnit(unit)
+                false
+            }
+            else -> {
+                sink.onAccessUnit(unit)
+                false
+            }
+        }
     }
+
+    override fun releaseInputs() =
+        listOf(HiSightOutput.Send(HiSightChannel.REMOTE_CONTROL, "release".bytes()))
 
     override fun onVideoClosed(): List<HiSightOutput> {
         calls += "hisight.onVideoClosed"

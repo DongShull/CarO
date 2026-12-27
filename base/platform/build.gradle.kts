@@ -26,7 +26,6 @@ android {
 
 dependencies {
     api(project(":base:contract:projection-api"))
-    // 镜像几何默认值来自车型契约（纯 JVM），小窗尺寸取协议契约里的 MirrorSize。
     api(project(":base:contract:vehicle"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.androidx.core.ktx)

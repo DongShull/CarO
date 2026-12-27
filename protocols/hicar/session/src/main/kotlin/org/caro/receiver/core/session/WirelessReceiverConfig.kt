@@ -148,7 +148,6 @@ class WirelessReceiverConfig(
             supportsUsb -> CONNECT_ABILITY_BOTH
             else -> CONNECT_ABILITY_WIRELESS
         }
-        val dmsdpDisplay = wifiPhaseConfig(ReceiverConfig.WILDCARD).dmsdpDisplay()
         return linkedMapOf(
             "CONNECT_ABILITY_KEY" to ability,
             "CAR_MODE_ID" to identity.host.fullModel,
@@ -156,8 +155,7 @@ class WirelessReceiverConfig(
         ).apply {
             onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
             initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
-            ReceiverConfig.appendCarDetailKeys(this, dmsdpDisplay)
-            if (phone != null) desktop?.declare(phone, this, traceHiCar)
+            wifiPhaseConfig(ReceiverConfig.WILDCARD).appendDesktopDetails(this, phone)
             // 照原厂比亚迪 HiCarCarAdapter.withIsEnableIntegration(true) + CarAuthentication.setCarDetail：经典/镜像/融合三档常发 "true"。
             put("ENABLE_INTEGRATION", "true")
             ReceiverConfig.removeEmptyCarDetailEntries(this, traceHiCar)

@@ -24,7 +24,7 @@ vehicles/      车型适配（魔改安卓车机，只依赖 base/contract + bas
 
 1. **识别与默认值**：`VehicleProvider.matches(VehicleFingerprint)`、`VehicleIdentity.defaultOf(VehicleSetting)`；
    优先级固定为 用户设置 > 车型默认 > 通用默认；
-2. **显示**：`VehicleDisplay`（镜像小窗几何 `MirrorFrameSpec`、安全区 `safeInsetsPx`、DPI `preferredDpi`）；
+2. **显示**：`VehicleDisplay`（安全区 `safeInsetsPx`、DPI `preferredDpi`）。`MirrorFrameSpec` 仅保留接口兼容性，HiCar 镜像按悬浮窗可用区域布局；
 3. **方控**：`VehicleWheelKeys`（厂商私有键码表、配对语音键去重、直通键、日志键名、系统广播翻译）；
 4. **无障碍保活**：`AccessibilityKeepAlive`（真绑定状态、假绑定自愈、设置入口）；
 5. **车辆信号**：`VehicleSignals`（档位/驻车/车速/昼夜快照与订阅，拿不到报未知）；

@@ -505,11 +505,11 @@ object ProtocolCapabilityRegistry {
         Entry(
             type = 546,
             codeName = "DATA_TYPE_SMALL_WINDOW_STATE",
-            title = "小窗状态",
-            direction = "手→车",
+            title = "镜像与独立投屏",
+            direction = "双向",
             whatIsIt = "手机下发的小窗状态消息。",
             valueMeaning = "stateCode 和字符串化 JSON 的 stateData。",
-            translationRule = "镜像桌面回应尺寸与全屏请求，拔出后仅记录原文。",
+            translationRule = "镜像回应尺寸与首帧通知，按手机授权切换独立应用。拔出后停止当前镜像连接。",
             state = Availability.WAITING,
             missingSignal = "待手机推送 546",
             impact = "联动镜像窗口、全屏控制和安全蒙层。",
@@ -701,6 +701,25 @@ object ProtocolCapabilityRegistry {
                 for (listener in plugListeners) runCatching { listener(type, true) }
             }
         }
+    }
+
+    /** 认证选中镜像并不代表 546 已经收到窗口消息。诊断只记录归纳后的状态。 */
+    fun updateMirror(event: org.caro.receiver.core.session.SessionEvent.MirrorChanged) {
+        val state = event.state
+        val mode = when {
+            state == null -> "本次协商未启用镜像"
+            !event.windowUpdate -> "已协商镜像，等待手机窗口消息"
+            state.secure -> "隐私遮挡"
+            state.independent -> "独立投屏"
+            else -> "手机镜像"
+        }
+        val availability = when {
+            state == null -> Availability.PHONE_NOT_OPENED
+            event.windowUpdate -> Availability.AVAILABLE
+            else -> Availability.WAITING
+        }
+        update(546, availability, mode, missingSignal = if (event.windowUpdate) "已收到窗口状态" else mode,
+            stepTranslated = mode)
     }
 
     fun update(

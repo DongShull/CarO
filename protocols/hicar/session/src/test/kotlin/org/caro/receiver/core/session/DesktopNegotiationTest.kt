@@ -33,10 +33,10 @@ class DesktopNegotiationTest {
         assertEquals(null, info(listOf(1, 2), 2, DesktopMode.MIRROR)["DESKTOP_INFO_KEY"])
     }
 
-    @Test fun phoneOrderAndFieldOrderForMirror() {
+    @Test fun mirrorUsesPhoneDesktopFirstRegardlessOfPhoneOrder() {
         val params = Json.parseToJsonElement("""{"supportDesktops":[1,2,3]}""").jsonObject
         assertEquals(
-            """{"currentDesktop":3,"allDesktop":[2,3]}""",
+            """{"currentDesktop":3,"allDesktop":[3,2]}""",
             info(DesktopNegotiation.parse(params), mode = DesktopMode.MIRROR)["DESKTOP_INFO_KEY"],
         )
     }
@@ -55,7 +55,7 @@ class DesktopNegotiationTest {
     @Test fun userModeOverridesRememberedHistory() {
         // 之前记过融合(2)，用户切镜像(3)时必须声明 3，禁止记忆顶回 2
         assertEquals(
-            """{"currentDesktop":3,"allDesktop":[2,3]}""",
+            """{"currentDesktop":3,"allDesktop":[3,2]}""",
             info(listOf(1, 2, 3), remembered = 2, mode = DesktopMode.MIRROR)["DESKTOP_INFO_KEY"],
         )
         // 之前记过镜像(3)，用户切融合(2)时必须声明 2，禁止记忆顶回 3

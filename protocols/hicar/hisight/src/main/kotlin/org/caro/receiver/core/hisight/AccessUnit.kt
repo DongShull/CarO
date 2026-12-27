@@ -98,4 +98,5 @@ class VideoGap internal constructor(
 /** 接收视频访问单元。在调用 [HiSightReceiver.feedVideo] 的线程上同步回调。 */
 fun interface AccessUnitSink {
     fun onAccessUnit(unit: AccessUnit)
+    fun onVideoSuppressed() {}
 }

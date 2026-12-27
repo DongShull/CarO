@@ -198,6 +198,8 @@ data class ConnectionUiState(
     val attempt: Int = 0,
     /** 用户要求保持连接：从开始到停止（含等拔线重插）都是 true。 */
     val active: Boolean = false,
+    val mirror: org.caro.receiver.core.dmsdp.MirrorState? = null,
+    val mirrorUnavailable: Boolean = false,
 ) {
     /** 不输出连接码。 */
     override fun toString(): String =
@@ -299,6 +301,7 @@ object ConnectionReducer {
                 firstFrame = true,
                 video = event.video?.let(VideoInfo::of) ?: state.video,
             )
+            is SessionEvent.MirrorChanged -> state.copy(mirror = event.state, mirrorUnavailable = event.state == null)
             is SessionEvent.Diagnostic -> state
             // 回车机桌面由界面层处理（CarHome），媒体歌名与融合桌面数据不改连接状态。
             SessionEvent.ProjectionPaused, is SessionEvent.BrandIconRequested, is SessionEvent.MetaDataAbilityReceived, is SessionEvent.UserActiveDisconnect,

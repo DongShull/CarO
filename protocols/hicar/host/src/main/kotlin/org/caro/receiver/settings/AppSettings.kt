@@ -1,5 +1,7 @@
 package org.caro.receiver.settings
 
+import org.caro.receiver.core.dmsdp.IndependentLayout
+
 import android.content.Context
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,6 +38,15 @@ class AppSettings(context: Context) {
             }
             _meta514RequestMaskState.value = resolveMeta514RequestMask(value).mask
         }
+
+    var expandIndependent: Boolean
+        get() = prefs.getBoolean("expand_independent", true)
+        set(value) = prefs.edit { putBoolean("expand_independent", value) }
+
+    var independentLayout: IndependentLayout
+        get() = IndependentLayout.entries.firstOrNull { it.name == prefs.getString("independent_layout", null) }
+            ?: IndependentLayout.STANDARD
+        set(value) = prefs.edit { putString("independent_layout", value.name) }
 
     /** 兼容旧布尔读写：映射到 [desktopMode] 的镜像档与经典档。 */
     var mirrorDesktop: Boolean

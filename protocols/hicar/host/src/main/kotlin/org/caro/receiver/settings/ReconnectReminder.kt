@@ -11,6 +11,7 @@ enum class PendingSetting(val wirelessOnly: Boolean = false, val offIsImmediate:
     FPS,
     UI_SCALE,
     FUSION_DPI,
+    DESKTOP_MODE,
     CLARITY,
     FULL_SCREEN,
     MEDIA_KEYS,

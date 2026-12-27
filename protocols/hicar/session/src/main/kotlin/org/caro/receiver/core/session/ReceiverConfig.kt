@@ -1,9 +1,11 @@
 package org.caro.receiver.core.session
 
+import org.caro.receiver.core.auth.PhoneHandshake
 import org.caro.receiver.core.auth.HiCarAuthConfig
 import org.caro.receiver.core.auth.TrustStore
 import org.caro.receiver.core.common.identity.IdentityAssets
 import org.caro.receiver.core.dmsdp.DmsdpConfig
+import org.caro.receiver.core.dmsdp.MirrorConfig
 import org.caro.receiver.core.dmsdp.ModemProbe
 import org.caro.receiver.core.dmsdp.audio.AudioCodec
 import org.caro.receiver.core.dmsdp.audio.AudioTransport
@@ -150,10 +152,20 @@ class ReceiverConfig(
     private val effectiveDensity: Double
         get() = if (desktop?.mode == DesktopMode.FUSION) desktop.fusionDpi / FUSION_BASE_DPI else display.density
 
-    /** 与 101 properties 与 carDetail 共用的显示参数源，确保 1005/1006/1011/1012/1013/1014/1015/1017/1028/1029 同源同值。 */
-    internal fun dmsdpDisplay(): DmsdpConfig.Display = DmsdpConfig.Display(
-        width = display.width,
-        height = display.height,
+    internal val mirror get() = desktop?.mirrorConfig(display)
+
+    /** 首次握手就要使用独立投屏的画布，重试不支持镜像时也必须清除旧尺寸。 */
+    internal fun appendDesktopDetails(target: MutableMap<String, String>, phone: PhoneHandshake?) {
+        val negotiatingMirror = desktop?.mode == DesktopMode.MIRROR
+        if (phone != null && negotiatingMirror) desktop?.declare(phone, target, traceHiCar)
+        appendCarDetailKeys(target, dmsdpDisplay())
+        if (phone != null && !negotiatingMirror) desktop?.declare(phone, target, traceHiCar)
+    }
+
+    /** 101 properties 与 carDetail 共用显示参数。 */
+    internal fun dmsdpDisplay(mirror: MirrorConfig? = this.mirror): DmsdpConfig.Display = DmsdpConfig.Display(
+        width = mirror?.canvasWidth ?: display.width,
+        height = mirror?.canvasHeight ?: display.height,
         density = effectiveDensity,
         dpi = effectiveDpi,
         fps = display.fps,
@@ -168,6 +180,7 @@ class ReceiverConfig(
         localIp = localIp,
         phoneIp = phoneIp,
         display = dmsdpDisplay(),
+        mirror = mirror,
         speaker = audio?.let { DmsdpConfig.Speaker(it.transport, it.codec, it.multiBus, it.aacPhones, it.udpPhones) },
         mic = mic?.let { DmsdpConfig.Mic(it.profile) },
         fusionManagement = desktop?.mode == DesktopMode.FUSION,
@@ -187,11 +200,11 @@ class ReceiverConfig(
     )
 
     /** 投屏能力：屏幕和允许的编码尺寸都取画布尺寸（编码尺寸不超过画布）。 */
-    internal fun hisightConfig(): HiSightConfig = HiSightConfig(
-        screenWidth = display.width,
-        screenHeight = display.height,
-        videoWidth = display.width,
-        videoHeight = display.height,
+    internal fun hisightConfig(mirror: MirrorConfig? = this.mirror): HiSightConfig = HiSightConfig(
+        screenWidth = mirror?.canvasWidth ?: display.width,
+        screenHeight = mirror?.canvasHeight ?: display.height,
+        videoWidth = mirror?.canvasWidth ?: display.width,
+        videoHeight = mirror?.canvasHeight ?: display.height,
         fps = display.fps,
         dpi = effectiveDpi,
         gop = display.gop,
@@ -209,15 +222,14 @@ class ReceiverConfig(
      * 认证握手应答里回给手机的车机信息（值都是字符串）：有线连接的连接能力取值、完整车型编号、品牌，
      * 以及按 HiCar InitialConfig 规范声明的行车娱乐限制（`isOnlyParkAllow`）与初始深浅模式（`DAY_NIGHT_MODE`）。
      */
-    internal fun authDeviceInfo(phone: org.caro.receiver.core.auth.PhoneHandshake? = null): Map<String, String> = linkedMapOf(
+    internal fun authDeviceInfo(phone: PhoneHandshake? = null): Map<String, String> = linkedMapOf(
         "CONNECT_ABILITY_KEY" to CONNECT_ABILITY_WIRED,
         "CAR_MODE_ID" to identity.host.fullModel,
         "CAR_BRAND" to if (brandDisabled) BRAND_NOT_SUPPORT else identity.host.brand,
     ).apply {
         onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
         initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
-        appendCarDetailKeys(this, dmsdpDisplay())
-        if (phone != null) desktop?.declare(phone, this, traceHiCar)
+        appendDesktopDetails(this, phone)
         // 照原厂比亚迪 HiCarCarAdapter.withIsEnableIntegration(true) + CarAuthentication.setCarDetail：经典/镜像/融合三档常发 "true"。
         // 注意：不改动经典/镜像档 DESKTOP_INFO_KEY 及桌面协商逻辑，仅补此键。
         put("ENABLE_INTEGRATION", "true")

@@ -54,7 +54,12 @@ class FusionAppSocketProbe(
         val plaintextBase64: String?,
         val jsonObservation: String?,
         val error: String?,
-    )
+    ) {
+        // 保留数据类的值语义，避免生成 Android 6 不支持的静态 Boolean / Integer.hashCode。
+        override fun hashCode(): Int = java.util.Objects.hash(
+            mode, succeeded, looksLikeText, plaintextText, plaintextBase64, jsonObservation, error,
+        )
+    }
 
     data class FrameReport(
         val seq: Int,
@@ -68,6 +73,10 @@ class FusionAppSocketProbe(
         val rawFrameBase64: String,
         val attempts: List<DecryptAttempt>,
     ) {
+        override fun hashCode(): Int = java.util.Objects.hash(
+            seq, frameType, frameLen, endian, lenMeaning, ivBase64, ciphertextBytes, ciphertextBase64, rawFrameBase64, attempts,
+        )
+
         fun bestTextAttempt(): DecryptAttempt? =
             attempts.firstOrNull { it.succeeded && it.looksLikeText }
                 ?: attempts.firstOrNull { it.succeeded }
@@ -79,7 +88,9 @@ class FusionAppSocketProbe(
         val frames: List<FrameReport>,
         val bufferedBytes: Int,
         val note: String? = null,
-    )
+    ) {
+        override fun hashCode(): Int = java.util.Objects.hash(rawChunkBytes, rawChunkBase64, frames, bufferedBytes, note)
+    }
 
     fun feed(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): FeedReport {
         val slice = if (offset == 0 && length == data.size) data.copyOf() else data.copyOfRange(offset, offset + length)

@@ -1,5 +1,7 @@
 package org.caro.receiver.core.session
 
+import org.caro.receiver.core.dmsdp.MirrorCommand
+
 import org.caro.receiver.core.dmsdp.audio.CarAudioFocus
 import org.caro.receiver.core.hisight.HiSightInput
 import java.util.ArrayDeque
@@ -178,6 +180,8 @@ class WirelessRunnerBridge(
     fun sendVoiceWakeup(start: Boolean = true): List<SessionOutput> = route(session.sendVoiceWakeup(start))
 
     /** 发送通用设备控制数据（如 HiCar 融合桌面通道）；在协议线程上调用。 */
+    fun sendMirror(command: MirrorCommand): List<SessionOutput> = route(session.sendMirror(command))
+
     fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<SessionOutput> =
         route(session.sendDeviceData(module, type, data))
 

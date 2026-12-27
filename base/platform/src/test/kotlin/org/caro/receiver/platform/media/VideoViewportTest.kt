@@ -7,6 +7,66 @@ import kotlin.test.assertFailsWith
 class VideoViewportTest {
 
     @Test
+    fun sameCanvasFitsExpandedCompactAndExtremeWindows() {
+        // 只改变本地视频区域，源画布保持不变。奇数像素的余量留在下侧或右侧。
+        fun checkFrame(w: Int, h: Int, left: Int, top: Int, right: Int, bottom: Int) {
+            val vp = VideoViewport(w, h, 2400, 1080)
+            assertEquals(listOf(left, top, right, bottom), listOf(vp.left, vp.top, vp.right, vp.bottom), "${w}x$h")
+            assertEquals(vp.left, vp.surfaceLeft)
+            assertEquals(vp.width, vp.surfaceWidth)
+        }
+        checkFrame(1600, 720, 0, 0, 1600, 720)
+        checkFrame(533, 361, 0, 60, 533, 300)
+        checkFrame(120, 961, 0, 453, 120, 507)
+        checkFrame(1367, 90, 583, 0, 783, 90)
+    }
+
+    @Test
+    fun centeredPortraitUsesTheWholeStreamForDisplayAndTouch() {
+        // 原视频中只有第 720..1199 列是竖屏内容。缩小一半，窗口上下各留 30 像素。
+        val vp = VideoViewport(240, 600, 1920, 1080, contentWidth = 480)
+        assertEquals(listOf(0, 30, 240, 540), listOf(vp.left, vp.top, vp.width, vp.height))
+        assertEquals(-360, vp.surfaceLeft)
+        assertEquals(960, vp.surfaceWidth)
+        assertEquals(1920, vp.videoWidth)
+        assertEquals(1080, vp.videoHeight)
+        assertEquals(720, vp.videoX(0f))
+        assertEquals(960, vp.videoX(120f))
+        assertEquals(1199, vp.videoX(239.99f))
+        assertEquals(0, vp.videoY(30f))
+        assertEquals(1079, vp.videoY(569.99f))
+        assertEquals(30f, vp.distanceOutside(120f, 0f))
+    }
+
+    @Test
+    fun embeddedSideBarsStayOutsideTheTouchArea() {
+        val vp = VideoViewport(800, 540, 1920, 1080, contentWidth = 480)
+        assertEquals(listOf(280, 0, 240, 540), listOf(vp.left, vp.top, vp.width, vp.height))
+        assertEquals(-80, vp.surfaceLeft)
+        assertEquals(960, vp.surfaceWidth)
+        assertEquals(80f, vp.distanceOutside(200f, 270f))
+        assertEquals(80f, vp.distanceOutside(600f, 270f))
+        assertEquals(720, vp.videoX(0f))
+        assertEquals(1199, vp.videoX(799f))
+        assertEquals(960, vp.videoX(400f))
+        assertEquals(540, vp.videoY(270f))
+    }
+
+    @Test
+    fun oddPaddingKeepsTheExtraSourceColumnOnTheRight() {
+        val vp = VideoViewport(6, 12, 10, 6, contentWidth = 3)
+        assertEquals(-6, vp.surfaceLeft)
+        assertEquals(20, vp.surfaceWidth)
+        assertEquals(3, vp.videoX(-1f))
+        assertEquals(5, vp.videoX(6f))
+        val one = vp.copy(contentWidth = 1)
+        assertEquals(4, one.videoX(0f))
+        assertEquals(4, one.videoX(6f))
+        assertFailsWith<IllegalArgumentException> { vp.copy(contentWidth = 0) }
+        assertFailsWith<IllegalArgumentException> { vp.copy(contentWidth = 11) }
+    }
+
+    @Test
     fun exactFitHasNoBars() {
         val vp = VideoViewport(1920, 1080, 1920, 1080)
         assertEquals(listOf(0, 0, 1920, 1080), listOf(vp.left, vp.top, vp.width, vp.height))

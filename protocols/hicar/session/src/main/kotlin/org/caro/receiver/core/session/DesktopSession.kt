@@ -1,6 +1,8 @@
 package org.caro.receiver.core.session
 
-import org.caro.receiver.projection.api.MirrorSize
+import org.caro.receiver.core.dmsdp.IndependentArea
+import org.caro.receiver.core.dmsdp.IndependentLayout
+import org.caro.receiver.core.dmsdp.MirrorConfig
 
 import org.caro.receiver.core.auth.PhoneHandshake
 import org.caro.receiver.core.common.identity.BluetoothAddress
@@ -16,6 +18,8 @@ class DesktopSession(
     val enableIntegration: Boolean = false,
     private val fusionOnly: Boolean = false,
     fusionDpi: Int = DEFAULT_FUSION_DPI,
+    private val independentLayout: IndependentLayout = IndependentLayout.STANDARD,
+    private val independentArea: IndependentArea? = null,
 ) {
     companion object {
         const val DEFAULT_FUSION_DPI = 170
@@ -46,19 +50,16 @@ class DesktopSession(
             else -> DesktopMode.CLASSIC
         }
     }
-    @Volatile var resolution: MirrorSize? = null
-        private set
+    @Volatile private var phone: PhoneMirror? = null
+
+    internal fun mirrorConfig(display: DisplaySettings): MirrorConfig? = phone?.let {
+        MirrorConfig(display.width, display.height, it.width, it.height, independentLayout, independentArea)
+    }
 
     internal fun inspectDevice(device: JsonObject, trace: (String) -> Unit) {
         if (mac == null) {
             (device["bluetoothMac"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }?.let { onPhoneAddress(it) }
         }
-        if (!mirrorActive) return
-        val fields = device["properties"] as? JsonObject
-        val size = MirrorSize.read(device, "deviceWidth", "deviceHeight")
-            ?: MirrorSize.read(fields, "deviceWidth", "deviceHeight")
-        if (size != null) resolution = size
-        trace("546 设备信息 101 手机分辨率=$size")
     }
 
     fun onPhoneAddress(address: String) {
@@ -67,6 +68,15 @@ class DesktopSession(
     }
 
     internal fun declare(phone: PhoneHandshake, info: MutableMap<String, String>, trace: (String) -> Unit) {
+        if (mode == DesktopMode.MIRROR) {
+            this.phone = PhoneMirror.negotiate(phone.data)
+            pending = mode.desktopId.takeIf { this.phone != null }
+            info.remove("DESKTOP_INFO_KEY")
+            if (mirrorActive) info += PhoneMirror.DESKTOP_INFO
+            info["ENABLE_INTEGRATION"] = "true"
+            trace("手机镜像协商成功=$mirrorActive")
+            return
+        }
         val params = phone.data["deviceParams"] as? JsonObject
         phoneLauncherSupport = (phone.data["_launcher"] as? JsonPrimitive)?.booleanOrNull
             ?: (phone.envelope["_launcher"] as? JsonPrimitive)?.booleanOrNull
@@ -103,9 +113,6 @@ class DesktopSession(
         val list = DesktopNegotiation.parse(params)
         val decision = DesktopNegotiation.decide(mode, list, remembered)
         pending = decision.current
-        resolution = MirrorSize.read(phone.data, "deviceWidth", "deviceHeight")
-            ?: MirrorSize.read(params, "deviceWidth", "deviceHeight")
-        if (mirrorActive) trace("546 握手手机分辨率=$resolution")
         decision.appendTo(info)
         integrationDeclared = fusionActive && enableIntegration
         // 三档（经典/镜像/融合）无条件常发 ENABLE_INTEGRATION="true"（照原厂写死），不改变经典/镜像 DESKTOP_INFO_KEY 协商。

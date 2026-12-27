@@ -15,7 +15,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
-import org.caro.receiver.platform.display.MirrorOverlayWindow
+import org.caro.receiver.mirror.MirrorHost
+import kotlinx.coroutines.flow.map
 import org.caro.receiver.connection.ConnectionController
 import org.caro.receiver.connection.DeviceInfo
 import org.caro.receiver.connection.HostBluetoothAddress
@@ -50,6 +51,8 @@ class CaroApp : Application() {
 
     private val connectionLazy = lazy {
         ConnectionController(this).also { controller ->
+            wiredMirror = MirrorHost(this, controller.state, controller.decoder, controller.touchResets,
+                controller::sendInput, controller::sendMirror) { controller.stop() }
             // 有线开始时无线让出等回连，有线结束后无线再回到等待。
             controller.addHostListener {
                 wirelessIfCreated?.onWiredChanged()
@@ -82,6 +85,8 @@ class CaroApp : Application() {
             phoneOnCable = { BootStart.phonePlugged(this) },
             otherProtocolActive = { projectionRegistryIfCreated?.hasActiveExtension() == true },
         ).also { controller ->
+            wirelessMirror = MirrorHost(this, controller.state.map { it.projection }, controller.decoder, controller.touchResets,
+                controller::sendInput, controller::sendMirror) { controller.stop() }
             controller.addHostListener {
                 projectionRegistryIfCreated?.onHiCarChanged()
                 if (BootStart.SILENT_AVAILABLE || wirelessPrefs.bluetoothSilentMode) surfacer.onStateChanged()
@@ -111,21 +116,11 @@ class CaroApp : Application() {
     private val scanPauseLazy = lazy { createScanPause(this) }
     private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
     private val hostHotspotProvisionerLazy = lazy { HostHotspotProvisioner(this) }
-    private val mirrorOverlayLazy = lazy {
-        MirrorOverlayWindow(
-            app = this,
-            frameSpecProvider = { org.caro.receiver.vehicle.VehicleBridge.mirrorFrame(this) },
-            videoHostFactory = { ctx -> org.caro.receiver.projection.ProjectionView(ctx) },
-            openMainApp = { ctx ->
-                ctx.startActivity(Intent(ctx, MainActivity::class.java).apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
-                    )
-                })
-            },
-        )
+    private var wiredMirror: MirrorHost? = null
+    private var wirelessMirror: MirrorHost? = null
+
+    internal fun restoreMirror(wireless: Boolean) {
+        if (wireless) wirelessMirror?.restore() else wiredMirror?.restore()
     }
 
     /** 「连接时暂停车机 WiFi 扫描」（可选，默认关）。 */
@@ -148,56 +143,6 @@ class CaroApp : Application() {
         log = { DiagnosticDecisionLog.decision(it) },
     )
 
-    /** 镜像模式系统悬浮窗承载器（退回车机桌面仍保持悬浮与触摸；经典/融合档从不建窗）。 */
-    internal val mirrorOverlay: MirrorOverlayWindow by mirrorOverlayLazy
-    internal val mirrorOverlayIfCreated: MirrorOverlayWindow?
-        get() = if (mirrorOverlayLazy.isInitialized()) mirrorOverlay else null
-
-    /** 根据当前无线/有线镜像状态同步系统悬浮窗；无镜像或切至非镜像档时立即收窗。 */
-    internal fun syncMirrorOverlay(reason: String) {
-        val w = wirelessIfCreated
-        val wMirror = w?.mirrorWindow?.value
-        if (w != null && wMirror != null) {
-            val proj = w.state.value.projection
-            mirrorOverlay.sync(
-                MirrorOverlayWindow.Binding(
-                    wireless = true,
-                    presentation = wMirror,
-                    decoder = w.decoder.value,
-                    videoWidth = proj.videoWidth,
-                    videoHeight = proj.videoHeight,
-                    touchResets = w.touchResets.value,
-                    onInput = w::sendInput,
-                    onRequestFullscreen = { id -> w.mirrorAction(id, null) },
-                    onRequestClose = { w.stop() },
-                ),
-                reason = reason,
-            )
-            return
-        }
-        val c = connectionIfCreated
-        val cMirror = c?.mirrorWindow?.value
-        if (c != null && cMirror != null) {
-            val st = c.state.value
-            mirrorOverlay.sync(
-                MirrorOverlayWindow.Binding(
-                    wireless = false,
-                    presentation = cMirror,
-                    decoder = c.decoder.value,
-                    videoWidth = st.videoWidth,
-                    videoHeight = st.videoHeight,
-                    touchResets = c.touchResets.value,
-                    onInput = c::sendInput,
-                    onRequestFullscreen = { id -> c.mirrorAction(id, null) },
-                    onRequestClose = { c.stop() },
-                ),
-                reason = reason,
-            )
-            return
-        }
-        mirrorOverlayIfCreated?.dismiss(reason)
-    }
-
     /** 当前是否仍有任意投屏协议（有线 HiCar / 无线 HiCar / CarPlay 等扩展协议）处于投屏中。 */
     internal fun hasAnyProjectionActive(): Boolean {
         val wiredProjecting = connectionIfCreated?.state?.value?.phase == Phase.PROJECTING
@@ -208,9 +153,6 @@ class CaroApp : Application() {
 
     /** 应用关闭、从最近任务划掉或投屏服务销毁时的车机高德强还原兜底。 */
     internal fun restoreVehicleYieldOnExit(reason: String, forceIgnoreActive: Boolean = false) {
-        if (forceIgnoreActive || !hasAnyProjectionActive()) {
-            mirrorOverlayIfCreated?.dismiss("退出兜底:$reason")
-        }
         if (BuildConfig.DEBUG && !uiVisibility.visible && (forceIgnoreActive || !hasAnyProjectionActive())) TestIsolation.stop(this)
         org.caro.receiver.vehicle.VehicleBridge.appYieldExit(this, reason) { if (forceIgnoreActive) false else hasAnyProjectionActive() }
     }
@@ -247,7 +189,6 @@ class CaroApp : Application() {
         org.caro.receiver.platform.host.HostRuntimeCallbacks.onCallStateChanged = { active, source ->
             org.caro.receiver.vehicle.VehicleBridge.callStateChanged(this, active, source)
         }
-        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay = { reason -> syncMirrorOverlay(reason) }
         org.caro.receiver.platform.host.HostRuntimeCallbacks.awaitBluetoothPreProbe = { awaitBluetoothPreProbe() }
         org.caro.receiver.platform.host.HostRuntimeCallbacks.awaitHotspotPreProbe = { awaitHotspotPreProbe() }
         org.caro.receiver.platform.host.HostRuntimeCallbacks.recoverAdbSwitchesIfNeeded = { why -> recoverAdbSwitchesIfNeeded(why) }

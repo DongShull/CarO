@@ -47,12 +47,14 @@ internal object WirelessSynthetic {
     fun config(
         timeouts: WirelessTimeouts = WirelessTimeouts(),
         supportsUsb: Boolean = true,
+        desktop: DesktopSession? = null,
     ) = WirelessReceiverConfig(
         identity = Synthetic.IDENTITY,
         bluetoothAddress = Synthetic.BLUETOOTH,
         display = DisplaySettings(1280, 720, 30, dpi = 160, density = 1.0),
         trustStore = InMemoryTrustStore(),
         supportsUsb = supportsUsb,
+        desktop = desktop,
         timeZone = TimeZone.getTimeZone("UTC"),
         wallClock = { 1_767_312_000_000L },
         pin = PIN,

@@ -1,4 +1,4 @@
-// 华为 HiCar 协议在安卓宿主上的适配层：融合桌面、镜像控制器、能力注册表、媒体/导航按键通道等。
+// 华为 HiCar 协议在安卓宿主上的适配层：融合桌面、能力注册表、媒体/导航按键通道等。
 // 只依赖 base/platform 与 base/contract；不反向依赖 base/app，也不依赖任何车型模块。
 plugins {
     alias(libs.plugins.android.library)

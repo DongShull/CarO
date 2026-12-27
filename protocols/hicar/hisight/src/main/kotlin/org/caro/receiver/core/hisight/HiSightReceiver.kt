@@ -201,6 +201,9 @@ class HiSightReceiver(
         synchronized(videoLock) { video.feed(data, offset, length) }
     }
 
+    /** 遮挡结束时，禁止把遮挡期间收到的半帧交给解码器。 */
+    val hasPartialVideoFrame: Boolean get() = synchronized(videoLock) { video.hasPartialFrame }
+
     /** 视频连接被对端关闭：检查没有残帧后正常结束会话（释放按下的输入、发 TEARDOWN）。 */
     fun onVideoClosed(): List<HiSightOutput> {
         if (ended) return emptyList()

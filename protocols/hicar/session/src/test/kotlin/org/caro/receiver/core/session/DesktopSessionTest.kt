@@ -9,10 +9,52 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+internal fun mirrorHandshake(fields: String = """{"supportDesktops":[2,3],"deviceWidth":"600","deviceHeight":1200}""") =
+    PhoneHandshake("sample", false, false, null, Json.parseToJsonElement(fields).jsonObject)
+
 class DesktopSessionTest {
+    @Test fun firstMirrorHandshakeAndFallbackUseTheSameCanvasThroughoutBothLinks() {
+        for (wireless in listOf(false, true)) {
+            val desktop = DesktopSession(DesktopMode.MIRROR, { null }, { _, _ -> })
+            val bt = WirelessSynthetic.config(desktop = desktop)
+            val receiver = if (wireless) bt.wifiPhaseConfig(Synthetic.LOCAL_IP) else Synthetic.config(desktop = desktop)
+            for ((handshake, width, height) in listOf(
+                Triple(mirrorHandshake(), 1600, 900),
+                Triple(mirrorHandshake("{}"), 1280, 720),
+            )) {
+                val detail = if (wireless) bt.authDeviceInfo(handshake) else receiver.authDeviceInfo(handshake)
+                val display = checkNotNull(receiver.dmsdpConfig("192.168.66.101").display)
+                val video = receiver.hisightConfig()
+                for (key in listOf("WIDTH", "SCREEN_WIDTH")) assertEquals(width.toString(), detail[key])
+                for (key in listOf("HEIGHT", "SCREEN_HEIGHT")) assertEquals(height.toString(), detail[key])
+                assertEquals(width, display.width)
+                assertEquals(height, display.height)
+                assertEquals(width, video.videoWidth)
+                assertEquals(height, video.videoHeight)
+            }
+        }
+    }
+
+    @Test fun unsupportedHandshakeClearsStaleMirrorAndKeepsClassicCanvas() {
+        val desktop = DesktopSession(DesktopMode.MIRROR, { null }, { _, _ -> })
+        val config = Synthetic.config(desktop = desktop)
+        for (bad in listOf(
+            """{"supportDesktops":[2,3],"deviceWidth":600}""",
+            """{"supportDesktops":[2,3],"deviceWidth":0,"deviceHeight":1200}""",
+            """{"supportDesktops":[3],"deviceWidth":600,"deviceHeight":1200}""",
+        )) {
+            config.authDeviceInfo(mirrorHandshake())
+            assertTrue(desktop.mirrorActive)
+            assertNull(config.authDeviceInfo(mirrorHandshake(bad))["DESKTOP_INFO_KEY"])
+            assertFalse(desktop.mirrorActive)
+            assertNull(config.mirror)
+            assertEquals(config.display.width, config.hisightConfig().videoWidth)
+        }
+    }
+
     private val phone = PhoneHandshake(
         "private-id", false, false, null,
-        Json.parseToJsonElement("""{"deviceId":"private-id","deviceParams":{"supportDesktops":[1,2,3]}}""").jsonObject,
+        Json.parseToJsonElement("""{"deviceId":"private-id","deviceParams":{"supportDesktops":[1,2,3],"deviceWidth":1080,"deviceHeight":2400}}""").jsonObject,
     )
 
     @Test fun classicPreservesOrderedEntriesOnBothLinks() {
@@ -48,7 +90,7 @@ class DesktopSessionTest {
         desktop.onVideoStarted {}
     }
 
-    @Test fun mirrorOverridesRememberedFusionAndNeverAppendsEnableIntegration() {
+    @Test fun mirrorPrefersPhoneDesktopAndValidatesPhoneDimensions() {
         val writes = mutableMapOf<String, Int>()
         val logs = mutableListOf<String>()
         val desktop = DesktopSession(
@@ -60,7 +102,7 @@ class DesktopSessionTest {
         desktop.onPhoneAddress("02:66:77:88:99:aa")
         val info = linkedMapOf<String, String>()
         desktop.declare(phone, info) { logs.add(it) }
-        assertEquals("""{"currentDesktop":3,"allDesktop":[2,3]}""", info["DESKTOP_INFO_KEY"])
+        assertEquals("""{"currentDesktop":3,"allDesktop":[3,2]}""", info["DESKTOP_INFO_KEY"])
         assertEquals("true", info["ENABLE_INTEGRATION"])
         assertTrue(desktop.mirrorActive)
         assertEquals(DesktopMode.MIRROR, desktop.entryMode)

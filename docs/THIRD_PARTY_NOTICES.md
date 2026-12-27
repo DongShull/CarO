@@ -22,6 +22,7 @@
 
 | 来源 | 版本 | 许可 | 移植到 |
 |---|---|---|---|
+| [OpenHC](https://github.com/GGBondLab/OpenHC/tree/v0.3.1) | v0.3.1，提交 `4a74bbe1ca8b701cb871145235b8d5c59766c6b1` | [GPL-3.0-only](../LICENSE) | 2026-12-27 移植手机镜像和独立投屏。适配 CarO 的 HiCar 协议、悬浮窗、设置、解码及触控模块和相关测试。 |
 | OpenHarmony security_device_auth（deviceauth_lite） | OpenHarmony-v4.0-Release，提交 d7f9169 | Apache-2.0，原文见 [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) | `core/auth`：`HcError.kt`、`KotlinAccessoryAuthenticator.kt`、`hichain/HiChainMessages.kt`、`hichain/KeyAgreement.kt`（改写为 Kotlin，文件头保留原版权与许可声明并注明改动） |
 
 以后移植宽松许可的代码时，在上表登记来源、版本、许可，并在移植后的文件头保留原版权与许可声明、注明改动。

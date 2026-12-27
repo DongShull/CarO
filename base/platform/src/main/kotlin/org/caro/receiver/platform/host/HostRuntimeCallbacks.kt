@@ -15,7 +15,6 @@ object HostRuntimeCallbacks {
     @Volatile var isVirtualModemProbe: (() -> Boolean)? = null
     @Volatile var updateCapability: ((Int, String, String, String?, String?, String?, String?, String?, String?) -> Unit)? = null
     @Volatile var currentVehicle: ((android.content.Context) -> org.caro.receiver.vehicle.api.Vehicle)? = null
-    @Volatile var syncMirrorOverlay: ((String) -> Unit)? = null
     @Volatile var awaitBluetoothPreProbe: (() -> Unit)? = null
     @Volatile var awaitHotspotPreProbe: (() -> Unit)? = null
     @Volatile var recoverAdbSwitchesIfNeeded: ((String) -> Unit)? = null

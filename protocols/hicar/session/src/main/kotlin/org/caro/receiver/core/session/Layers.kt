@@ -1,5 +1,7 @@
 package org.caro.receiver.core.session
 
+import org.caro.receiver.core.dmsdp.MirrorCommand
+
 import org.caro.receiver.core.auth.AccessoryAuthenticatorFactory
 import org.caro.receiver.core.auth.HiCarAuthAction
 import org.caro.receiver.core.auth.HiCarAuthSession
@@ -170,6 +172,7 @@ internal interface DmsdpLayer {
     fun sendVoiceWakeup(start: Boolean = true): List<DmsdpOutput> = emptyList()
 
     /** 发送通用设备控制数据（如 HiCar 融合桌面扩展消息）。 */
+    fun sendMirror(command: MirrorCommand): List<DmsdpOutput> = emptyList()
     fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<DmsdpOutput> = emptyList()
 }
 
@@ -179,6 +182,8 @@ internal interface HiSightLayer {
     fun onControlClosed(): List<HiSightOutput>
     fun onVideoConnected(): List<HiSightOutput>
     fun onRemoteControlConnected(): List<HiSightOutput>
+    val hasPartialVideoFrame: Boolean get() = false
+    fun releaseInputs(): List<HiSightOutput> = emptyList()
     fun feedVideo(data: ByteArray, offset: Int, length: Int)
     fun onVideoClosed(): List<HiSightOutput>
     fun feedRemoteControl(data: ByteArray, offset: Int, length: Int)
@@ -278,6 +283,7 @@ internal class ProductionLayers(
             override fun sendAppOperation(appPackage: String, action: String) =
                 session.sendAppOperation(appPackage, action)
             override fun sendVoiceWakeup(start: Boolean) = session.sendVoiceWakeup(start)
+            override fun sendMirror(command: MirrorCommand) = session.sendMirror(command)
             override fun sendDeviceData(module: Long, type: Int, data: ByteArray) =
                 session.sendDeviceData(module, type, data)
         }
@@ -292,6 +298,8 @@ internal class ProductionLayers(
             override fun onControlClosed() = receiver.onControlClosed()
             override fun onVideoConnected() = receiver.onVideoConnected()
             override fun onRemoteControlConnected() = receiver.onRemoteControlConnected()
+            override val hasPartialVideoFrame get() = receiver.hasPartialVideoFrame
+            override fun releaseInputs() = receiver.releaseInputs()
             override fun feedVideo(data: ByteArray, offset: Int, length: Int) = receiver.feedVideo(data, offset, length)
             override fun onVideoClosed() = receiver.onVideoClosed()
             override fun feedRemoteControl(data: ByteArray, offset: Int, length: Int) =

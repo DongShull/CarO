@@ -1,6 +1,15 @@
 package org.caro.receiver.ui
 
+import org.caro.receiver.startup.BootStart
+import org.caro.receiver.core.dmsdp.IndependentLayout
+import org.caro.receiver.protocolhost.ProtocolCapabilityRegistry
+
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +39,25 @@ fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
         var fusionOnly by remember { mutableStateOf(settings.fusionOnly) }
         var classic528Probe by remember { mutableStateOf(settings.classicAppsListProbe) }
         val modes = DesktopMode.entries
+        val context = LocalContext.current
+        var granted by remember(context) { mutableStateOf(BootStart.canDrawOverlays(context)) }
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            granted = BootStart.canDrawOverlays(context)
+        }
+        fun requestOverlay() {
+            val pages = listOf(BootStart.overlaySettingsIntent(context), BootStart.appDetailsIntent(context))
+            if (pages.none { runCatching { permission.launch(it) }.isSuccess }) {
+                android.widget.Toast.makeText(context, "请在系统设置中允许 CarO 显示悬浮窗", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        DisposableEffect(context) {
+            val owner = findLifecycleOwner(context)
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) granted = BootStart.canDrawOverlays(context)
+            }
+            owner?.lifecycle?.addObserver(observer)
+            onDispose { owner?.lifecycle?.removeObserver(observer) }
+        }
         ChoiceRow(
             title = "HiCar 桌面模式",
             options = modes.map { it.label },
@@ -43,6 +71,35 @@ fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
             )
             desktopMode = next
             settings.desktopMode = next
+            if (next == DesktopMode.MIRROR && !granted) requestOverlay()
+        }
+        if (desktopMode == DesktopMode.MIRROR) {
+            if (!granted) GroupRow {
+                RowNote("手机镜像需要悬浮窗权限。点此授权后重新连接，未授权时使用经典桌面。", onClick = ::requestOverlay)
+            }
+            if (!ProtocolCapabilityRegistry.isPlugged(546)) GroupRow {
+                RowNote("镜像窗口控制已关闭。请在 HiCar 协议设置中接通 546 后重新连接。")
+            }
+            MirrorGuide()
+            var expand by remember(settings) { mutableStateOf(settings.expandIndependent) }
+            var layout by remember(settings) { mutableStateOf(settings.independentLayout) }
+            SwitchRow(
+                title = "独立投屏自动放大",
+                checked = expand,
+                description = "关闭后使用上次保存的小窗大小。下次连接生效。",
+            ) {
+                expand = it
+                settings.expandIndependent = it
+            }
+            ChoiceRow(
+                title = "独立投屏布局",
+                options = listOf("大字", "标准", "紧凑"),
+                selected = layout.ordinal,
+                description = "紧凑布局显示更多内容，对解码性能要求更高。下次连接生效。",
+            ) {
+                layout = IndependentLayout.entries[it]
+                settings.independentLayout = layout
+            }
         }
         ExpandableAdvancedSection(
             title = "融合协议与经典探针",

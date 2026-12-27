@@ -1,5 +1,7 @@
 package org.caro.receiver.core.session
 
+import org.caro.receiver.core.dmsdp.MirrorCommand
+
 import org.caro.receiver.core.auth.AuthMode
 import org.caro.receiver.core.auth.HiCarAuthAction
 import org.caro.receiver.core.auth.PinCodes
@@ -711,6 +713,12 @@ class WirelessReceiverSession internal constructor(
     }
 
     /** 发送通用设备控制数据（如 HiCar 融合桌面通道）。 */
+    fun sendMirror(command: MirrorCommand): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendMirror(command).map { WirelessOutput.Common(it) }
+    }
+
     fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<WirelessOutput> {
         if (ended) return emptyList()
         val w = wired ?: return emptyList()
@@ -940,6 +948,9 @@ class WirelessReceiverSession internal constructor(
                     phoneVersion = a.phoneVersion
                     authDeadline = null
                     out.common(SessionEvent.Authenticated(a.mode))
+                    if (config.desktop?.mode == DesktopMode.MIRROR) {
+                        out.common(SessionEvent.MirrorChanged(config.desktop.mirrorConfig(config.display)?.initialState))
+                    }
                     // 认证通过才开热点。开热点会让单射频车机断开自己的 WiFi，等扫码、等回连、
                     // 没通过认证的连接都不该付这个代价；手机约 1 秒后才发协商请求，到时还没开好就等开好再回。
                     if (network == null) startNetwork(nowMillis, out)

@@ -1,5 +1,9 @@
 package org.caro.receiver.wireless
 
+import org.caro.receiver.core.dmsdp.MirrorCommand
+import org.caro.receiver.core.dmsdp.IndependentArea
+import org.caro.receiver.mirror.mirrorVideoArea
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
@@ -57,10 +61,7 @@ import org.caro.receiver.protocolhost.ProtocolNavigationKeys
 import org.caro.receiver.protocolhost.FusionPresentation
 import org.caro.receiver.protocolhost.FusionProbeLogger
 import org.caro.receiver.protocolhost.FusionListRequests
-import org.caro.receiver.protocolhost.MirrorController
-import org.caro.receiver.projection.api.MirrorPresentation
 import org.caro.receiver.core.session.DesktopMode
-import org.caro.receiver.projection.api.MirrorSize
 import org.caro.receiver.projection.api.ProjectionInput
 import org.caro.receiver.projection.toHiSightInput
 import org.caro.receiver.core.session.DesktopSession
@@ -190,15 +191,16 @@ class WirelessController(
     /** 无线连接页看的状态。 */
     val state: StateFlow<WirelessUiState> = mutableState.asStateFlow()
 
-    private val mutableMirror = MutableStateFlow<MirrorPresentation?>(null)
-    val mirrorWindow = mutableMirror.asStateFlow()
 
     private val mutableFusion = MutableStateFlow<FusionPresentation?>(null)
     val fusionWindow = mutableFusion.asStateFlow()
 
-    fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
-        attempt?.takeUnless { it.tearingDown }?.mirror?.userAction(id, resolution)
-        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("无线镜像本地操作")
+    internal fun sendMirror(command: MirrorCommand) {
+        val current = inputTarget ?: return
+        current.runner.submit {
+            if (current !== inputTarget || current.tearingDown || current.finished) emptyList()
+            else current.bridge.sendMirror(command)
+        }
     }
 
     fun fusionShowOverlay(id: Int) = post {
@@ -797,11 +799,7 @@ class WirelessController(
         val current = inputTarget ?: return
         if (!current.inputReady) return
         if (!current.touchCoalescer.offer(input)) return
-        val downAt = if (input is ProjectionInput.Touch && input.action == ProjectionInput.Touch.Action.DOWN &&
-            current.config.desktop?.mirrorActive == true
-        ) SystemClock.elapsedRealtime() else null
         current.runner.submit {
-            val dispatchedAt = if (downAt != null) SystemClock.elapsedRealtime() else 0L
             var batch: MutableList<SessionOutput>? = null
             var single: List<SessionOutput>? = null
             current.touchCoalescer.drain { item ->
@@ -829,8 +827,7 @@ class WirelessController(
                     }
                 }
             }
-            val result = batch ?: single ?: emptyList()
-            if (downAt == null) result else current.mirror.traceTouchBatch(result, downAt, dispatchedAt)
+            batch ?: single ?: emptyList()
         }
     }
 
@@ -1011,7 +1008,10 @@ class WirelessController(
         } else {
             "notsupport"
         }
-        val desktopMode = settings.desktopMode
+        val desktopMode = settings.desktopMode.takeUnless {
+            it == DesktopMode.MIRROR && (!org.caro.receiver.startup.BootStart.canDrawOverlays(app) ||
+                !org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(546))
+        } ?: DesktopMode.CLASSIC
         val enableIntegration = desktopMode == DesktopMode.FUSION && settings.fusionEnableIntegration
         val classicAppsListProbe = desktopMode == DesktopMode.CLASSIC && settings.classicAppsListProbe
         DiagnosticDecisionLog.decision(
@@ -1043,6 +1043,10 @@ class WirelessController(
                     desktopMode,
                     settings::rememberedDesktop,
                     settings::rememberDesktop,
+                    independentLayout = settings.independentLayout,
+                    independentArea = if (desktopMode == DesktopMode.MIRROR) {
+                        mirrorVideoArea(app, fullScreen).let { IndependentArea(it.width, it.height) }
+                    } else null,
                     enableIntegration = enableIntegration,
                     fusionOnly = enableIntegration && settings.fusionOnly,
                     fusionDpi = if (desktopMode == DesktopMode.FUSION) settings.fusionDpiForConnection()
@@ -1725,29 +1729,6 @@ class WirelessController(
     ) {
         val reconnectTarget: ReconnectTarget? = reconnect
         val dialTarget: ReconnectTarget? = dial
-        val mirror: MirrorController by lazy {
-            val dm = app.resources.displayMetrics
-            val spec = VehicleBridge.mirrorFrame(app)
-            val statusBar = org.caro.receiver.platform.display.MirrorFrameGeometry.readSystemBarPx(app, "status_bar_height")
-            val navBar = org.caro.receiver.platform.display.MirrorFrameGeometry.readSystemBarPx(app, "navigation_bar_height")
-            val fullH = maxOf(config.display.height, dm.heightPixels)
-            val fullW = maxOf(config.display.width, dm.widthPixels)
-            MirrorController(
-                attempt = id,
-                desktop = config.desktop,
-                display = config.display,
-                trace = config.traceHiCar,
-                presentation = mutableMirror,
-                schedule = { ms, task -> handler.postDelayed(task, ms) },
-                renderedNanos = { mutableDecoder.value?.lastRenderedNanos ?: 0L },
-                frameInsets = { org.caro.receiver.platform.display.MirrorFrameGeometry.insetsPx(spec, dm.density) },
-                boundsComputation = org.caro.receiver.platform.display.MirrorFrameGeometry.calcSmallWindowBounds(
-                    spec, fullW, fullH, statusBar, navBar,
-                ),
-            ) { raw ->
-                runner.submit { mirror.send(raw, bridge::sendDeviceData) }
-            }
-        }
         val sessionTrust = config.trustStore as SessionTrustStore
         val fusion: FusionDesktopController by lazy {
             FusionDesktopController(
@@ -2056,6 +2037,8 @@ class WirelessController(
         @Volatile
         var target: VideoDecoder? = null
 
+        override fun onVideoSuppressed() { target?.onVideoSuppressed() }
+
         override fun onAccessUnit(unit: AccessUnit) {
             target?.queueAccessUnit(
                 data = unit.data,
@@ -2188,8 +2171,6 @@ class WirelessController(
                     detail = "bound=${(org.caro.receiver.platform.host.HostRuntimeCallbacks.wheelKeyConnected?.invoke() == true)}",
                 )
                 if (!current.tearingDown) {
-                    current.mirror.show()
-                    org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("无线首帧就绪")
                     current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
                     if (current.config.desktop?.fusionActive == true) current.fusion.onVideoReady()
@@ -2817,13 +2798,9 @@ class WirelessController(
                     },
                 )
             }
+            is SessionEvent.MirrorChanged -> org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.updateMirror(event)
             is SessionEvent.DeviceData -> {
-                if (event.module == 1L && event.type == 546) {
-                    if (!current.tearingDown) {
-                        current.mirror.receive(event.data)
-                        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("无线收到546")
-                    }
-                } else if (event.module == 1L && event.type == 506) {
+                if (event.module == 1L && event.type == 506) {
                     if (org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(506)) {
                         current.driving.ack(event.data)
                     } else {
@@ -2914,7 +2891,7 @@ class WirelessController(
             post {
                 if (attempt !== current || current.tearingDown || current.finished) return@post
                 when (type) {
-                    546 -> current.mirror.plugChanged(plugged)
+                    546 -> if (!plugged && current.config.desktop?.mirrorActive == true) stop()
                     501 -> if (plugged) {
                         setNightMode(org.caro.receiver.ui.Palette.dark, force = true)
                     } else {
@@ -3456,10 +3433,6 @@ class WirelessController(
                 val current = attempt
                 if (current?.id == attemptId) {
                     apply(WirelessSignal.VideoSize(width, height))
-                    if (current.config.desktop?.mirrorActive == true) {
-                        current.mirror.onDecoderVideoSizeChanged(width, height)
-                        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("无线视频尺寸变更")
-                    }
                 }
             }
         }
@@ -3470,13 +3443,6 @@ class WirelessController(
             if (stats.totalInput == 0L) return
             val current = inputTarget ?: return
             if (current.id != attemptId || current.tearingDown || current.finished) return
-            if (current.config.desktop?.mirrorActive == true) {
-                post {
-                    if (attempt === current && !current.tearingDown && !current.finished) {
-                        current.mirror.onDecoderStats(stats)
-                    }
-                }
-            }
             if (!renderedLogged && stats.renderedFps > 0f) {
                 renderedLogged = true
                 current.stageTracer.markMilestone("first_rendered_window", detail = "fps=${stats.renderedFps}")
@@ -3612,9 +3578,6 @@ class WirelessController(
         app.let {
             VehicleBridge.callLinkChanged(it, current, active = false, phoneAddress = null)
         }
-        if (current.config.desktop?.mirrorActive == true) current.mirror.clear()
-        mutableMirror.value = null
-        org.caro.receiver.platform.host.HostRuntimeCallbacks.syncMirrorOverlay?.invoke("无线连接收尾")
         current.fusion.clear()
         mutableFusion.value = null
         current.plugListener?.let {

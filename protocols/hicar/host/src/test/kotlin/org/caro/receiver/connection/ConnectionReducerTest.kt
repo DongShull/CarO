@@ -3,6 +3,7 @@ package org.caro.receiver.connection
 import org.caro.receiver.core.auth.AuthFailure
 import org.caro.receiver.core.auth.AuthMode
 import org.caro.receiver.core.dmsdp.KeepAliveMode
+import org.caro.receiver.core.dmsdp.MirrorState
 import org.caro.receiver.core.hisight.HiSightEndReason
 import org.caro.receiver.core.session.EndReason
 import org.caro.receiver.core.session.SessionChannel
@@ -41,6 +42,19 @@ class ConnectionReducerTest {
         wired(WiredProgress.NetworkReady),
         session(SessionEvent.PhoneConnected("192.168.66.2")),
     )
+
+    @Test
+    fun mirrorPrivacyUpdatesDoNotRestartVideoAndUnsupportedPhoneUsesClassic() {
+        val mirror = MirrorState(false, false, false, 360, 720)
+        val visible = run(*untilPhoneConnected, session(SessionEvent.MirrorChanged(mirror)), session(SessionEvent.VideoStarted(video)))
+        val masked = run(session(SessionEvent.MirrorChanged(mirror.copy(secure = true), windowUpdate = true)), from = visible)
+        assertTrue(masked.mirror?.secure == true)
+        assertTrue(masked.firstFrame)
+        val fallback = run(*untilPhoneConnected, session(SessionEvent.MirrorChanged(null)), session(SessionEvent.VideoStarted(video)))
+        assertEquals(Phase.PROJECTING, fallback.phase)
+        assertNull(fallback.mirror)
+        assertTrue(fallback.mirrorUnavailable)
+    }
 
     @Test
     fun startsInIdle() {
