@@ -1,7 +1,6 @@
 package org.caro.receiver
 
 import org.caro.receiver.protocol.hicar.host.R
-import org.caro.receiver.protocol.hicar.host.BuildConfig
 
 import android.Manifest
 import android.content.ActivityNotFoundException
@@ -414,7 +413,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (BuildConfig.DEBUG) TestIsolation.start(application as CaroApp)
         settings = AppSettings(this)
         syncTheme()
         HostNetworkMonitor.start(this)

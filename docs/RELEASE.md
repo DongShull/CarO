@@ -17,7 +17,7 @@
 
 当次用户明确限定的范围优先。每个新功能分支直接作为测试分支，不另建常驻测试分支。功能验收后合入 `main`，从 `main` 重新构建正式版。只说“打包”时按当前源码分支选择渠道。若目标与当前分支不同，先核对工作区，不擅自合并或通过参数绕过。官网分支不参与打包。普通合并或推送不自动发布。一次只执行用户指定的操作。不要顺带推送源码、创建标签、触发第二条 CI 发布、安装到车机或清理桌面旧包。
 
-两个渠道都使用签名 Release、应用 ID `org.caro.receiver` 和同一正式证书。首次安装默认跟随包内渠道，用户可在「版本与更新」切换并保存所选渠道，只安装更高版本。旧应用 ID 需要单独安装新版，保留旧应用直到确认迁移完成。正式证书的 SHA-256 由 `tools/verify_release_apk.py` 中的 `CERT` 固定，两条渠道必须一致。Debug 和 `.beta` 共存包不能进入这两个目录。正式发版要用 `stable` 重新构建，不能把测试 APK 改名搬过去。
+两个渠道都使用签名 Release、应用 ID `org.caro.receiver` 和同一正式证书。首次安装默认跟随包内渠道，用户可在「版本与更新」切换并保存所选渠道，只安装更高版本。旧应用 ID 需要单独安装新版，保留旧应用直到确认迁移完成。正式证书的 SHA-256 由 `tools/verify_release_apk.py` 中的 `CERT` 固定，两条渠道必须一致。Debug不能进入这两个目录。正式发版要用 `stable` 重新构建，不能把测试 APK 改名搬过去。
 
 ## 2. 发布前检查
 
@@ -31,7 +31,7 @@
 | 连接身份 | 使用 `CARO_IDENTITY_FILE` 或本机 `local.properties` 的 `caro.identity.file` 指向仓库外的单个原始 JSON 文件。缺失时停止，不使用示例或自行生成 |
 | 发布 | 本机 Git 已保存的 Gitee 写入凭据，或独立的 `GITEE_TOKEN`，需能推送 `Car_O/CarO` 的 `master` |
 | 日志上报 | 保持 `Car_O/caro-diagnostics` 和现有 token 配置。不要使用上报 token 发布 APK |
-| 构建选项 | 保持已有扩展和致谢配置，确认未启用 `CARO_BETA_COEXIST` 或 `caro.betaCoexist`。发布脚本主动开启应用内更新 |
+| 构建选项 | 保持已有扩展和致谢配置。发布脚本主动开启应用内更新 |
 
 本机打包机密只放在仓库外的固定目录（如 `~/.config/caro-secrets`，目录内附 README），不留副本到临时目录或其他位置。新工作区在 `local.properties` 里指向该目录：`caro.signing=<机密目录>/signing.properties`，`caro.identity.file=<机密目录>/caro-identity.json`。更换时只替换该目录内的文件，并同步更新 `gradle.properties` 的 `caro.identitySha256` 或 `tools/verify_release_apk.py` 的 `CERT`。停用的材料移入该目录的 `retired/` 留档，不删除私钥。更换签名证书后已装用户无法覆盖升级，须由用户明确决定。
 

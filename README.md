@@ -105,7 +105,7 @@
 正式版和测试版共用 `org.caro.receiver` 和同一签名。首次安装默认跟随包内渠道，可在「版本与更新」切换并保存选择。车机只检查所选渠道的 [正式版](https://gitee.com/Car_O/CarO/tree/master/正式版) 或 [测试版](https://gitee.com/Car_O/CarO/tree/master/测试版) 目录的 README。隐藏区块提供版本、文件大小和 SHA-256，卡片显示“更新日志”下对应版本的正文。首版为 0.3.100，后续按两个渠道的最高版本递增。发布仓库仅存放 APK 和说明，保留旧版本。
 
 1. 运行 `python3 tools/publish_gitee.py` 只读查询下一版本。准备一份 UTF-8 文本，每行一条用户可见的变更。
-2. 运行 `python3 tools/publish_gitee.py --build --notes 本版日志.md --publish`。在功能分支打测试版，验收后合入 `main` 再打正式版，无需常驻测试分支。两个渠道使用相同包名，独立的 Beta 共存包不进入这两个目录。已有签名包时把 `--build` 换成 APK 路径。省略 `--publish` 可预览，不会推送。
+2. 运行 `python3 tools/publish_gitee.py --build --notes 本版日志.md --publish`。在功能分支打测试版，验收后合入 `main` 再打正式版，无需常驻测试分支。两个渠道使用相同包名。已有签名包时把 `--build` 换成 APK 路径。省略 `--publish` 可预览，不会推送。
 3. 两个发布渠道都内置 CarO 连接身份（0004051E），无需手动选择。构建时通过仓库外的单个文件注入，详见打包手册。推送使用本机 Git 凭据或独立的 `GITEE_TOKEN`，不读取诊断 token。脚本校验包名、版本与签名，并核对指定身份及 R8 全模式混淆，将 APK 和 README 一次推送至 master，再从公网回读校验。并发推送冲突时先核对远端版本。若已推送但回读失败，先检查远端文件与缓存。
 
 ## 从源码构建

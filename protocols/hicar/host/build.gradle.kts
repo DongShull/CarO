@@ -22,8 +22,6 @@ android {
         val diagnosticsRepo = providers.gradleProperty("caro.reportRepo").orElse("caro-diagnostics").get()
         val includeUpdater = (providers.gradleProperty("caro.includeUpdater").orNull ?: providers.environmentVariable("CARO_INCLUDE_UPDATER").orNull)
             ?.trim()?.takeIf { it.isNotEmpty() }?.equals("true", ignoreCase = true) ?: true
-        val betaCoexist = (providers.gradleProperty("caro.betaCoexist").orNull ?: providers.environmentVariable("CARO_BETA_COEXIST").orNull)
-            ?.trim()?.takeIf { it.isNotEmpty() }?.equals("true", ignoreCase = true) ?: false
         val giteeMirrorOwner = (providers.gradleProperty("caro.giteeOwner").orNull ?: providers.environmentVariable("GITEE_OWNER").orNull)
             ?.trim()?.takeIf { it.isNotEmpty() } ?: "Car_O"
         val giteeMirrorRepo = (providers.gradleProperty("caro.giteeRepo").orNull ?: providers.environmentVariable("GITEE_REPO").orNull)
@@ -32,15 +30,14 @@ android {
             ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct().orEmpty().joinToString(",")
         fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
         buildConfigField("String", "APPLICATION_ID", "\"org.caro.receiver\"")
-        buildConfigField("String", "VERSION_NAME", "\"0.3.100\"")
-        buildConfigField("int", "VERSION_CODE", "3100")
+        buildConfigField("String", "VERSION_NAME", "\"${esc(providers.gradleProperty("caro.versionName").get())}\"")
+        buildConfigField("int", "VERSION_CODE", providers.gradleProperty("caro.versionCode").get().toInt().toString())
         buildConfigField("boolean", "REPORT_ENABLED", diagnosticsEnabled.toString())
         buildConfigField("String", "REPORT_TOKEN", "\"${esc(if (diagnosticsEnabled) diagnosticsToken else "")}\"")
         buildConfigField("String", "REPORT_OWNER", "\"${esc(diagnosticsOwner)}\"")
         buildConfigField("String", "REPORT_REPO", "\"${esc(diagnosticsRepo)}\"")
         buildConfigField("boolean", "TEST_CHANNEL", (updateChannel == "test").toString())
         buildConfigField("boolean", "INCLUDE_UPDATER", includeUpdater.toString())
-        buildConfigField("boolean", "BETA_COEXIST", betaCoexist.toString())
         buildConfigField("String", "GITEE_MIRROR_OWNER", "\"${esc(giteeMirrorOwner)}\"")
         buildConfigField("String", "GITEE_MIRROR_REPO", "\"${esc(giteeMirrorRepo)}\"")
         buildConfigField("String", "ENABLED_EXTENSIONS", "\"${esc(enabledExtensions)}\"")

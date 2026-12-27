@@ -752,7 +752,6 @@ private fun VersionCardIdentity(compact: Boolean, modifier: Modifier = Modifier)
     val selectedChannel by AppUpdater.channel.collectAsState()
     val channel = when {
         BuildConfig.DEBUG -> R.string.settings_version_channel_debug
-        BuildConfig.BETA_COEXIST -> R.string.settings_version_channel_beta
         selectedChannel.testChannel -> R.string.settings_version_channel_preview
         else -> R.string.settings_version_channel_stable
     }

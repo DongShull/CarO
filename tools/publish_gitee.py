@@ -132,6 +132,14 @@ def verify_remote(doc, name, sha, channel):
             time.sleep(5)
 
 
+def check_reported_version(config, version, code):
+    # 只比较版本字段，禁止输出含诊断配置的完整 BuildConfig。
+    source = config.read_text(encoding="utf-8")
+    if (not re.search(r'^\s*public static final String VERSION_NAME = "' + re.escape(version) + r'";$', source, re.M)
+            or not re.search(r"^\s*public static final int VERSION_CODE = " + str(code) + ";$", source, re.M)):
+        raise ValueError("自报版本与目标版本不一致")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path, nargs="?")
@@ -194,6 +202,7 @@ esac
                             f"-Pcaro.versionCode={code}", "-Pcaro.giteeOwner=Car_O", "-Pcaro.giteeRepo=CarO",
                             f"-Pcaro.channel={channel}", "-Pcaro.includeUpdater=true", "--max-workers=3"], cwd=ROOT, check=True,
                            env=dict(os.environ, ANDROID_HOME=str(sdk)))
+            check_reported_version(ROOT / "protocols/hicar/host/build/generated/source/buildConfig/release/org/caro/receiver/protocol/hicar/host/BuildConfig.java", version, code)
             apk = ROOT / "base/app/build/outputs/apk/release/app-release.apk"
         name = f"CarO-{version}.apk"
         target = folder / name

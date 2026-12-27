@@ -153,7 +153,6 @@ class CaroApp : Application() {
 
     /** 应用关闭、从最近任务划掉或投屏服务销毁时的车机高德强还原兜底。 */
     internal fun restoreVehicleYieldOnExit(reason: String, forceIgnoreActive: Boolean = false) {
-        if (BuildConfig.DEBUG && !uiVisibility.visible && (forceIgnoreActive || !hasAnyProjectionActive())) TestIsolation.stop(this)
         org.caro.receiver.vehicle.VehicleBridge.appYieldExit(this, reason) { if (forceIgnoreActive) false else hasAnyProjectionActive() }
     }
 
@@ -262,7 +261,6 @@ class CaroApp : Application() {
         val onCreateStart = SystemClock.elapsedRealtime()
         org.caro.receiver.update.AppUpdater.restoreChannel(this)
         org.caro.receiver.settings.BrandProfileStore.init(this)
-        if (BuildConfig.DEBUG) TestIsolation.start(this)
         migrateLegacyOpenHcPrefsIfNeeded()
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)

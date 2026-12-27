@@ -12,6 +12,16 @@ import publish_gitee as publisher
 
 
 class PublishTest(unittest.TestCase):
+    def test_reject_stale_self_report_causing_update_loop(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config = Path(temp) / "BuildConfig.java"
+            config.write_text('public static final String VERSION_NAME = "0.3.111";\n'
+                              'public static final int VERSION_CODE = 3111;\n', encoding="utf-8")
+            publisher.check_reported_version(config, "0.3.111", 3111)
+            for name, code in [("0.3.112", 3111), ("0.3.111", 3112)]:
+                with self.assertRaises(ValueError):
+                    publisher.check_reported_version(config, name, code)
+
     def test_branch_channel(self):
         from release_channel import branch_channel
         self.assertEqual(branch_channel("main"), "stable")
