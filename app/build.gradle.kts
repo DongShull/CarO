@@ -31,8 +31,11 @@ val signingProperties: Properties? = (
     ?.takeIf { it.isNotBlank() }
     ?.let { path -> Properties().apply { file(path).inputStream().use { load(it) } } }
 
-val overrideVersionName: String? = providers.gradleProperty("caro.versionName").orNull?.takeIf { it.isNotBlank() }
-val overrideVersionCode: Int? = providers.gradleProperty("caro.versionCode").orNull?.toIntOrNull()
+val appVersionName = providers.gradleProperty("caro.versionName").get()
+val appVersionCode = providers.gradleProperty("caro.versionCode").get().toInt()
+require(appVersionCode in 3000..3999 && appVersionName == "0.3.${appVersionCode - 3000}") {
+    "caro.versionName 与 caro.versionCode 不匹配"
+}
 
 // 是否将设置页「诊断」下方的「开源致谢」页面打进安装包：
 // 可由 GitHub Actions 参数（-Pcaro.includeCredits=true/false）或环境变量 CARO_INCLUDE_CREDITS 控制，默认 true。
@@ -69,16 +72,6 @@ val includeUpdater: Boolean = (
     ?.equals("true", ignoreCase = true)
     ?: true
 
-// Beta 共存测试包开关：设为 true 时包名追加 `.beta`、桌面名显示「CarO Beta」，可与车机稳定版同时安装互不覆盖。
-val betaCoexist: Boolean = (
-    providers.gradleProperty("caro.betaCoexist").orNull
-        ?: providers.environmentVariable("CARO_BETA_COEXIST").orNull
-    )
-    ?.trim()
-    ?.takeIf { it.isNotEmpty() }
-    ?.equals("true", ignoreCase = true)
-    ?: false
-
 // 更新通道动态参数（仅走 Gitee 国内镜像仓库；换镜像仓库时无需改代码，在 CI 变量改配置重打即可）。
 val giteeMirrorOwner: String = (
     providers.gradleProperty("caro.giteeOwner").orNull
@@ -112,7 +105,6 @@ val diagnosticsEnabled = providers.gradleProperty("caro.reportEnabled").orElse("
 val buildFeaturesSummary: String = listOf(
     "应用内更新=${if (includeUpdater) "开" else "关(纯离线)"}",
     "开源致谢=${if (includeCreditsPage) "开" else "关"}",
-    "Beta共存=${if (betaCoexist) "开" else "关"}",
     "扩展协议=${if (enabledExtensions.isEmpty()) "无(纯HiCar)" else enabledExtensions.joinToString(",")}",
 ).joinToString(" · ")
 
@@ -171,23 +163,18 @@ android {
 
     defaultConfig {
         applicationId = installId
-        if (betaCoexist) {
-            applicationIdSuffix = ".beta"
-        }
-        manifestPlaceholders["appLabel"] = if (betaCoexist) "CarO Beta" else "@string/app_name"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // 两个渠道共用递增版本号，main 对应正式版，功能分支对应测试版。
-        // versionCode = 大版本 × 1000000 + 正式版 × 1000 + 测试预发布版（0.3.100 → 3100，避免 3 位 Z 进位撞上 0.4.0）。
-        versionCode = overrideVersionCode ?: 3100
-        versionName = overrideVersionName ?: "0.3.100"
+        versionCode = appVersionCode
+        versionName = appVersionName
         buildConfigField("boolean", "REPORT_ENABLED", diagnosticsEnabled.toString())
         buildConfigField("String", "REPORT_TOKEN", "\"${escapeBuildConfigString(if (diagnosticsEnabled) diagnosticsToken else "")}\"")
         buildConfigField("String", "REPORT_OWNER", "\"${escapeBuildConfigString(diagnosticsOwner)}\"")
         buildConfigField("String", "REPORT_REPO", "\"${escapeBuildConfigString(diagnosticsRepo)}\"")
         buildConfigField("boolean", "TEST_CHANNEL", (updateChannel == "test").toString())
         buildConfigField("boolean", "INCLUDE_UPDATER", includeUpdater.toString())
-        buildConfigField("boolean", "BETA_COEXIST", betaCoexist.toString())
         buildConfigField("String", "GITEE_MIRROR_OWNER", "\"${escapeBuildConfigString(giteeMirrorOwner)}\"")
         buildConfigField("String", "GITEE_MIRROR_REPO", "\"${escapeBuildConfigString(giteeMirrorRepo)}\"")
         buildConfigField("String", "ENABLED_EXTENSIONS", "\"${escapeBuildConfigString(enabledExtensions.joinToString(","))}\"")
@@ -289,12 +276,6 @@ androidComponents {
             }
         }
         checkNotNull(variant.sources.assets).addGeneratedSourceDirectory(stage, StageReleaseIdentity::output)
-    }
-    onVariants(selector().withBuildType("debug")) { variant ->
-        variant.outputs.forEach { output ->
-            output.versionCode.set(overrideVersionCode ?: 351)
-            output.versionName.set(overrideVersionName ?: "0.3.51-debug")
-        }
     }
 }
 

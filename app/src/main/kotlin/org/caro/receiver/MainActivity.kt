@@ -406,7 +406,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (BuildConfig.DEBUG) TestIsolation.start(application as CaroApp)
         settings = AppSettings(this)
         syncTheme()
         HostNetworkMonitor.start(this)

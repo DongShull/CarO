@@ -209,7 +209,6 @@ class CaroApp : Application() {
         if (forceIgnoreActive || !hasAnyProjectionActive()) {
             mirrorOverlayIfCreated?.dismiss("退出兜底:$reason")
         }
-        if (BuildConfig.DEBUG && !uiVisibility.visible && (forceIgnoreActive || !hasAnyProjectionActive())) TestIsolation.stop(this)
         if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
             bydAppYield.onAppOrServiceExit(reason) { if (forceIgnoreActive) false else hasAnyProjectionActive() }
         }
@@ -245,7 +244,6 @@ class CaroApp : Application() {
         org.caro.receiver.update.AppUpdater.restoreChannel(this)
         org.caro.receiver.byd.HiCarCapabilityRegistry.init(this)
         org.caro.receiver.settings.BrandProfileStore.init(this)
-        if (BuildConfig.DEBUG) TestIsolation.start(this)
         migrateLegacyOpenHcPrefsIfNeeded()
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)

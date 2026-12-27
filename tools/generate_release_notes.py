@@ -47,14 +47,11 @@ def compute_version_code(x: int, y: int, z: int) -> int:
 
 
 def read_gradle_base_xyz() -> tuple[int, int, int]:
-    gradle_file = ROOT / "app" / "build.gradle.kts"
-    if gradle_file.is_file():
-        m = re.search(r'versionName\s*=\s*overrideVersionName\s*\?:\s*"([^"]+)"', gradle_file.read_text(encoding="utf-8"))
-        if not m:
-            m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_file.read_text(encoding="utf-8"))
-        if m:
-            return parse_xyz(m.group(1))
-    return (0, 3, 0)
+    properties = (ROOT / "gradle.properties").read_text(encoding="utf-8")
+    match = re.search(r"^caro[.]versionName=(.+)$", properties, re.M)
+    if not match:
+        raise ValueError("缺少 caro.versionName")
+    return parse_xyz(match.group(1))
 
 
 def list_all_version_tags() -> list[tuple[int, int, int, str]]:
