@@ -41,6 +41,7 @@ class PublishTest(unittest.TestCase):
             apk = root / "signed.apk"
             notes = root / "notes.md"
             with patch.object(publisher, "PAGE", str(remote).removesuffix(".git")), \
+                 patch.object(publisher, "raw", side_effect=lambda ch: f"https://example.org/{ch}"), \
                  patch.dict("os.environ", {"ANDROID_HOME": tmp, "GITEE_TOKEN": ""}), \
                  patch.object(publisher, "current_channel") as current_channel, \
                  patch.object(publisher, "application_id", return_value="org.example.receiver"), \
