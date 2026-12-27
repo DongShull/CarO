@@ -61,7 +61,7 @@ git status --short
 git diff --check
 python3 tools/check_public_tree.py
 python3 tools/test_publish_gitee.py
-./gradlew :app:testReleaseUnitTest "-Pcaro.channel=$channel" --max-workers=3
+./gradlew testReleaseUnitTest "-Pcaro.channel=$channel" --max-workers=3
 version=$(python3 tools/publish_gitee.py --next-version)
 printf '目标渠道 %s，预计版本 %s\n' "$channel" "$version"
 work=$(mktemp -d)

@@ -73,16 +73,16 @@ jobs:
           CARO_RELEASE_KEY_PASSWORD: ${{ secrets.CARO_RELEASE_KEY_PASSWORD }}
         run: python3 tools/actions_release.py signing
 
+      - name: 检查版本基线
+        if: inputs.operation == '检查配置'
+        run: python3 tools/publish_gitee.py --next-version
+
       - name: 验证 Gitee 发布凭据（只读）
         if: inputs.operation != '只打包'
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           CARO_REPORT_TOKEN: ${{ secrets.CARO_REPORT_TOKEN }}
         run: python3 tools/actions_release.py gitee
-
-      - name: 检查版本基线
-        if: inputs.operation == '检查配置'
-        run: python3 tools/publish_gitee.py --next-version
 
       - name: Release 单测、签名打包及 APK 校验
         if: inputs.operation == '只打包' || inputs.operation == '打包并发布'
@@ -94,13 +94,12 @@ jobs:
           set -euo pipefail
           test -n "$CARO_REPORT_TOKEN"
           if [ -f base/app/build.gradle.kts ]; then
-            module=:base:app
             app=base/app
           else
-            module=:app
             app=app
           fi
-          ./gradlew "$module:testReleaseUnitTest" "-Pcaro.channel=$CARO_CHANNEL" --max-workers=3
+          ./gradlew testReleaseUnitTest "-Pcaro.channel=$CARO_CHANNEL" --max-workers=3
+          python3 tools/actions_release.py tests
           python3 tools/publish_gitee.py --build --channel "$CARO_CHANNEL" --notes "$RUNNER_TEMP/notes.md"
           apk="$app/build/outputs/apk/release/app-release.apk"
           test -s "$apk"

@@ -48,6 +48,20 @@ class ActionsReleaseTest(unittest.TestCase):
             for call in connect.return_value.request.call_args_list:
                 self.assertEqual(call.args[0], "GET")
 
+    def test_no_source_or_skipped_tests_cannot_pass(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(ValueError):
+                release.check_tests(root)
+            report = root / "feature/build/test-results/testReleaseUnitTest/TEST-suite.xml"
+            report.parent.mkdir(parents=True)
+            for stats in ('tests="1" skipped="1"', 'tests="1" failures="1"'):
+                report.write_text(f"<testsuite {stats}/>")
+                with self.assertRaises(ValueError):
+                    release.check_tests(root)
+            report.write_text('<testsuite tests="2"/>')
+            release.check_tests(root)
+
     def test_invalid_identity_stops_before_signing(self):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, CARO_IDENTITY_B64="e30="):
             with self.assertRaises(ValueError):
