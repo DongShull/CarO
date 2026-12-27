@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 from check_public_tree import REPORT_TOKEN, approved_identity, check_content
 from verify_release_apk import CERT
@@ -60,6 +61,19 @@ def check_gitee():
     print("Gitee 发布凭据独立，推送端点检查通过（未写入）")
 
 
+def check_tests(root):
+    # After a module split, the app task alone can succeed with NO-SOURCE.
+    total = 0
+    for report in root.glob("**/build/test-results/testReleaseUnitTest/TEST-*.xml"):
+        suite = ET.parse(report).getroot()
+        if int(suite.get("failures", 0)) or int(suite.get("errors", 0)):
+            raise ValueError("Release 单测存在失败用例")
+        total += int(suite.get("tests", 0)) - int(suite.get("skipped", 0))
+    if total < 1:
+        raise ValueError("未执行 Release 单测，禁止发布")
+    print(f"Release 单测通过 {total} 项")
+
+
 def main():
     task = sys.argv[1]
     if task == "gitee":
@@ -69,6 +83,8 @@ def main():
         directory = Path(required("RUNNER_TEMP")) / "caro-signing"
         directory.mkdir(mode=0o700)
         prepare_signing(directory)
+    elif task == "tests":
+        check_tests(Path.cwd())
     elif task == "notes":
         notes = required("RELEASE_NOTES").replace("；", "\n").strip()
         check_content(notes.encode(), "更新日志")
