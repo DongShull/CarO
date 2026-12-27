@@ -33,13 +33,23 @@
 | 日志上报 | 保持 `Car_O/caro-diagnostics` 和现有 token 配置。不要使用上报 token 发布 APK |
 | 构建选项 | 保持已有扩展和致谢配置，确认未启用 `CARO_BETA_COEXIST` 或 `caro.betaCoexist`。发布脚本主动开启应用内更新 |
 
-打包机密只放在本机一个仓库外的固定目录（如 `~/.config/caro-secrets`，目录内附 README），不留副本到临时目录或其他位置。新工作区在 `local.properties` 里指向该目录：`caro.signing=<机密目录>/signing.properties`，`caro.identity.file=<机密目录>/caro-identity.json`。更换时只替换该目录内的文件，并同步更新 `gradle.properties` 的 `caro.identitySha256` 或 `tools/verify_release_apk.py` 的 `CERT`。停用的材料移入该目录的 `retired/` 留档，不删除私钥。更换签名证书后已装用户无法覆盖升级，须由用户明确决定。
+本机打包机密只放在仓库外的固定目录（如 `~/.config/caro-secrets`，目录内附 README），不留副本到临时目录或其他位置。新工作区在 `local.properties` 里指向该目录：`caro.signing=<机密目录>/signing.properties`，`caro.identity.file=<机密目录>/caro-identity.json`。更换时只替换该目录内的文件，并同步更新 `gradle.properties` 的 `caro.identitySha256` 或 `tools/verify_release_apk.py` 的 `CERT`。停用的材料移入该目录的 `retired/` 留档，不删除私钥。更换签名证书后已装用户无法覆盖升级，须由用户明确决定。
 
 两条渠道都必须使用 `0004051E`、品牌与设备名均为 `CarO` 的指定文件。不要改写换行或重新格式化。构建和 APK 验收均比对批准的 SHA-256。严禁将文件提交源码仓库或另传附件。R8 会混淆代码，APK 内的 JSON 可被提取。
 
 构建须保留 `android.enableR8.fullMode=true`、`android.enableResourceOptimizations=true`、`isMinifyEnabled=true`、`isShrinkResources=true` 和优化版 ProGuard 规则。运行 `python3 tools/test_privacy.py`。发布校验必须通过 R8 全模式标记、核心类混淆及反射入口检查。
 
-打包、签名和发布只在本机执行，GitHub 只保存代码。仓库内的 Actions 流水线保留备用并保持停用，未经用户明确要求不要启用或触发。日后确需启用时，用 `CARO_IDENTITY_B64` 保存原文件的 Base64，并单独配置新签名的 `CARO_RELEASE_KEYSTORE_B64` 和 `CARO_RELEASE_KEY_PASSWORD`，别名为 `caro`。不要将密钥或密码发到对话或提交到仓库。
+### GitHub Actions 手动发布
+
+进入 Actions 的「CarO 打包与发布」，点 Run workflow，选用已经审查过的分支。工作流只接受手动触发。选择 `main` 打正式版，选择带有该工作流的功能分支（如 `BYD10`）打测试版。官网分支和标签不参与。两个渠道共享发布队列，避免同时占号。
+
+- 默认「检查配置」验证身份、证书、Gitee 推送端点和版本基线，不构建、不写入 Gitee。
+- 「只打包」和「打包并发布」均须填写更新说明，多条用中文分号分隔。两者都执行 Release 单测、签名构建、APK 验收，APK 和更新说明在 Actions 保留 7 天。公开仓库的产物按公开文件处理。
+- 「打包并发布」还会对同一 APK 复核版本、签名和渠道，推送至 Gitee 并公网回读。不要在推送结果未知时重跑。不要同时执行本机发布。
+
+Actions Secrets 中的 `CARO_IDENTITY_B64` 和 `CARO_RELEASE_KEYSTORE_B64` 保存原文件的单行 Base64，`CARO_RELEASE_KEY_PASSWORD` 是签名库和别名 `caro` 共用的密码。`CARO_REPORT_TOKEN` 只用于诊断，`GITEE_TOKEN` 必须是独立的发布令牌。禁止把原值写进源码、日志或工作流输入。只授权可信维护者写入分支和执行工作流。
+
+### 本机发布
 
 4. 选定渠道后，在同一个 Bash 会话执行以下步骤。运行脚本从当前分支取值。如工具每次启动新 Shell，后续命令须重新设置变量或填入实际值。
 
