@@ -446,10 +446,29 @@ class SocketRunnerTest {
     }
 
     @Test
+    fun closeWaitsForProtocolThreadExit() {
+        // 回归：terminated.countDown() 在协议线程 finally 中执行，不能单独据此判定线程已退出 run()。
+        repeat(100) {
+            lateinit var protocol: Thread
+            val session = ScriptedSession()
+            session.onStart = {
+                protocol = Thread.currentThread()
+                emptyList()
+            }
+            val runner = runner(session)
+            runner.close()
+            assertTrue(!protocol.isAlive, "close 返回时协议线程仍在运行")
+            assertTrue(runner.isTerminated)
+            assertTrue(runner.awaitTermination(0))
+        }
+    }
+
+    @Test
     fun closeBeforeStartIsHarmless() {
         val runner = SocketRunner(ScriptedSession(), { }, SocketRunner.Options(threadName = prefix))
         runner.close()
         assertTrue(runner.isTerminated)
+        assertTrue(runner.awaitTermination(0))
     }
 
     @Test
