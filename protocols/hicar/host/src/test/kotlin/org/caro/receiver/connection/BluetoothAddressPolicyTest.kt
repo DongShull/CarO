@@ -104,4 +104,11 @@ class BluetoothAddressPolicyTest {
         assertEquals(NearbySession.deviceId(host, "02:00:00:00:00:00"), NearbySession.deviceId(host, null))
         assertNotEquals(NearbySession.deviceId(host, null), NearbySession.deviceId(host, property))
     }
+
+    @Test
+    fun missingAddressDialogRejectsPlaceholderAndManualEntryUnblocksWireless() {
+        assertNull(BluetoothAddressPolicy.normalize("020000000000"))
+        val saved = BluetoothAddressPolicy.normalize(manual.replace(":", "").lowercase())
+        assertEquals(BluetoothChoice(manual, BluetoothSource.MANUAL), BluetoothAddressPolicy.chooseForWireless(null, saved))
+    }
 }

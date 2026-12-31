@@ -21,6 +21,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalContext
+import org.caro.receiver.connection.BluetoothAddressPolicy
+import org.caro.receiver.settings.AppSettings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -481,10 +490,46 @@ internal fun WirelessIdleButtons(
             PillButton(stringResource(R.string.wireless_action_enable_bt), actions.onEnableBluetooth, modifier = primaryModifier)
             PillButton(start, actions.onStart, primary = false, glyph = Glyphs.Wifi)
         }
-        WirelessNotice.BluetoothAddressMissing ->
-            PillButton(stringResource(R.string.wireless_action_fill_bt), actions.onOpenSettings, modifier = primaryModifier)
+        WirelessNotice.BluetoothAddressMissing -> {
+            var open by remember { mutableStateOf(true) }
+            PillButton(stringResource(R.string.wireless_action_fill_bt), { open = true }, modifier = primaryModifier)
+            if (open) MissingAddressDialog(onDismiss = { open = false }, onStart = actions.onStart)
+        }
         is WirelessNotice.TrustStoreCorrupt ->
             PillButton(stringResource(R.string.action_reset_trust), actions.onResetTrustStore, modifier = primaryModifier)
         else -> PillButton(start, actions.onStart, modifier = primaryModifier, enabled = identityLoaded, wide = true, glyph = Glyphs.Wifi)
     }
+}
+
+@Composable
+private fun MissingAddressDialog(onDismiss: () -> Unit, onStart: () -> Unit) {
+    val context = LocalContext.current
+    var input by remember { mutableStateOf("") }
+    val address = BluetoothAddressPolicy.normalize(input)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.wireless_action_fill_bt)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("在手机蓝牙设置 → 已配对车机详情里查看车机蓝牙地址，填在下方。")
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.settings_bt)) },
+                    isError = input.isNotBlank() && address == null,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = address != null, onClick = {
+                if (address != null) {
+                    AppSettings(context).manualBluetoothAddress = address
+                    onDismiss()
+                    onStart()
+                }
+            }) { Text("保存并连接") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
