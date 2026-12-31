@@ -11,8 +11,8 @@
 ## 通道与声明方式（CarO 自写 DMSDP 对应关系）
 
 - 官方 SDK：车机发 `HiCarAdapter::sendCarData(dataType, byte[])`，收 `CarListener::onDataReceive(deviceId, dataType, data)`，JSON 报文按 Data Type 区分。
-- CarO 等价物：加密控制通道设备记录 **module 1 / type=DATA TYPE**，JSON UTF-8。已有先例：501 `sendDayNightMode`（`{"dayNightMode":"day"|"night"}`）、type 2 语音唤醒。发送走 `sendRecord(1, type, payload)`；接收在 `DmsdpSession.onDeviceRecord` 分发，未认的落 `UnhandledDeviceData`（上层 `ReceiverSession.kt:704` 处理）——**探针期先把 Unhandled 的 module/type/前 200 字节打日志**，514/515/531 等真实报文以实车抓到为准，不许编造字段。
-- 「声明」分两类：①初始化固定信息（非 JSON，如深浅模式支持位 `dayNightInfo`、品牌、驾驶位置）在 SDK 初始化时上报，CarO 对应连接协商/设备信息报文，改前先抓包核对现有报文；②JSON 请求类（514 元数据能力、500 车控能力询问、535 isSupport）连接后按需发/回。
+- CarO 等价物：加密控制通道设备记录 **module 1 / type=DATA TYPE**，JSON UTF-8。已有先例：501 `sendDayNightMode`（`{"dayNightMode":"day"|"night"}`）、type 2 语音唤醒。发送走 `sendRecord(1, type, payload)`；接收在 `DmsdpSession.onDeviceRecord` 分发，未认的落 `UnhandledDeviceData`（上层 `ReceiverSession.kt:704` 处理）——**探针期先把 Unhandled 的 module/type/前 200 字节打日志**，514/515/531 等消息以已核实的字段定义为准，不许编造字段。
+- 「声明」分两类：①初始化固定信息（非 JSON，如深浅模式支持位 `dayNightInfo`、品牌、驾驶位置）在 SDK 初始化时上报，CarO 对应连接协商/设备信息报文，修改前先核对现有协议字段；②JSON 请求类（514 元数据能力、500 车控能力询问、535 isSupport）连接后按需发/回。
 
 ## 全表（方向：车→手 / 手→车；CarO 现状：✅已接 ⚠️半接 ❌未接 🚫不做）
 
@@ -21,7 +21,7 @@
 | 2 | HOTWORD 语音唤醒 | 车→手 | wakeType/intent 等 | 按键触发 | ✅ sendVoiceWakeup | 单击小迪/双击小艺逻辑（用户已定） |
 | 500 | VEHICLE_CONTROL 空调车窗 | 手→车+回 | VehicleControlCapability/Resp、respCode success/fail | 手机询问能力，车机回支持项 | ❌ | 暂缓；要做先回能力不支持，别假装 |
 | 501 | DAY_NIGHT_MODE 深浅 | 车→手 | dayNightMode: day/night | 初始化声明支持位+变化上报 | ✅ sendDayNightMode 有线无线均接 | 核初始化支持位是否已报（517 导航元数据依赖它） |
-| 502 | BRAND_ICON_DATA 品牌 | 初始化 | 品牌名/图标 | 初始化固定信息 | ⚠️ 未核 | 抓协商报文核对，不单独做 |
+| 502 | BRAND_ICON_DATA 品牌 | 初始化 | 品牌名/图标 | 初始化固定信息 | ⚠️ 未核 | 核对协商字段，不单独做 |
 | 503 | NAV_FOCUS 导航焦点 | 手→车 | 导航焦点变化 | 手机通知 | ❌ 落 Unhandled | 探针日志先看有没有来；可用于投屏停高德判断 |
 | 504 | CALL_STATE_FOCUS 通话状态 | 手→车 | callState 0挂断/1来电/2通话中 | 手机通知 | ✅ PhoneStateMessages 解析 | — |
 | 505 | VOICE_STATE 语音状态 | 手→车 | voiceState 0空闲/1唤醒 | 手机通知 | ✅ 已解析 | 用于单击/双击去重：双击后 505=1 时拦小迪 |
@@ -31,7 +31,7 @@
 | 509 | KEYCODE 物理快捷键 | 车→手 | 键码 | 按键触发 | ⚠️ 走 UIBC 通用按键包，非 509 | 方向盘已通，不动；模式键靠映射学习 |
 | 510 | SENSOR_DATA 传感器 | 车→手 | 车速等传感器 | 车机上报 | ❌ | 暂缓 |
 | 511 | NET_SERVICE 共享上网 | 双向 | — | — | ❌ | 不做 |
-| **514** | **META_DATA_ABILITY 元数据能力** | **车请求→手响应** | 请求报文/响应报文（示例 JSON 抓取为空，字段未逐字核对） | **连接后车机主动发请求，这是 515/516/517/530/531 的总开关** | ❌ **从未发** | **P0：连接加密就绪后发 514 请求；514 响应落分发打日志；字段以实车抓包/官方示例为准，不许编** |
+| **514** | **META_DATA_ABILITY 元数据能力** | **车请求→手响应** | 请求报文/响应报文（本地摘录缺少 JSON 示例，字段未逐字核对） | **连接后车机主动发请求，这是 515/516/517/530/531 的总开关** | ❌ **从未发** | **P0：连接加密就绪后发 514 请求；514 响应落分发打日志；按官方示例或兼容性测试核实字段，不许编** |
 | **515** | **MEDIA_META_DATA 音频元数据** | **手→车+回 RespCode** | MediaData{Name,Artist,TotalTime,ElapsedTime,AlbumName,AlbumArtIcon/URL,Status 0/1/2/3/6,AppName,AppPackage,Lyric(HarmonyOS6)}；回 MediaDataResp{RespCode 100000/100001}；播放中每1s推 ElapsedTime | 先 514 请求+开放状态确认；播放状态变化时推 | ⚠️ 解析器现成但 type 写 507、Status 映射错、无 RespCode 回复、无 514 前置 | **P0：type 507→515；Status 只认 3=播放（6 缓冲定为播放中不断卡）；回 RespCode；接 BydClusterSongController 推仪表；1s 进度报文只更新进度不刷仪表** |
 | 516 | CALL_META_DATA 通话元数据 | 手→车+回 RespCode | CallData{ContactName,RemoteNumber,Direction 1拨出/2接入,Status,CallStartTimestamp,CallID,CallApp,NumberMarktype,ReleaseCause} | 514 请求后，531 弹框用户授权后才推 | ❌ | P2；来电浮窗屏蔽可用，先 514+531 通了再说 |
 | 517 | NAV_META_DATA 导航元数据 | 手→车 | 路名/转向箭头，type create/update(1s)/remove | 514 请求；依赖 501 深浅支持声明；仅花瓣/百度地图 HarmonyOS5.1+ | ❌ | P2；仪表转向卡数据源，先核手机地图支持 |
@@ -46,8 +46,8 @@
 | 533 | FOREGROUND_APP 前台娱乐应用 | 手→车+回 RespCode | status 1/0、appType 固定 video、appName 包名；回 RespCode 100000/-100000 | 手机通知 | ❌ 落 Unhandled | P1 小：收下回 RespCode+日志；视频前台可调音频缓存 |
 | 535 | CODEC_ABILITY 解码能力 | 手 isSupport→车；车 isBlocking→手机 | isSupport bool；isBlocking bool（阻塞降帧/恢复） | 手机先告知支持，车机阻塞时上报 | ❌ | P1：播放卡顿正相关（输入12fps丢91帧已记清单）；先收 isSupport 打日志，阻塞上报等卡顿定夺 |
 | 537 | FOREGROUND_APP_CHANGE_DATA | 手→车 | 前台应用变化 | 手机通知，HarmonyOS4.0+ | ❌ | 暂缓，533 先行 |
-| 555 | MEDIA_CONTROL 媒体控制 | 车→手（推断） | 字段未抓到官方页 | HarmonyOS4.0+ | ❌ 现走 UIBC 按键包且已通 | 不动现有切歌链；字段核实前不许编 |
-| 556 | MEDIA_PLAYBACK_STATE 播放状态查询 | 车查询→手响应（推断） | 字段未抓到官方页 | HarmonyOS4.0+ | ❌ | 同上，515 通了基本够用 |
+| 555 | MEDIA_CONTROL 媒体控制 | 车→手（方向待核实） | 字段定义待核实 | HarmonyOS4.0+ | ❌ 现走 UIBC 按键包且已通 | 不动现有切歌链；字段核实前不许编 |
+| 556 | MEDIA_PLAYBACK_STATE 播放状态查询 | 车查询→手响应（方向待核实） | 字段定义待核实 | HarmonyOS4.0+ | ❌ | 同上，515 通了基本够用 |
 
 注：560/570 官方表里不存在（表到 556 为止，522 后 528 起，537 后跳 555）。用户口头说的 560/570 无此 type，不要加。
 
@@ -56,8 +56,8 @@
 ## 一对一修法（agy 照此顺序，一项一提交，集中编译）
 
 1. **探针日志**：`onDeviceRecord` 未认分支 + `ReceiverSession` Unhandled 处，统一打 `module/type/长度/前200字节`（脱敏：516 号码类只打长度）。验收：实车连接+放歌+切歌，日志能看到手机实际推了哪些 type。
-2. **515 改号**：`TYPE_MEDIA_METADATA 507→515`；`BydClusterSongController` 注释同步；Status 映射改 3=播放、6=播放中（缓冲不断卡）、其余非播放；解析成功回 `{"MediaDataResp":{"RespCode":100000}}`（结构按官方表推断，抓包核对后修正）；ElapsedTime-only 报文不触发仪表刷新。验收：单测覆盖官方字段样例。
-3. **514 请求**：控制通道加密就绪（有线+无线两路）后发 module1/type514 请求报文。**请求 JSON 字段官方示例抓取为空——先查官方《元数据能力》API 页原文/抓真实车机报文，拿到确切结构再写，禁止编造**；514 响应分发打日志存开放状态。验收：实车日志见 514 响应，之后放歌见 515 到达。
+2. **515 改号**：`TYPE_MEDIA_METADATA 507→515`；`BydClusterSongController` 注释同步；Status 映射改 3=播放、6=播放中（缓冲不断卡）、其余非播放；解析成功回 `{"MediaDataResp":{"RespCode":100000}}`（结构待对照官方字段表与兼容性测试结果核实）；ElapsedTime-only 报文不触发仪表刷新。验收：单测覆盖官方字段样例。
+3. **514 请求**：控制通道加密就绪（有线+无线两路）后发 module1/type514 请求报文。**本地摘录缺少请求 JSON 示例。先查阅官方《元数据能力》API 原文，确认结构后再实现，禁止编造字段**；514 响应分发打日志存开放状态。验收：实车日志见 514 响应，之后放歌见 515 到达。
 4. **506 档位源**：实机 adb 确认 BYDAutoGearboxDevice 真实方法名/签名（已坐实值 P=1/R=2/N=3/D=4、isParking），改反射调用；连接先发一次、变化再发、无 ack（errorCode=100000）1 秒重发 3 次；手动测试按钮保留。验收：D 档带 P 图标不可点、P 档可点，日志见 ack。
 5. **531/533 收下回 RespCode**：分发加两 type，解析打日志（531 授权弹框类先只记录不自绘，等 514 响应形态确认），回 RespCode=100000。验收：日志见报文、无 Unhandled 刷屏。
 6. **518 主动断开**：收到记日志走正常断开流程。验收：手机主动断开不报异常。

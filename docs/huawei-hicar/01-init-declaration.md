@@ -18,4 +18,4 @@
 - 蓝牙推荐：UUID FA87C0D0-AFAC-11DE-8A39-0800200C9A66 Secure RFCOMM；蓝牙类型 1032 或 1056；`startBluetoothRecommend()` + `CarListener.onShowStartPage` 拉连接页。
 - 无线：初始化或运行时启用 `withSupportWireless(true)`；5G 信道默认 [36,40,44,48,149] 可设列表；BLE 发射功率 -128~127。
 - 有线：USB NCM（不支持 AOA）；wwan0 网段默认 192.168.66.100~255，可用 `ro.hicar.wwan0.network` 指定；防火墙勿拦该网段。
-- CarO 对应：无官方 SDK，初始化固定信息在连接协商/设备信息报文里，改前先抓包核对现有报文，不要照 SDK 结构体硬套。
+- CarO 对应：无官方 SDK，初始化固定信息在连接协商/设备信息报文里，修改前先核对现有协议字段，不要照 SDK 结构体硬套。

@@ -26,10 +26,10 @@ internal class UsbMuxFrameBuffer(private val diagnostic: (String) -> Unit = {}) 
         var length = readU32(bytes, 4)
         if (length !in HEADER_BYTES..MAX_FRAME_BYTES) {
             val previous = optionalReplyPadding
-            // The captured iOS 27 VERSION and valid RX TCP replies, including payload-bearing
-            // replies, have four extra bytes. Do not scan or discard a USB completion:
+            // iOS 27 VERSION and valid RX TCP replies, including payload-bearing
+            // replies, may have four extra bytes. Do not scan or discard a USB completion:
             // only this single four-byte boundary is eligible, before validated TCP or the
-            // captured protocol-1 diagnostic shape.
+            // protocol-1 diagnostic frame.
             // A normal or split next header at offset zero is always preserved.
             // Wait for the candidate MUX/TCP headers or complete diagnostic payload. A timeout
             // leaves these bytes in place; a legitimate split frame must never be lost.
@@ -50,7 +50,7 @@ internal class UsbMuxFrameBuffer(private val diagnostic: (String) -> Unit = {}) 
                 }
                 candidateHeader && followingProtocol == PROTOCOL_DIAGNOSTIC &&
                     followingLength in (HEADER_BYTES + 2)..(HEADER_BYTES + MAX_DIAGNOSTIC_PAYLOAD_BYTES) -> {
-                    // Issue #100 also captures four extra bytes before/after protocol 1.
+                    // Allow four padding bytes before or after protocol 1.
                     // Validate its entire bounded subtype/text payload before recovering.
                     // A timeout leaves the trailer and incomplete frame untouched.
                     if (bytes.size < PADDING_BYTES + followingLength) return null
@@ -101,7 +101,7 @@ internal class UsbMuxFrameBuffer(private val diagnostic: (String) -> Unit = {}) 
             readU16(frame.payload, 0) != 0 && readU16(frame.payload, 2) != 0
     }
 
-    /** Only the captured diagnostic subtype followed by bounded printable ASCII qualifies. */
+    /** Only the diagnostic subtype followed by bounded printable ASCII qualifies. */
     private fun isCapturedDiagnosticPayload(source: ByteArray, offset: Int, length: Int): Boolean =
         length in 2..MAX_DIAGNOSTIC_PAYLOAD_BYTES && source[offset].toInt() == DIAGNOSTIC_TEXT_SUBTYPE &&
             (offset + 1 until offset + length).all { source[it].toInt() in 0x20..0x7e }

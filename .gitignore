@@ -28,7 +28,7 @@ Thumbs.db
 *.key
 release-signing.properties
 
-# 安装包与抓包、日志原始数据
+# 安装包、原始通信数据与日志
 *.apk
 *.aab
 *.pcap

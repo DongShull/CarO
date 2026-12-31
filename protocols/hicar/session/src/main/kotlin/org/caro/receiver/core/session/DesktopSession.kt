@@ -89,15 +89,14 @@ class DesktopSession(
                 "outerKeys=$safeOuterKeys dataKeys=$safeDataKeys",
         )
         // 单桌面（未注册多桌面回调 / showDesktopSetting=false）：
-        // 查证自 BYD PhoneCar SDK classes4.dex `CarInfo.setCarDetail`（对 TextUtils.isEmpty(value) 直接 return）与
-        // `DesktopInfoAdapter.setDesktopInfo`：原厂绝不向线上发送空串 `"DESKTOP_INFO_KEY":""`，单桌面时该键缺席不发。
+        // 单桌面模式省略 DESKTOP_INFO_KEY，不发送空字符串。
         if (mode == DesktopMode.FUSION && enableIntegration && fusionOnly) {
             val list = DesktopNegotiation.parse(params)
             val supported = phoneLauncherSupport == true && (list.isEmpty() || mode.desktopId in list)
             pending = mode.desktopId.takeIf { supported }
             integrationDeclared = supported
             info.remove("DESKTOP_INFO_KEY")
-            // 三档无条件常发 ENABLE_INTEGRATION="true"（照原厂写死）。
+            // 三档均发送 ENABLE_INTEGRATION="true"。
             info["ENABLE_INTEGRATION"] = "true"
             val desktopKeySource = if (supported) "单桌面模式(fusionOnly=true)按原厂规范不发" else "单桌面模式手机不支持不发"
             trace(
@@ -115,7 +114,7 @@ class DesktopSession(
         pending = decision.current
         decision.appendTo(info)
         integrationDeclared = fusionActive && enableIntegration
-        // 三档（经典/镜像/融合）无条件常发 ENABLE_INTEGRATION="true"（照原厂写死），不改变经典/镜像 DESKTOP_INFO_KEY 协商。
+        // 三档均发送 ENABLE_INTEGRATION="true"，不改变经典和镜像模式的 DESKTOP_INFO_KEY 协商。
         info["ENABLE_INTEGRATION"] = "true"
         val desktopKeyVal = info["DESKTOP_INFO_KEY"]
         val desktopKeySource = when {

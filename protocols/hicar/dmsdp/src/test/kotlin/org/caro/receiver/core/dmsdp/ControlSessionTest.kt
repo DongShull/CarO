@@ -612,14 +612,14 @@ class ControlSessionTest {
         assertEquals(533, reply533.type)
         assertEquals("""{"RespCode":"100000"}""", reply533.data.decodeToString())
 
-        // 533 畸形报文：按比亚迪 SDK response533(false) 回字符串 "-100000"
+        // 533 畸形报文应返回字符串 "-100000"。
         val bad533 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 533, "not-json".toByteArray()))
         val evBad533 = bad533.filterIsInstance<DmsdpEvent.ForegroundAppUpdated>().single()
         assertEquals("""{"RespCode":"-100000"}""", evBad533.replyPayload)
         val replyBad533 = DeviceRecords.parseAll(phone.openControlFrame(bad533.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals("""{"RespCode":"-100000"}""", replyBad533.data.decodeToString())
 
-        // 542 导航接力：解析 latitude/longitude/address 并按比亚迪原厂回字符串 errorCode="100000"
+        // 542 解析 latitude/longitude/address，成功时回字符串 errorCode="100000"。
         val nav542 = """{"latitude":22.5431,"longitude":114.0579,"address":"市民中心|深圳市福田区福中三路"}""".toByteArray()
         val out542 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 542, nav542))
         val ev542 = out542.filterIsInstance<DmsdpEvent.NavRelayReceived>().single()
@@ -809,7 +809,7 @@ class ControlSessionTest {
         val r522q = DeviceRecords.parseAll(phone.openControlFrame(q522.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals("""{"service":"photo","subService":"capability","command":0,"errorCode":100004}""", r522q.data.decodeToString())
 
-        // 523 默认原厂，不请求胶囊
+        // 523 默认不请求胶囊。
         val q523 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 523, """{"service":"virtualModem","subService":"capability","command":0}""".toByteArray()))
         val r523q = DeviceRecords.parseAll(phone.openControlFrame(q523.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(523, r523q.type)
@@ -822,7 +822,7 @@ class ControlSessionTest {
             q523.filterIsInstance<DmsdpEvent.ControlDataHandled>().single().replyPayload,
         )
 
-        // 561 queryRemaining：官方与比亚迪 SDK 均未查到定义，仅探针记录不编造回包
+        // 561 queryRemaining 的响应格式未确认，仅记录诊断。
         val q561 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 561, """{"queryRemaining":{}}""".toByteArray()))
         val e561 = q561.only<DmsdpEvent.ControlDataHandled>()
         assertEquals(561, e561.type)
@@ -956,7 +956,7 @@ class ControlSessionTest {
         )
         assertEquals(100002, out529Fail.only<DmsdpEvent.AppOperationResult>().respCode)
 
-        // 532 双形态（ProjectAction 与 AuthorizedData，兼容嵌套与字符串化 JSON）：对照比亚迪原厂 SDK 不发 532 回包
+        // 532 的 ProjectAction 和 AuthorizedData 均支持嵌套与字符串化 JSON，两种形式均不回包。
         val out532Fg = session.feed(
             DmsdpChannel.CONTROL,
             phone.encryptedRecord(1, 532, """{"ProjectAction":{"Background":false,"RespCode":"100000"}}""".toByteArray()),
@@ -978,7 +978,7 @@ class ControlSessionTest {
         assertTrue(ev532BgStr.stringified)
         assertTrue(out532BgStr.none { it is DmsdpAction.Send })
 
-        // AuthorizedData 对照比亚迪 DesktopSdkManager.onAuthed：Authorized=true -> finishActivity(回融合页 background=true)，false -> toHiCarActivityAuth(拉投屏页 background=false)
+        // Authorized 为 true 时返回融合页，为 false 时显示投屏页。
         val out532AuthTrue = session.feed(
             DmsdpChannel.CONTROL,
             phone.encryptedRecord(1, 532, """{"AuthorizedData":"{\"Authorized\":true}"}""".toByteArray()),

@@ -59,37 +59,37 @@ class DmsdpConfig(
     val hardwareProfile: HardwareProfile = HardwareProfile(),
     /**
      * 101 `properties["5042"]`（`DEVICE_SUPPORT_MEDIA_BUTTON_BOOLEAN` / `allowMediaButton`）：
-     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo`（Boolean）。null 表示不写入（保持旧向量兼容）。
+     * 布尔值，null 时省略以兼容旧向量。
      */
     val allowMediaButton: Boolean? = null,
     /**
      * 101 `properties["5044"]`（`DEVICE_IS_ABANDON_AUDIOFOCUS_BOOLEAN`）：
-     * 查证自 BYD PhoneCar SDK `CarConfig$Builder` 默认 `false`、`DmsdpAdapter.addAudioProperties`（Boolean）。null 表示不写入。
+     * 布尔值，null 时省略。
      */
     val abandonAudioFocus: Boolean? = null,
     /**
      * 101 `properties["5007"]`（`DEVICE_SUPPORTUSB_BOOLEAN` / `isSupportUsb`）：
-     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo`（Boolean），按本机真实 USB 能力填。null 表示不写入。
+     * 按本机 USB 能力填写布尔值，null 时省略。
      */
     val supportUsb: Boolean? = null,
     /**
      * 101 `properties["1020"]`（`DISPLAY_CONFIG_FLAG_INT` / `codecConfigureFlag`）：
-     * 查证自 BYD PhoneCar SDK `HiCarCarAdapter` 默认 0、`DmsdpAdapter.addInitProperty` 仅 `> 0` 时写入；0 或 null 缺席。
+     * 仅写入正整数，0 或 null 时省略。
      */
     val codecConfigureFlag: Int? = null,
     /**
      * 101 `properties["5017"]`（`DEVICE_IGNORE_ANDROID_CAMERA_BOOLEAN`）：
-     * 查证自 BYD PhoneCar SDK `HiCarCarAdapter` 无相机形态默认 `true`（配合 `2015` 缺席）。null 时仅融合档沿用 true。
+     * 无相机时设为 true 并省略 2015。未指定时仅融合档使用 true。
      */
     val ignoreAndroidCamera: Boolean? = null,
     /**
      * 101 `properties["2015"]`（`CAMERA_CUSTOM_ON_DEVICE` / `cameraCustomDefine`，JSON 字符串）：
-     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo`：无相机形态为 null 缺席（配合 5017=true）。
+     * 无相机时省略，配合 5017=true 使用。
      */
     val cameraCustomDefine: String? = null,
     /**
      * 101 `properties["2028"]`（`SOFT_AP_CONFIG` / `softApConfig`，`SoftApConfig` JSON 字符串）：
-     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo` + `SoftApConfig`；仅拿得到本机真实热点信息时填入，
+     * 仅在本机热点信息完整时填入，
      * 拿不到为 null 缺席（禁止编造 SSID/密码），日志脱敏仅记长度。
      */
     val softApConfig: String? = null,
@@ -176,7 +176,7 @@ class DmsdpConfig(
             override fun hashCode(): Int = (defaultBitrate * 31 + maxBitrate) * 31 + minBitrate
         }
 
-        /** 统一码率夹取与推导（查证自原厂范围 500kbps..20Mbps），保证 101 properties 与 carDetail 严格同源同值。 */
+        /** 将码率限制在 500 kbps 至 20 Mbps，确保 101 properties 与 carDetail 同源同值。 */
         fun resolvedBitrates(): ResolvedBitrates {
             val target = (bitrate ?: DEFAULT_BITRATE_BPS).coerceIn(MIN_BITRATE_LEGAL_BPS, MAX_BITRATE_LEGAL_BPS)
             val min = (target / 3).coerceAtLeast(MIN_BITRATE_LEGAL_BPS).coerceAtMost(target)
@@ -271,7 +271,7 @@ class DmsdpConfig(
         }
     }
 
-    /** 融合档 type=17 cmdId=1 硬件信息实测项（全字符串，缺失兜底 ""）。 */
+    /** 融合档 type=17 cmdId=1 硬件信息字段，均为字符串，缺失时使用空串。 */
     data class HardwareProfile(
         val carModel: String = "",
         val manufacturer: String = "",
@@ -301,7 +301,7 @@ class DmsdpConfig(
         const val MIC_SERVICE_ID = "mic1"
 
         /**
-         * 扬声器服务属性 2102 的值：一段 JSON 文本，作为字符串放进属性。键名和顺序照实测接受的形状，不要改：
+         * 扬声器服务属性 2102 使用 JSON 字符串。为保持兼容，保留以下键名和顺序。
          *
          * - `codecs`、`profiles` 为空数组：手机用默认的 AAC；
          * - PCM：`codecs` 是 `[1]`（编码号，1 是 PCM），`profiles` 是一个 48kHz、`channel` 12（立体声）、
@@ -321,7 +321,7 @@ class DmsdpConfig(
 
         /**
          * 2102 里声明多音频总线的 extendInfo：两个值都是字符串。手机见到它就把声音分路发（音乐第 8 路、导航第 0 路，
-         * 播报前后发分流焦点消息）；策略串 `8:4096:1` 照实测能分流的取值，改了手机就不再按这个方式分。
+         * 播报前后发分流焦点消息）。保留策略串 `8:4096:1`，以维持现有分流行为。
          */
         const val MULTI_BUS_EXTEND_INFO = "{\"MultiAudioBusCap\":\"true\",\"MultiAudioBusPolicy\":\"8:4096:1\"}"
         private val MAC = Regex("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")

@@ -19,9 +19,7 @@ import java.util.concurrent.TimeUnit
 /**
  * 华为 HiCar 官方虚拟通话（523 virtualModem `errorCode=100000`）配套的比亚迪车机 HFP 冲突隔离器：
  *
- * 根因：比亚迪原生 `BluetoothCallService.isHiCarConnected()` 仅读系统级 `SystemProperties`（非系统进程不可写），
- * 因此只要手机与车机的传统蓝牙 HFP（`HeadsetClientService`，Profile=16）仍处于连接态，通话/微信语音期间每秒到达的
- * `AG_CALL_CHANGED` 都会强制重新弹出 `PhoneCallDialog` 并抢占通话音频焦点，导致与 HiCar 虚拟通话及顶部胶囊打架。
+ * 传统蓝牙 HFP 与 HiCar 虚拟通话同时启用时，原车电话可能反复弹窗并抢占音频焦点。
  *
  * 策略（严格按华为 HiCar 官方虚拟通话规范）：
  * - 仅在 **HiCar 会话已连接 + `523` 插通（虚拟通话模式）+ 屏蔽比亚迪来电浮窗开关开启** 时，

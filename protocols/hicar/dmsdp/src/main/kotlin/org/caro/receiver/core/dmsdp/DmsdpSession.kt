@@ -393,9 +393,9 @@ class DmsdpSession(
     }
 
     /**
-     * 向 HiCar 手机发送 514 元数据能力请求（控制通道 module 1，type 514，`{"RequestAAData":<bitmask>}`，不带 RequestCaller，与比亚迪原厂抓包一致）。
+     * 发送 514 元数据能力请求（控制通道 module 1，type 514），仅传入 RequestAAData 位掩码，不带 RequestCaller。
      * 荣耀/华为手机侧位定义：Bit1(1)=MEDIA, Bit2(2)=CALL, Bit3(4)=NAVIGATION, Bit4(8)=CALENDAR, Bit5(16)=WEATHER, Bit6(32)=INTELLIGENT, Bit7(64)=IOT；
-     * 默认 1（仅媒体原厂），可选 63（全请），0 表示关闭全部元数据请求。
+     * 默认 1（仅媒体），可选 63（全部），0 表示关闭全部元数据请求。
      * [allowWhenUnplugged] 仅允许在 [abilityMask] == 0 时生效，用于 514 熔断拔出前通知手机停止推送。
      */
     fun sendMetaDataAbilityRequest(
@@ -413,7 +413,7 @@ class DmsdpSession(
 
     /**
      * 向 HiCar 手机发送 528 融合桌面应用列表请求（控制通道 module 1，type 528）。
-     * 二轮 SDK 查证：真正上线的 528 携带 `RequestCode`（无缓存 `-57` / 有缓存 `0`），
+     * 528 列表请求携带 `RequestCode`（无缓存 `-57` / 有缓存 `0`），
      * 载荷为 `{"RequestData":"all","RequestCaller":"<modelId>","RequestCode":-57}`；
      * `requestCode == null` 保留给兼容/对照测试（不写 RequestCode）。
      * 控制连接尚未加密或会话已结束时返回空列表，不抛异常；528 插头拔出时由 [sendRecord] 阻断。
@@ -1057,9 +1057,7 @@ class DmsdpSession(
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_SCREEN_CAST_AUTHORIZED -> {
                 val event = parseScreenCastBackground(record.data)
-                // 对照比亚迪 PhoneCar-SongPlus SDK（HiCarService$HiCarListener.onDataReceive 0x003b-0x003f 与
-                // HicarDesktopSdk$1.onDataReceive 0x00d7-0x0144，全量 5 个 dex 与 lib/*.so 中 ProjectActionResp=0 次）：
-                // 原厂收到 532 仅解析并回调 onAuthed(flag)，不向手机发送 532 回包。
+                // 532 仅分发投屏状态和授权通知，不发送回包。
                 config.traceHiCar(
                     "532 RX form=${event.form ?: "unknown"} stringified=${event.stringified} " +
                         "background=${event.background} authorized=${event.authorized} respCode=${event.respCode ?: "-"} " +
@@ -1101,7 +1099,6 @@ class DmsdpSession(
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_FOREGROUND_APP -> {
                 val parsed = parseForegroundApp(record.data)
                 val plugged = config.isDataTypePlugged(TYPE_FOREGROUND_APP)
-                // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.response533(boolean)：
                 // RespCode 必须为字符串 "100000"（成功）或 "-100000"（失败），非整数。
                 val valid = parsed.status != null || parsed.appType != null || parsed.appName != null
                 val replyBytes = if (plugged) {
@@ -1128,7 +1125,6 @@ class DmsdpSession(
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_NAV_RELAY_542 -> {
                 val parsed = parseNavRelay542(record.data)
                 val plugged = config.isDataTypePlugged(TYPE_NAV_RELAY_542)
-                // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.responseMapHandoff (0x1699e0)：
                 // 回复 module=1 type=542 {"errorCode":"100000"}（字符串 "100000"）。
                 val replyBytes = if (plugged) NAV_RELAY_RESP_OK else null
                 if (replyBytes != null) {
@@ -1152,7 +1148,7 @@ class DmsdpSession(
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_RESET_SDK_DATA_545 -> {
                 val plugged = config.isDataTypePlugged(TYPE_RESET_SDK_DATA_545)
                 val rawFull = record.data.decodeToString()
-                // 对照华为 SDK DmsdpAdapter.dataReceive (0x47ec96-0x47ecd0)：545 触发 handleResetSdkData()，无回包。
+                // 545 是单向重置通知，无需回包。
                 val disposition = if (plugged) {
                     "收到545重置SDK数据，通知清理528列表与图标缓存并刷新（原厂无回包）"
                 } else {
@@ -1627,14 +1623,13 @@ class DmsdpSession(
     }
 
     /**
-     * 解析 532 双形态（对照比亚迪 PhoneCar-SongPlus SDK `HicarDesktopSdk$1.onDataReceive` 0x00d7-0x0144 与
-     * `DesktopSdkManager.onAuthed(boolean)` 0x1658e4-0x165936）：
+     * 532 通知支持两种形式。
      * 1) `AuthorizedData`（嵌套对象或字符串化 JSON）：
-     *    - `Authorized == true` -> `onAuthed(true)` -> `finishActivity()`（已授权/回融合页，即 `background = true`）
-     *    - `Authorized == false` -> `onAuthed(false)` -> `toHiCarActivityAuth()`（未授权/拉投屏页，即 `background = false`）
+     *       - Authorized 为 true 时已授权，返回融合页（background = true）。
+     *       - Authorized 为 false 时打开投屏页进行授权（background = false）。
      * 2) `ProjectAction`（嵌套对象或字符串化 JSON，含 `Background` 与可选 `RespCode`）：
-     *    - `Background == true` -> `onAuthed(true)` -> `finishActivity()`（切后台回融合页，`background = true`）
-     *    - `Background == false` -> `onAuthed(false)` -> `toHiCarActivityAuth()`（拉前台投屏页，`background = false`）
+     *       - Background 为 true 时返回融合页。
+     *       - Background 为 false 时显示投屏页。
      */
     private fun parseScreenCastBackground(data: ByteArray): DmsdpEvent.ScreenCastBackgroundChanged {
         val raw = sanitizePreview(data)
@@ -2213,10 +2208,10 @@ class DmsdpSession(
         private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val CALL_DATA_RESP_OK = """{"CallDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val MESSAGE_DATA_RESP_OK = """{"MessageDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
-        // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.response533(boolean) 0x169970：RespCode 为字符串 "100000"/"-100000"
+        // 533 响应的 RespCode 为字符串 "100000" 或 "-100000"。
         private val FOREGROUND_APP_RESP_OK = """{"RespCode":"100000"}""".toByteArray(Charsets.UTF_8)
         private val FOREGROUND_APP_RESP_FAIL = """{"RespCode":"-100000"}""".toByteArray(Charsets.UTF_8)
-        // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.responseMapHandoff 0x1699e0：errorCode 为字符串 "100000"
+        // 542 成功响应的 errorCode 为字符串 "100000"。
         private val NAV_RELAY_RESP_OK = """{"errorCode":"100000"}""".toByteArray(Charsets.UTF_8)
         private val NET_SERVICE_STOP_ACK_OK =
             """{"service":"net","subService":"internetShare","command":1,"errorCode":100000}""".toByteArray(Charsets.UTF_8)

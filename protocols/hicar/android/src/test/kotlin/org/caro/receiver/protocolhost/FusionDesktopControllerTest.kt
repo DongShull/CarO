@@ -350,7 +350,7 @@ class FusionDesktopControllerTest {
         assertEquals(14, flow.value!!.media!!.elapsedSec)
         assertTrue(flow.value!!.media!!.coverBytes?.contentEquals(fakeCover) == true)
 
-        // 复现实测酷狗场景：同曲后续状态帧带全量键但 AlbumArtIcon=[]（0字节），绝不能把已收到封面清成 null
+        // 同曲状态更新含空 AlbumArtIcon 数组时应保留已有封面。
         feed515(
             4,
             """{"MediaData":{"Name":"晴天","Artist":"周杰伦","AlbumName":"叶惠美","AlbumArtURL":"https://img.example/cover.jpg","Status":3,"TotalTime":269,"ElapsedTime":15,"AppName":"酷狗音乐","AppPackageName":"com.kugou.hmmusic","AlbumArtIcon":[],"AppIcon":[]}}""",

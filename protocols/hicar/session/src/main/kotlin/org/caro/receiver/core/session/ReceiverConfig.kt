@@ -139,7 +139,7 @@ class ReceiverConfig(
         envelopeVersion = authEnvelopeVersion,
         pin = pin,
         usbConnection = true,
-        // 按 BYD PhoneCar SDK NearbyConnectControl.getSendData：三档均发外层信封键；有线 USB 连接非手动无线回连，恒为 false。
+        // 三档均启用扩展信封字段，有线 USB 连接的 is_manual_reconnect 恒为 false。
         fusionEnvelopeFields = true,
         isManualReconnect = false,
         traceEnvelope = traceHiCar,
@@ -230,10 +230,10 @@ class ReceiverConfig(
         onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
         initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
         appendDesktopDetails(this, phone)
-        // 照原厂比亚迪 HiCarCarAdapter.withIsEnableIntegration(true) + CarAuthentication.setCarDetail：经典/镜像/融合三档常发 "true"。
+        // 经典、镜像、融合三档均声明启用集成。
         // 注意：不改动经典/镜像档 DESKTOP_INFO_KEY 及桌面协商逻辑，仅补此键。
         put("ENABLE_INTEGRATION", "true")
-        // 照原厂 CarInfo.setCarDetail（TextUtils.isEmpty(key)||TextUtils.isEmpty(value) 直接拒绝）：兜底剔除任何空值键，杜绝发出 ""。
+        // 过滤空键和空值。
         removeEmptyCarDetailEntries(this, traceHiCar)
         if (phone != null) {
             traceCarDetail("有线", desktop, this, traceHiCar)
@@ -252,7 +252,7 @@ class ReceiverConfig(
         internal val VALID_DAY_NIGHT_MODES = setOf("day", "night", "pending", "notsupport")
 
         /**
-         * 照原厂 `com.huawei.hicarsdk.CarAuthentication.setCarDetail` + `HiCarCarAdapter` 在 `oper_type=1 carDetail`
+         * 在 `oper_type=1 carDetail` 中
          * 补齐圆角（`isSupportRoundCorner="1"`）与 10 个显示参数键（全字符串），与 101 `properties`
          * （`1015/1005/1006/1017/1014/1029/1028/1011/1012/1013`）同源同值，三档（经典/镜像/融合）均发。
          */
@@ -274,7 +274,7 @@ class ReceiverConfig(
             target["SCREEN_HEIGHT"] = display.height.toString()
         }
 
-        /** 对齐原厂 `CarInfo.setCarDetail`：过滤任何空键或空串值，防止空字符串触发手机认证 Peer(17) 失败。 */
+        /** 过滤空键和空字符串值，避免空字符串引发 Peer(17) 认证失败。 */
         internal fun removeEmptyCarDetailEntries(
             target: MutableMap<String, String>,
             trace: (String) -> Unit,

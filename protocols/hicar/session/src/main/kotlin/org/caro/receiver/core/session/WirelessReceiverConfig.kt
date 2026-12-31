@@ -129,14 +129,14 @@ class WirelessReceiverConfig(
         envelopeVersion = authEnvelopeVersion,
         pin = pinCode,
         usbConnection = false,
-        // 按 BYD PhoneCar SDK NearbyConnectControl.getSendData：三档均发外层信封键，is_manual_reconnect 如实区分手动/自动回连。
+        // 三档均启用扩展信封字段，is_manual_reconnect 区分手动与自动回连。
         fusionEnvelopeFields = true,
         isManualReconnect = manualReconnect,
         traceEnvelope = traceHiCar,
     )
 
     /**
-     * 认证握手应答里回给手机的车机信息：连接能力（经典/镜像按 supportsUsb 发 1/3；融合无线按原厂发 "1"）、
+     * 认证握手应答中的车机连接能力（经典和镜像按 supportsUsb 发 1/3，融合无线发 "1"）、
      * 完整车型编号、品牌，以及按 HiCar InitialConfig 规范声明的行车娱乐限制（`isOnlyParkAllow`）与初始深浅模式（`DAY_NIGHT_MODE`）。
      * 三档（经典/镜像/融合）统一补齐 `isSupportRoundCorner="1"`、10 个显示参数键（与 101 properties 同源同值）与
      * `ENABLE_INTEGRATION="true"`（不改变经典/镜像桌面协商与 DESKTOP_INFO_KEY 逻辑）。
@@ -156,7 +156,7 @@ class WirelessReceiverConfig(
             onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
             initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
             wifiPhaseConfig(ReceiverConfig.WILDCARD).appendDesktopDetails(this, phone)
-            // 照原厂比亚迪 HiCarCarAdapter.withIsEnableIntegration(true) + CarAuthentication.setCarDetail：经典/镜像/融合三档常发 "true"。
+            // 经典、镜像、融合三档均声明启用集成。
             put("ENABLE_INTEGRATION", "true")
             ReceiverConfig.removeEmptyCarDetailEntries(this, traceHiCar)
             if (phone != null) {
@@ -196,7 +196,7 @@ class WirelessTimeouts(
     val reconnectAuthConnectMillis: Long = 9_000,
     /** 车机主动回连：请手机开认证子通道之后，等手机应答（实测手机同意时 1 秒内回，要问用户时约 10 秒后回拒绝）。 */
     val reconnectAnswerMillis: Long = 20_000,
-    /** 车机主动回连：手机暂时拒绝之后，控制通道留着等手机上的确认（原厂车机拨通后也是等 120 秒）。 */
+    /** 车机主动回连时，若手机暂时拒绝，保留控制通道等待确认，最长 120 秒。 */
     val reconnectConfirmMillis: Long = 120_000,
     /** 车机主动拨手机蓝牙控制服务（RFCOMM connect）的超时，防止个别车机蓝牙栈永久阻塞。 */
     val dialConnectMillis: Long = 8_000,

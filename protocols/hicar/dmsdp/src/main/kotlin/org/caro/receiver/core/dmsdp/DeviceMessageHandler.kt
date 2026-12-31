@@ -124,10 +124,10 @@ internal class DeviceMessageHandler(
                 put("1014", d.codec)
                 if (config.fusionManagement) {
                     val rates = d.resolvedBitrates()
-                    // 1016 仅显式配置且合法（30..600）时发，未配则缺席；1020 原厂 0 永远过滤故缺席。
+                    // 1016 仅在显式配置且取值为 30..600 时发送。
                     d.gop?.takeIf { it in FUSION_GOP_MIN..FUSION_GOP_MAX }?.let { put("1016", it) }
                     put("1017", rates.defaultBitrate)
-                    // 1018/1019 为物理屏宽/高（mm），按原厂 CarInfoUtils 公式由真实屏寸计算，算不出则缺席。
+                    // 1018/1019 为物理屏宽高（mm），由屏幕尺寸计算，无法计算时省略。
                     physicalSizeMm(d.width, d.height, config.hardwareProfile.screenSize)?.let { (physW, physH) ->
                         put("1018", physW)
                         put("1019", physH)
@@ -146,7 +146,7 @@ internal class DeviceMessageHandler(
                         d.bitrate?.let { put("1017", it) }
                     }
                 }
-                // 1020（DISPLAY_CONFIG_FLAG_INT / codecConfigureFlag）：照原厂 DmsdpAdapter.addInitProperty 仅 >0 时发；原厂 BYD 值为 0 故缺席。
+                // 1020（codecConfigureFlag）仅在大于 0 时发送。
                 config.codecConfigureFlag?.takeIf { it > 0 }?.let { put("1020", it) }
             }
             config.supportUsb?.let { put("5007", it) }
@@ -154,14 +154,14 @@ internal class DeviceMessageHandler(
             config.abandonAudioFocus?.let { put("5044", it) }
             val ignoreCamera = config.ignoreAndroidCamera ?: if (config.fusionManagement) true else null
             ignoreCamera?.let { put("5017", it) }
-            // 2015（CAMERA_CUSTOM_ON_DEVICE）：无相机形态按原厂 HiCarCarAdapter 走 5017=true + cameraCustomDefine=null（缺席）。
+            // 无相机时设 5017=true，省略 2015。
             config.cameraCustomDefine?.takeIf { it.isNotBlank() }?.let { put("2015", it) }
             // 2028（SOFT_AP_CONFIG）：仅在拿到本机真实 SoftAp 配置时发（JSON 字符串），拿不到则缺席（绝不编造 SSID/密码）。
             config.softApConfig?.takeIf { it.isNotBlank() }?.let { put("2028", it) }
             if (config.fusionManagement) {
                 put("1033", FUSION_PROP_1033)
                 put("2027", FUSION_PROP_2027_CHANNELS)
-                // 2023/2022 为 String(JSON) 音频能力，原厂恒发（2xxx 类型必须为 String，绝不填整数）。
+                // 2023/2022 为音频能力 JSON 字符串，2xxx 属性不可写成整数。
                 put("2023", FUSION_PROP_2023_SPEAKER_CAP)
                 put("2022", FUSION_PROP_2022_MIC_CAP)
                 put("1046", FUSION_PROP_1046_AUDIO)
@@ -276,7 +276,7 @@ internal class DeviceMessageHandler(
             }
         }
 
-        /** 按原厂 CarInfoUtils 公式由像素宽高与对角屏尺寸（英寸）计算物理屏宽高（mm）；算不出返回 null（对应键缺席）。 */
+        /** 由像素宽高与对角线长度（英寸）计算物理屏宽高（mm），无法计算时返回 null。 */
         internal fun physicalSizeMm(widthPx: Int, heightPx: Int, screenSizeInchText: String): Pair<Int, Int>? {
             val inches = screenSizeInchText.trim().toDoubleOrNull()?.takeIf { it > 0.0 } ?: return null
             if (widthPx <= 0 || heightPx <= 0) return null

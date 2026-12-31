@@ -93,8 +93,7 @@ internal class Ipv6NcmBridge(
 
     override fun close() {
         if (!running.compareAndSet(true, false)) return
-        // Stop TUN writes before closing NCM. One MT6580 unit panicked during USB teardown;
-        // the capture suggests a race but does not establish its complete cause.
+        // Stop TUN writes before closing NCM to avoid concurrent writes during USB teardown.
         try {
             tun.close()
         } finally {

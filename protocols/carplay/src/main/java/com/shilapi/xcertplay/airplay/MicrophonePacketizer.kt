@@ -16,9 +16,7 @@ data class MicrophoneConfig(
     val bitrate: Int? = null,
     /**
      * The CarPlay clock for an Opus stream. Capture and encoding remain at 48 kHz.
-     * Captured Siri packets for audioFormat 0x20000000 advance by 480 per 20 ms and calls
-     * (0x40000000) by 960, so the clock follows the format's rate; 0x10000000 counts at 16 kHz on that
-     * rule. The report's "Audio: rtp clock" line measures the iPhone's own clock for each stream.
+     * Per 20 ms, audioFormat 0x20000000 advances by 480 ticks and 0x40000000 by 960. Format 0x10000000 uses a 16 kHz clock.
      */
     val opusClockRate: Int = OPUS_CAPTURE_RATE,
 ) {

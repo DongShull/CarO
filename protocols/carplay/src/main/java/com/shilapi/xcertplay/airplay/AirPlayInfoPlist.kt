@@ -174,16 +174,14 @@ object AirPlayInfoPlist {
     }
 
     /**
-     * viewAreaStatusBarEdge values, as CarPlay Simulator's StatusBarEdge (automatic, bottom, driver) and as
-     * seen on a Tang with iOS 27: 1 puts the dock at the bottom, 2 on the driver's side.
+     * viewAreaStatusBarEdge selects the dock position. Use 1 for bottom or 2 for the driver’s side.
      */
     const val DOCK_EDGE_BOTTOM = 1
     const val DOCK_EDGE_DRIVER_SIDE = 2
     private const val VIEW_AREA_ANIMATION_MILLIS = 300
 
     /**
-     * updateViewArea for the main screen. Seen on a Tang with iOS 27: the iPhone acts on it only with an
-     * animation duration and the adjacent areas, the arguments CarPlaySDK's ViewAreaUpdate takes.
+     * Include animation duration and adjacent areas when updating the main screen view area on iOS 27.
      */
     fun viewAreaCommand(index: Int, areaCount: Int): Map<String, Any?> = linkedMapOf(
         "type" to "updateViewArea",

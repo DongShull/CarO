@@ -263,8 +263,8 @@ class LocalOnlyHotspotManager(context: Context, private val onDiagnostic: (Strin
                         if (configuration.bandLabel == "2.4 GHz") {
                             if (Build.VERSION.SDK_INT < 30) {
                                 // Some Android 10 firmware pins the local hotspot to 2.4 GHz
-                                // regardless of the Wi-Fi switch (extracted-firmware fact);
-                                // switching Wi-Fi off cannot help, so do not suggest it.
+                                // regardless of the Wi-Fi switch.
+                                // Switching Wi-Fi off cannot help, so do not suggest it.
                                 throw IOException("LocalOnlyHotspot: this Android 10 firmware always places the local hotspot on 2.4 GHz; use the Car hotspot or Wi-Fi Direct")
                             }
                             // Observed on DiLink 5.0 / Android 12: while the car's Wi-Fi

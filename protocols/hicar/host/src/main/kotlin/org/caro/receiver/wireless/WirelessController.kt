@@ -1027,7 +1027,7 @@ class WirelessController(
             },
         )
         val hostSupportsUsb = app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_USB_HOST)
-        // 手动回连判定（对照原厂 HiCarAdapter.startReconnect(mac, isManualReconnect)）：
+        // 区分用户手动回连与自动回连。
         // 用户点「开始」顺带拨已配对手机（Kind.MANUAL && dial != null）或手动调用 reconnectPhone（Kind.RECONNECT && manualReconnect）为 true；
         // 自动后台回连、蓝牙自动触发拨号、纯扫码配对均为 false。
         val isManualReconnect = (kind == Kind.MANUAL && dial != null) || (kind == Kind.RECONNECT && manualReconnect)

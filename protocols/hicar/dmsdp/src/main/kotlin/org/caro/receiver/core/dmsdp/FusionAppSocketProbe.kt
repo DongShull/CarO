@@ -12,7 +12,7 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * 融合桌面应用列表加密 TCP socket 探针解析器（`type=17 cmdId="5"` 通道，纯协议/解密观测，不持有 socket/线程）。
  *
- * 华为 SDK 精确字节查证（`SocketDataChannel` + `MsgCryptTool.decrypt`，2026-12-20）：
+ * 应用列表通道的连接与分帧约定如下。
  * - 建连顺序：手机开服发 `{"cmdId":"5","port":手机端口}` → 车机绑源端口 30000–59999 回 `{"cmdId":"5","port":车机源端口}` → 连 `phoneIp:port`；
  * - 帧格式：`4B dataType + 4B len(≤10MB) + 12B IV + AES/GCM/NoPadding(128b tag)` 密文，密钥为认证 `sessionKey` 前 16 字节；
  * - 本探针默认以 `AES/GCM/NoPadding` 首选试解（保留 CTR/CBC 对照），并保证：

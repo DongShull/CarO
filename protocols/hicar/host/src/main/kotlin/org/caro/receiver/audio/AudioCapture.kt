@@ -5,7 +5,7 @@ import org.caro.receiver.core.dmsdp.audio.AudioStreamInfo
 import java.io.Closeable
 
 /**
- * 调试抓包：把音频连接上的原始字节、识别结果和状态写到应用私有目录，方便取回分析。
+ * 调试构建将音频连接的原始字节、识别结果和状态保存在应用私有目录。
  * 只有调试构建里是真的实现（见 debug 源集的 `AudioCaptureFactory`），发布构建是空实现。
  *
  * 两个方法都在协议线程上调用，实现里不能阻塞（复制后交给自己的线程写盘）。

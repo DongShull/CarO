@@ -859,7 +859,7 @@ private fun HiCarSpecExpandedDetail(
             }
         }
 
-        // 514 掩码开关：1=仅媒体原厂 / 63=全请，本地保存，下次连接生效
+        // 514 掩码开关：1 仅请求媒体，63 请求全部。本地保存，下次连接生效。
         if (entry.type == 514) {
             val mask by AppSettings.observeMeta514RequestMask(LocalContext.current).collectAsState()
             Column(

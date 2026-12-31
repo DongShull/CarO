@@ -273,7 +273,7 @@ class DesktopSessionTest {
             val logs = mutableListOf<String>()
             session.declare(PhoneHandshake("id", false, false, null, data), info) { logs += it }
             assertEquals(supported, session.fusionActive)
-            // 单桌面模式按原厂 CarInfo.setCarDetail 规范不得发空串 DESKTOP_INFO_KEY=""，必须缺席。
+            // 单桌面模式必须省略 DESKTOP_INFO_KEY，不能发送空字符串。
             assertNull(info["DESKTOP_INFO_KEY"])
             assertTrue(info.values.none { it.isEmpty() }, "carDetail 不得包含任何空字符串值")
             assertEquals("true", info["ENABLE_INTEGRATION"])

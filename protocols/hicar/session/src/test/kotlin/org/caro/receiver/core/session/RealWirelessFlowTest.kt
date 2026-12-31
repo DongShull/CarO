@@ -234,7 +234,7 @@ class RealWirelessFlowTest {
 
     /**
      * 车机主动回连，用真的蓝牙 nearby：车机拨号 → 当握手发起方 → 请手机开认证子通道 → 按手机给的通道号连 → 认证（假的）
-     * → 实车抓到的那条数据通道协商（2026-11-22，Mate 70，解密后 33 字节）→ 车机按热点频率回应。
+     * → 资源层数据通道协商（载荷 33 字节）→ 车机按热点频率回应。
      */
     @Test
     fun reconnectWithRealNearbyUpToDataChannelAnswer() {
@@ -295,7 +295,7 @@ class RealWirelessFlowTest {
         bt(WirelessChannel.BLUETOOTH_AUTH, "done-trusted".bytes())
         run(session.onWifiNetworkReady(network!!.id, WirelessSynthetic.hotspot(5745), now))
 
-        // 实车那条数据通道协商：车机当组主、报热点频率（5745 = EA 0x2C 0xF1 → ad f1）。
+        // 数据通道协商时车机担任组主，报告热点频率 5745 MHz。
         val sample = "819f83839c818182818381848186818c7fbf857f83878089808b808a8091819280".hexToBytes()
         val offer = bt(WirelessChannel.BLUETOOTH_CONTROL, Phone.sealed(4, sample))
         assertTrue(offer.none { it is WirelessEvent.Ended }, offer.toString())

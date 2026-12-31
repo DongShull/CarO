@@ -33,7 +33,7 @@ import java.util.EnumMap
 /**
  * 一次连接的声音出口：接会话的音频回调（都在协议线程上），按数据会话里的每一路（SSRC）和它该放的通道各建一个
  * [AudioPlayer]：媒体、导航、提示与语音、通话各用各的音轨用途，导航放完不影响音乐。调试构建顺带把原始字节和识别结果
- * 写进抓包文件（[AudioCapture]）。日志标签 `CarO-Audio`。
+ * 写入音频诊断文件（[AudioCapture]）。日志标签 `CarO-Audio`。
  *
  * - 播放器在这一路第一包音频到来时才建（采样参数取自那次数据会话，编码按载荷判断的实际编码），数据会话结束或数据连接断开就关。
  *   识别时判为「不像声音」的载荷不放，免得放出噪声。缓冲参数在连接开始时读一次设置。
@@ -109,7 +109,7 @@ class AudioOutput(
         )
     }
 
-    /** 抓包到第一次有音频回调时才建（没声明扬声器、手机没要声音的连接不用开线程和文件）。 */
+    /** 首次音频回调时才创建诊断文件，未启用扬声器的连接无需额外线程和文件。 */
     private var capture: AudioCapture? = null
 
     /** 一路一个播放器：键是（数据会话、路号），route 只用于标注当前声道，不参与查表。 */
@@ -888,7 +888,7 @@ class AudioOutput(
         }
     }
 
-    /** 连接结束：停掉播放、放掉焦点、写完抓包。只在调度线程上调用（执行器已经停了，不会再有回调）。 */
+    /** 连接结束时停止播放、释放焦点并完成音频诊断写入。只在调度线程调用，此时执行器已停止。 */
     override fun close() {
         ProtocolCapabilityRegistry.removePlugListener(plugListener)
         val wasVoiceActive = voiceAssistantActive

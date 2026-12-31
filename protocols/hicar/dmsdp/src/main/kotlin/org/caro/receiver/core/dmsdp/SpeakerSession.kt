@@ -271,7 +271,7 @@ internal class SpeakerSession(
         val stream = current ?: return@using
         val link = stream.data ?: return@using
         if (link.finished) return@using
-        // 原始字节先交出：抓包不依赖识别成功。
+        // 先交出原始字节，即使格式识别失败也能记录诊断数据。
         guard("onAudioRawData") { listener.onAudioRawData(stream.info, data, offset, length) }
         link.feed(data, offset, length)
     }

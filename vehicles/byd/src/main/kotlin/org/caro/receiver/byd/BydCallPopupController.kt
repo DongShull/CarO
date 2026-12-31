@@ -34,8 +34,8 @@ import org.caro.receiver.vehicle.api.VehicleAdbConnection
  *   脱离运行的 [BydCallPopupTool] 带 10 秒心跳超时自动还原机制，即便 CarO 闪退或被强杀也会在 10 秒内恢复原状；
  *   助手接管前会把原始模式记进账本（original.mode），若助手被 SIGKILL 无机会还原，下个租约或关闭开关时的
  *   一次性清理会按账还原遗留的 MODE_IGNORED（appops 跨重启持久，无此机制会永久屏蔽来电弹窗）；
- * - 第二层（原厂 HiCar 联动，免 ADB 亦生效）：HiCar 通话/微信语音激活或挂断时，按比亚迪 `BluetoothCallService`
- *   原厂广播契约发送 `com.hicar.action.CALL_STATE`（`sys.hicar.callstate=1/0`），通知原车蓝牙电话主动销毁并退出通话弹窗；
+ * - 第二层（HiCar 联动，无需 ADB）：HiCar 通话或微信语音激活、挂断时，
+ *     发送 `com.hicar.action.CALL_STATE`（`sys.hicar.callstate=1/0`），通知原车蓝牙电话更新弹窗状态；
  * - 后台运行绝不弹 ADB 授权框；仅在设置页用户点击开启或测试（[check]）时发起授权请求。
  */
 class BydCallPopupController(context: Context, private val adb: VehicleAdbChannel) {
@@ -216,7 +216,7 @@ class BydCallPopupController(context: Context, private val adb: VehicleAdbChanne
     /**
      * 通话音频链路变了时联动 [BydHfpGuard]：
      * - [active]=true 且虚拟调制解调器通道通着（方案 1）且屏蔽开关打开时，临时断开当前连接手机的车机蓝牙 HFP，
-     *   从源头避免比亚迪 `BluetoothCallService` 收到 `AG_CALL_CHANGED` 反复弹出 `PhoneCallDialog` 与 HiCar 打架；
+     *     避免 HFP 通话状态变化时原车电话弹窗反复遮挡 HiCar；
      * - [active]=false（投屏会话断开）时立即恢复原车蓝牙 HFP 连接。
      */
     fun onCallLinkChanged(sessionOwner: Any, active: Boolean, phoneMac: String?) {
@@ -242,10 +242,10 @@ class BydCallPopupController(context: Context, private val adb: VehicleAdbChanne
     }
 
     /**
-     * 联动比亚迪原生 `com.byd.bluetoothcall` 的 HiCar 通话广播（`BluetoothCallService$3` 原厂接收，无需额外权限）：
-     * - [active]=true 时通知原车电话立即调用 `setHicarUI(true) -> destroyUI()` 销毁 `PhoneCallDialog`/`PhoneCallFloatScreen`，
+     * 向比亚迪蓝牙电话应用发送 HiCar 通话状态广播，无需额外权限。
+     * - [active]=true 时请求关闭原车通话弹窗，
      *   在独立线程补发，覆盖原车窗口尚未完成注册的情况；
-     * - [forceImmediate]=true 时跳过节流（如捕获到 `PhoneCallDialog.show()` 发出的 `CLOSE_SPLIT_SCREEN_DIALOG`），
+     * - [forceImmediate]=true 时跳过节流（如收到 `CLOSE_SPLIT_SCREEN_DIALOG`），
      *   尽量在首帧绘制前销毁弹窗；
      * - [active]=false 时仅在先前发过激活态的情况下复位为 `"0"`，绝不遗留脏状态。
      */
@@ -627,7 +627,7 @@ class BydCallPopupController(context: Context, private val adb: VehicleAdbChanne
         private const val COMMAND_TIMEOUT_MS = 18_000
         private const val HEARTBEAT_MILLIS = 2_000L
 
-        /** 构造比亚迪 `BluetoothCallService` 原厂 HiCar 通话态广播（仅定向发往 `com.byd.bluetoothcall`）。 */
+        /** 构造 HiCar 通话状态广播，仅定向发往 `com.byd.bluetoothcall`。 */
         fun buildHiCarCallStateIntent(active: Boolean): Intent =
             Intent(ACTION_HICAR_CALL_STATE)
                 .setPackage(BydCallPopupTool.PACKAGE)

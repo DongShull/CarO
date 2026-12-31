@@ -18,7 +18,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
-/** 调试构建：音频抓包写到应用私有目录 `files/audio-capture/`。 */
+/** 调试构建将音频诊断数据写到应用私有目录 `files/audio-capture/`。 */
 object AudioCaptureFactory {
     fun create(context: Context, attemptId: Int): AudioCapture =
         FileAudioCapture(File(context.filesDir, FileAudioCapture.DIR_NAME), attemptId)
@@ -133,7 +133,7 @@ private class FileAudioCapture(private val dir: File, private val attemptId: Int
         texts.clear()
     }
 
-    /** 只留最新的一些文件，免得抓包把空间占满。 */
+    /** 只留最新的一些文件，限制诊断数据占用的空间。 */
     private fun prune() {
         val files = dir.listFiles()?.filter { it.isFile }?.sortedWith(compareBy<java.io.File> { it.lastModified() }.reversed()) ?: return
         for (old in files.drop(KEEP_FILES)) old.delete()

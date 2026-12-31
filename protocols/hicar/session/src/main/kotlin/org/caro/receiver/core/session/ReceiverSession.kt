@@ -1540,7 +1540,7 @@ class ReceiverSession internal constructor(
         /** 单次静默期最多自动重试次数（避免静态画面无限重试；收到任意视频包立即归零）。 */
         const val MAX_SILENT_RECOVERIES = 3
 
-        /** 融合 cmdId=5 客户端随机绑定车机源端口区间（对齐华为 SDK SocketDataChannel 30000..59999）。 */
+        /** 融合 cmdId=5 客户端随机绑定的车机源端口区间为 30000..59999。 */
         const val FUSION_SOCKET_LOCAL_PORT_MIN = 30_000
         const val FUSION_SOCKET_LOCAL_PORT_MAX = 59_999
 

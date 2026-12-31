@@ -129,7 +129,7 @@
 也可通过环境变量 `CARO_EXTENSIONS=carplay` 指定；扩展机制、运行时熔断与凭据注入方式见 [docs/EXTENSIONS.md](docs/EXTENSIONS.md)。
 
 - 本公开源码库不包含任何私有连接参数文件；开发者如需自行调试完整互联流程，请参考 [docs/identity.example.json](docs/identity.example.json) 自行准备连接文件，在车机设置中选择。
-- 欢迎符合本仓库开源规范与 [GPL-3.0](LICENSE) 协议的改进建议与 Pull Request（请勿提交任何反编译代码、私有密钥或真实设备抓包数据）。
+- 欢迎符合本仓库开源规范与 [GPL-3.0](LICENSE) 协议的改进建议与 Pull Request（请勿提交从二进制文件还原的代码、私有密钥或真实设备的原始通信数据）。
 
 ---
 

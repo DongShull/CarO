@@ -1,8 +1,8 @@
 # 华为 HiCar 官方开发文档（本地存档）
 
-抓取日期：2026-12-15。来源：developer.huawei.com 华为 HarmonyOS 开发者 HiCar Guides / References。
+整理日期：2026-12-15。来源：developer.huawei.com 华为 HarmonyOS 开发者 HiCar Guides / References。
 用途：agy / Codex / DeepSeek 改 CarO 前先读本目录，不要闭眼改、不要编造字段。
-说明：本目录为官方页面要点摘录（字段表、方向、触发、版本门槛）+ 原文链接；官方页部分示例 JSON 代码块在抓取时为空，标注「示例未抓到」处禁止编造，须实车抓包或回原文核对。CarO 通道等价物与修法见 `hicar-datatype-checklist.md`（36 项清单）。
+说明：本目录为官方页面要点摘录（字段表、方向、触发、版本门槛）+ 原文链接；本地摘录缺少部分 JSON 示例，须查阅原文或通过兼容性测试核实，禁止编造字段。CarO 通道等价物与修法见 `hicar-datatype-checklist.md`（36 项清单）。
 
 ## 文件
 - `00-data-interaction.md` 数据交互总览 + DATA TYPE 36 项全表
@@ -15,4 +15,4 @@
 ## 硬规矩（用户 2026-12-15）
 - 日志全记：点击、发给手机什么、手机回什么、车上数据、翻译全过程（原始值→HiCar 值→发送→ack）。
 - 脱敏配合诊断页眼睛：展开不脱敏，闭合才脱敏，不自行脱敏。
-- 示例/字段没抓到就不许编，先抓包/查原文。
+- 示例或字段缺失时先核对原文，禁止编造。

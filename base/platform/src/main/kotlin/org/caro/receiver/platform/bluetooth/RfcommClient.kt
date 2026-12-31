@@ -14,7 +14,7 @@ import java.util.concurrent.LinkedBlockingQueue
  * 经典蓝牙 RFCOMM 客户端：主动连手机的 RFCOMM 服务（不加密、不要求认证），用于车机主动回连，和 [RfcommServer] 相对。
  *
  * 怎么连：[channel] 为 null 时按 [uuid] 查手机的 SDP 记录再连（例如手机的蓝牙控制服务 FE35）。
- * 不为 null 时先按这个通道号直连（手机在应答里给的认证子通道；原厂也这么连，用的是系统的隐藏接口），
+ * 不为 null 时先用系统隐藏接口直连手机应答中的认证子通道，
  * 拿不到这个接口时退回按 [uuid] 查 SDP（手机给这个通道也登记了 SDP 记录）。走的是哪条路经 [Events.onNote] 报出来。
  * 连之前先停掉本机的蓝牙扫描（扫描会拖慢连接）。
  *

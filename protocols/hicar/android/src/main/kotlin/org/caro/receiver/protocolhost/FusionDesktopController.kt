@@ -13,7 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 
-/** 融合桌面真实下发的单个应用条目（仅来自实车解密 528 报文，绝不伪造静态条目）。 */
+/** 融合桌面应用条目，仅使用对端 528 消息中的数据。 */
 data class FusionAppItem(
     val packageName: String,
     val name: String,
@@ -21,7 +21,7 @@ data class FusionAppItem(
     val category: String? = null,
     val rawKeys: Set<String> = emptySet(),
 ) {
-    /** 华为 HiCar 528/537 规范及比亚迪实车核实：AppType=6 为娱乐类（视频/社交/图库等仅 P 档可用应用）。 */
+    /** 528/537 的 AppType=6 表示娱乐类应用，仅 P 档可用。 */
     val isParkOnly: Boolean
         get() = category == "6"
 
@@ -228,7 +228,7 @@ data class FusionMessageItem(
     }
 }
 
-/** 542 导航接力地址状态（对照比亚迪 HicarHandoffSdk$4：address 可含 "|" 分隔，首段为地名/POI）。 */
+/** 542 导航接力地址，address 可用 "|" 分隔，首段为地名或 POI。 */
 data class FusionNavRelayState(
     val title: String,
     val address: String?,
@@ -269,7 +269,7 @@ data class FusionPresentation(
 
 /**
  * 融合桌面应用列表自适应观测解析器：
- * - 严格按实车解出的真实 JSON 结构提取包名/名称/图标，不伪造任何应用；
+ * - 从 528 消息中提取包名、名称和图标，不生成额外条目；
  * - 若结构未命中已知键名，保留原始顶层键摘要给 UI 与日志，便于后续按真实字段收窄。
  */
 object FusionAppListParser {
@@ -400,7 +400,7 @@ object FusionAppListParser {
 
     /**
      * 解析应用图标原始字节（PNG/WebP/JPEG）：
-     * - 华为 HiCar 528 `AppIcon` 实车为 JSON 字节数组（`[-119,80,78,71,...]`，兼容有符号 -128..127 与无符号 0..255）；
+     * - 528 的 `AppIcon` 为 JSON 字节数组，兼容有符号 -128..127 与无符号 0..255；
      * - 同步兼容字符串化 JSON 数组（`"[-119,80,...]"`）与 Base64 字符串。
      */
     private fun extractIconBytes(obj: JsonObject): ByteArray? {
@@ -460,10 +460,10 @@ object FusionAppListParser {
 
 /**
  * 融合加密 socket（cmdId=5）515 音频元数据解析器。
- * 字段来源：华为官方 515 MediaData 规范 + 比亚迪 PhoneCar-SongPlus SDK HiCarService$HiCarListener（0x01a3-0x02f0）：
+ * 515 MediaData 的字段与合并规则如下。
  * - MediaData.{Name, Artist, TotalTime, ElapsedTime, AlbumName, AlbumArtIcon, AlbumArtURL, Status, AppName, AppPackageName/AppPackage, AppIcon}
  * - Status 官方语义：0=无任务，1=停止，2=暂停，3=播放，6=缓冲。
- * - 实测证实（2026-12-23 MI_8_Lite 酷狗音乐）：同曲后续状态/时长更新帧会带全部 13 键但 `"AlbumArtIcon":[]`（0 字节）；
+ * - 同曲状态或时长更新时，AlbumArtIcon 可能为空数组。
  *   因此合并时绝不能因同曲帧带空 AlbumArtIcon 而抹除已收到的专辑封面，仅在换曲或 Status=0 时清理。
  */
 object FusionMedia515Parser {
@@ -569,7 +569,7 @@ object FusionMedia515Parser {
         val trackChanged = (parsed.name != null && parsed.name != prev?.name) ||
             (parsed.artist != null && parsed.artist != prev?.artist)
         val appChanged = parsed.appPackage != null && prev?.appPackage != null && parsed.appPackage != prev.appPackage
-        // 对照比亚迪 SDK HiCarService$HiCarListener：仅非空时覆盖歌名/歌手，避免同曲空串帧抹除已有信息。
+        // 仅用非空值更新歌名和歌手，避免同曲更新清空已有信息。
         val nextName = parsed.name ?: prev?.name
         val nextArtist = parsed.artist ?: prev?.artist
         val nextAlbum = parsed.albumName ?: if (trackChanged) null else prev?.albumName
@@ -912,10 +912,10 @@ data class FusionMessage531Event(
 enum class Message531Decision { IGNORE, ASK, ALLOW_REMEMBERED }
 
 /**
- * 533 前台应用通知决策（逐分支对齐比亚迪 PhoneCar-SongPlus SDK `HicarDesktopSdk$1.onDataReceive` 0x007a-0x00d5）：
- * 1) 本机已安装 `com.huawei.maps.car.app`：原厂 `updateDelayBuffer(30)` 并回 `{"RespCode":"100000"}`；
- * 2) 否则若 `status == 1 && appType == "video"`：原厂 `updateDelayBuffer(5)` 并回 `{"RespCode":"100000"}`；
- * 3) 否则（`appType != "video"` 或 `status != 1`）：原厂 `updateDelayBuffer(20)` 并回 `{"RespCode":"100000"}`。
+ * 533 前台应用通知按以下优先级选择缓冲参数，成功时回 RespCode="100000"。
+ * 1) 已安装 `com.huawei.maps.car.app` 时取 30。
+ * 2) 否则，若 `status == 1 && appType == "video"` 则取 5。
+ * 3) 其余情况取 20。
  */
 object Protocol533Policy {
     const val HUAWEI_CAR_MAPS_PACKAGE = "com.huawei.maps.car.app"
@@ -984,12 +984,12 @@ class FusionDesktopController(
     private val isFusionActive: () -> Boolean = { desktop?.fusionActive == true },
 ) {
     companion object {
-        // 比亚迪实车 528 下发的「智慧桌面」，通过 529 让手机恢复已暂停的显示服务。
+        // 通过 529 打开 528 列表中的「智慧桌面」，恢复暂停的显示服务。
         const val HICAR_DESKTOP_PACKAGE = "com.huawei.hicar"
         const val HICAR_LAUNCHER_PACKAGE = "com.huawei.hicar.launcher"
         // 手机侧直接拉起前台（532 Background=false / 摇一摇流转）且尚无包名时的投屏来源标识。
         const val EXTERNAL_FOREGROUND_SOURCE = "phone_foreground"
-        // 实车录屏：打开非智慧桌面应用时，529 确认后的首帧仍可能停留旧画面并播放约 250~400ms 过渡动画。
+        // 打开非智慧桌面应用时，529 确认后可能仍显示旧画面，并有约 250~400ms 的过渡动画。
         const val APP_TRANSITION_SETTLE_MS = 400L
         const val MIN_CONFIRM_SETTLE_MS = 550L
         const val PARK_ONLY_NOTICE = "行车中仅 P 档可用"
@@ -1327,7 +1327,7 @@ class FusionDesktopController(
         return Message531Decision.ASK
     }
 
-    /** 收到 542 导航接力地址（对照比亚迪 HicarHandoffSdk$4：address 按 "|" 拆出地名/全址）后保存供融合桌面提示跳转导航。 */
+    /** 收到 542 导航接力地址后，按 "|" 拆出地名和全址，供融合桌面提示跳转导航。 */
     fun onNavRelayReceived(address: String?, latitude: Double?, longitude: Double?) {
         if (!enabled) return
         val hasCoords = latitude != null && longitude != null && (latitude != 0.0 || longitude != 0.0)
@@ -1351,7 +1351,7 @@ class FusionDesktopController(
     }
 
     /**
-     * 545 重置 SDK 数据（对照华为 SDK `DmsdpAdapter.dataReceive` 0x47ec96）：
+     * 545 重置 SDK 数据。
      * 清空 528 应用列表内存与磁盘缓存、清空内存图标缓存并刷新融合桌面，下次连接或本次刷新重新全量拉取列表。
      */
     fun onResetSdkData(
@@ -1464,7 +1464,7 @@ class FusionDesktopController(
         flushQueuedLaunch("控制通道已加密")
     }
 
-    /** 实车验证：无线冷连时 DeviceSessionReady 早于 VideoStarted 约 5~6 秒，过早发 529 会被手机回 100001；须等视频会话也启动后再出队。 */
+    /** 无线冷连时 DeviceSessionReady 可能早于 VideoStarted。等待视频启动后再发送 529，避免收到 100001。 */
     fun onVideoReady() {
         if (!enabled) return
         videoReady = true
@@ -1564,7 +1564,7 @@ class FusionDesktopController(
             val pkg = launching ?: return
             val foreground = foregroundAt
             val frame = renderedNanos()
-            // 实车回后台有 532=true，重新打开 APP 只回同包成功，不一定发 532=false。
+            // 回后台可能收到 532=true，重开应用时可能仅确认包名而不发送 532=false。
             // 忽略确认前的画面，任何新的后台通知仍立即取消本次启动。
             val confirmed = foreground ?: acknowledgedAt
             val hasFreshFrame = confirmed != null && frame > maxOf(sentAt, confirmed)

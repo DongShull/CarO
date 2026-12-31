@@ -41,7 +41,7 @@ import java.util.UUID
  *
  * 车机主动回连（[startReconnect]，和 [start]、[startWithDial] 三选一）只换前 3 步：车机连手机的蓝牙控制服务（不开监听、不出二维码），
  * 车机当握手发起方；握手完成后车机请手机开认证子通道，手机同意后车机按它给的通道号连过去，手机在上面先发认证握手。
- * 认证之后（第 4 步起）与手机连上来时完全相同（2026-11-22 实车：认证后手机发的就是同一条数据通道协商）。
+ * 认证后从第 4 步起复用被动连接的数据通道协商流程。
  *
  * 结束时（任何原因）：先让内嵌的有线编排器按它的顺序收尾，再关蓝牙认证子通道、蓝牙控制通道，关掉热点，
  * 最后输出 [WirelessEvent.Ended]。之后所有方法都返回空列表。
@@ -908,13 +908,10 @@ class WirelessReceiverSession internal constructor(
     /**
      * 手机暂时没同意开认证子通道。被拒之后怎么办只在这里定。
      *
-     * 实车（2026-11-22）：手机开着热点时会弹「连接要关热点」的确认框，约 10 秒后先回拒绝，控制通道却一直留着，
-     * 用户点了取消才关；原厂车机拨通后也是留着连接等 120 秒。所以这里不结束：控制通道留着等手机上的确认，
+     * 手机可能需要用户确认关闭热点。暂时拒绝时保留控制通道，等待用户确认。
      * 手机自己再来请求开认证子通道时照常接受（[onSocketRequest]），手机关掉连接或到时没等到就结束。
-     * 用户在手机上点了连接之后手机具体怎么走（自己发请求，还是等车机再请求），待实车验证。
      *
-     * 例外：手机在 [QUICK_DECLINE_MILLIS] 内就拒绝了，说明手机没弹框、直接不认这辆车（实车 2026-11：手机上删了这辆车后，
-     * 约 0.2 秒就回拒绝，什么都不弹）。等确认等不来，马上以 [WirelessEndReason.ReconnectFailed]（needsPairing）结束：
+     * 在 [QUICK_DECLINE_MILLIS] 内收到拒绝时，按需重新配对处理，立即以 [WirelessEndReason.ReconnectFailed]（needsPairing）结束。
      * [startWithDial] 开始的由调用方重新出二维码，单纯的主动回连由调用方提示重新配对。
      */
     private fun onReconnectDeclined(status: Int, nowMillis: Long, out: Out) {
@@ -1083,7 +1080,7 @@ class WirelessReceiverSession internal constructor(
     }
 
     /**
-     * 按原厂 `com.huawei.nearbysdk.SoftApConfig` FastJSON 形态编码 101 `properties["2028"]`：
+     * 将热点配置编码为 101 `properties["2028"]` 中的 JSON 字符串。
      * 仅在热点模式（非 WiFi 直连）且真实 SSID/BSSID/密码/频段均有效时生成；拿不到真实值返回 null（缺席不发，绝不编造）。
      */
     private fun encodeSoftApConfig(net: WifiNetwork): String? {
@@ -1247,8 +1244,7 @@ class WirelessReceiverSession internal constructor(
 
     internal companion object {
         /**
-         * 手机在这么短的时间里就拒绝开认证子通道，算「当场拒绝」（没弹框）。手机开着热点、弹框问用户时约 10 秒后才回拒绝；
-         * 不认这辆车时不到 1 秒（实车 2026-11）。
+         * 区分立即拒绝与等待用户确认的时间阈值，单位为毫秒。
          */
         const val QUICK_DECLINE_MILLIS = 3_000L
 

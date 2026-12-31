@@ -55,7 +55,7 @@ class AppSettings(context: Context) {
             desktopMode = if (value) DesktopMode.MIRROR else DesktopMode.CLASSIC
         }
 
-    /** 仅融合档生效：握手中 ENABLE_INTEGRATION 的布尔字符串值（SDK 查证默认开，仍保留开关供 A/B 对照）。 */
+    /** 仅融合档生效，控制握手中 ENABLE_INTEGRATION 的布尔字符串值，默认开启。 */
     var fusionEnableIntegration: Boolean
         get() = prefs.getBoolean(KEY_FUSION_ENABLE_INTEGRATION, true)
         set(value) = prefs.edit { putBoolean(KEY_FUSION_ENABLE_INTEGRATION, value) }

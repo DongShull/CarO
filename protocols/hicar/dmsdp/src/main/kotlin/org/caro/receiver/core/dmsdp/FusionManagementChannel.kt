@@ -18,7 +18,7 @@ import java.security.MessageDigest
  * 严格隔离在融合档（[DmsdpConfig.fusionManagement] == true），经典/镜像不启用本类，
  * 避免改变原有 type=17 行为。
  *
- * 华为 SDK 精确字节查证（2026-12-20）：
+ * 融合桌面管理消息的交互顺序如下。
  * - 手机发 `type=17` 单字节 `"1"` 或 `{"cmdId":"1","version":"2.0"}` 时（谁先到谁触发，单会话守卫只回一次，断开新会话复位），
  *   车机按序同步回 **5 条**（全部 `module=1, type=17`，UTF-8）：
  *   1. `{"cmdId":"1", 17 键扁平全字符串}`（`hardwareVersion="4.0"`、`fingerprintVersion="1.0"`，无 `version`/`info` 包装，缺失兜底 `""`）
@@ -27,8 +27,7 @@ import java.security.MessageDigest
  *   4. `{"cmdId":"10"}`（裸壁纸支持包）
  *   5. `{"cmdId":"10","isSupportBackEvent":true,"isSupportInCallEvent":true}`（布尔，无 `version`/`info`）
  * - 手机发 `type=17 cmdId="2"` 时，回 `{"cmdId":"2","version":"4.0","info":{"carIp":车机IP,"phoneIp":手机IP}}`
- *   （SDK 内 `DMSDPDevice` 为手机视角：`getRemoteIp()`=车机 IP、`getLocalIp()`=手机 IP；
- *   CarO 中 `config.localIp`=车机 IP、`config.phoneIp`=手机 IP，填值方向与原厂一致，未对调）。
+ *   （carIp 对应 config.localIp，phoneIp 对应 config.phoneIp）。
  */
 internal class FusionManagementChannel(
     private val config: DmsdpConfig,
@@ -138,10 +137,10 @@ internal class FusionManagementChannel(
     }
 
     /**
-     * 华为 SDK `HardwareInfo` 扁平 17 键全字符串形态（无 version/info 包装）：
+     * 硬件信息使用 17 个顶层字符串字段，无 version/info 包装。
      * - `cmdId="1"`、`hardwareVersion="4.0"`、`fingerprintVersion="1.0"` 固定；
      * - 其余键缺失兜底 `""`；
-     * - `hash` 对 12 项拼接串取 SHA-256 全大写 64 字符十六进制（空串返回 `""`，对齐原厂 `HashCalculatorUtils.hashSignatureText`）。
+     * - `hash` 为 12 项拼接串的 SHA-256，编码为 64 位大写十六进制，空串返回 `""`。
      */
     private fun buildHardwareInfoReply(): String {
         val hw = config.hardwareProfile
@@ -240,7 +239,7 @@ internal class FusionManagementChannel(
             return ParsedCommand(cmd, obj)
         }
 
-        /** SDK `SocketDataChannel.decodePort` 精确规则：cmdId=="5" 时端口在顶层 `port` 键（无 info 包装）。 */
+        /** cmdId=="5" 时读取顶层 port 字段，无 info 包装。 */
         internal fun extractTopLevelPort(json: JsonObject?): Int? {
             if (json == null) return null
             return parseValidPort(json["port"])

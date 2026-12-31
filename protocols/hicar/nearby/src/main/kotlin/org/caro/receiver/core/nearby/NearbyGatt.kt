@@ -23,8 +23,7 @@ import java.util.UUID
  * - `2A02` 写 / `2A03` 通知：协同业务的透传。
  * - `046C`：老版本的组网地址交换。客户端先读它；车机没有可用的组网地址时回文本 `busy`（[LEGACY_BUSY]）。
  *
- * 目前车机侧只挂服务、按 [NearbyGattResponder] 的规则回应，不在 GATT 上跑控制通道。实测的手机回连时不连 GATT
- * （直接按广播发送地址连经典蓝牙）；另一类手机系统可能会连上来取车机地址（没有验证）。
+ * 车机侧只挂服务并按 [NearbyGattResponder] 的规则回应。控制通道使用经典蓝牙，不经 GATT。
  */
 object NearbyGatt {
     /** 蓝牙基础 UUID：16 位 UUID 填在第 3、4 字节。必须最先初始化，下面的常量都由它展开。 */

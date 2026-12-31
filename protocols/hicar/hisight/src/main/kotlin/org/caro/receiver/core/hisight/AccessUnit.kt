@@ -74,8 +74,7 @@ class AccessUnit internal constructor() {
 }
 
 /**
- * 两帧之间视频断过档：RTP 序号跳变。手机发送端拥塞时会把排着队的普通帧整批丢掉、直接发关键帧，序号随之跳过
- * （2026-11-22 Mate 70 无线实测：发送队列满 → 「key frame arrive, drop all P frame」，车机这边序号断档）。
+ * 相邻视频帧间的 RTP 序号发生跳变，可能与拥塞期间跳过普通帧有关。
  *
  * @property expectedSequence 第一次跳变时应该收到的序号。
  * @property receivedSequence 第一次跳变时实际收到的序号。

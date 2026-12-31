@@ -193,7 +193,7 @@ class HiCarAuthSessionTest {
         assertTrue(pinReply.contains("\"is_manual_reconnect\":false"), pinReply)
         assertTrue(pinReply.contains("\"plain_pin_code\":\"${Synthetic.PIN}\""), pinReply)
 
-        // 免码手动回连（has_pin=false, manual=true）：is_manual_reconnect=true 且 plain_pin_code 缺席（原厂 null 移除）。
+        // 免码手动回连（has_pin=false, manual=true）发送 is_manual_reconnect=true，省略 plain_pin_code。
         val manualReconnectSession = HiCarAuthSession(
             HiCarAuthConfig(
                 Synthetic.SERVICE, Synthetic.CAR_ID, env["version"]!!.jsonPrimitive.content,
