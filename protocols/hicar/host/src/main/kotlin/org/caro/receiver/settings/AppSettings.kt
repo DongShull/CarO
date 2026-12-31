@@ -7,7 +7,10 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
 import org.caro.receiver.platform.log.Log
 import androidx.core.content.edit
+import org.caro.receiver.connection.BluetoothAddressPolicy
+import org.caro.receiver.connection.BluetoothSource
 import org.caro.receiver.connection.DisplayPlan
+import java.security.SecureRandom
 import org.caro.receiver.core.session.DesktopMode
 import org.caro.receiver.core.session.DesktopSession
 import kotlinx.serialization.json.Json
@@ -175,6 +178,16 @@ class AppSettings(context: Context) {
         get() = prefs.getInt(KEY_UI_SCALE, DisplayPlan.DEFAULT_UI_SCALE).takeIf { it in DisplayPlan.UI_SCALE_CHOICES }
             ?: DisplayPlan.DEFAULT_UI_SCALE
         set(value) = prefs.edit { putInt(KEY_UI_SCALE, value) }
+
+    /**
+     * 有线用的本机固定蓝牙地址（系统里读不到、也没手填时用，见 [BluetoothSource.GENERATED]）：第一次要用时生成并存下，
+     * 之后一直不变。
+     */
+    @Synchronized
+    fun generatedBluetoothAddress(): String = resolveOrGenerateBluetoothAddress(
+        read = { prefs.getString(KEY_GENERATED_BT, null) },
+        write = { address -> prefs.edit(commit = true) { putString(KEY_GENERATED_BT, address) } },
+    )
 
     /** 用户手填的车机蓝牙地址（原样保存，用的时候再校验）；没填为 null。 */
     var manualBluetoothAddress: String?
@@ -356,7 +369,22 @@ class AppSettings(context: Context) {
         private const val KEY_CLASSIC_APPS_LIST_PROBE = "hicar_classic_528_probe"
         private const val KEY_FPS = "fps"
         private const val KEY_UI_SCALE = "ui_scale_percent"
+        /**
+         * 读取已持久化的有线固定蓝牙地址；缺失或值无效时生成一次并写回，之后复用同一地址。
+         */
+        internal fun resolveOrGenerateBluetoothAddress(
+            read: () -> String?,
+            write: (String) -> Unit,
+            randomBytes: () -> ByteArray = { ByteArray(6).also { SecureRandom().nextBytes(it) } },
+        ): String {
+            BluetoothAddressPolicy.normalize(read())?.let { return it }
+            val generated = BluetoothAddressPolicy.generate(randomBytes())
+            write(generated)
+            return generated
+        }
+
         private const val KEY_MANUAL_BT = "manual_bluetooth_address"
+        private const val KEY_GENERATED_BT = "generated_bluetooth_address"
         private const val KEY_USB_ATTACH_ACCEPTED = "usb_attach_accepted"
         private const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
         private const val KEY_AUTH_GUIDE_SHOWN = "auth_guide_shown"

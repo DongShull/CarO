@@ -2,10 +2,12 @@ package org.caro.receiver.connection
 
 import org.caro.receiver.core.common.identity.HostIdentity
 import org.caro.receiver.core.nearby.NearbySession
+import org.caro.receiver.settings.AppSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** 车机蓝牙地址的来源顺序与格式整理。地址都是合成值。 */
 class BluetoothAddressPolicyTest {
@@ -26,6 +28,78 @@ class BluetoothAddressPolicyTest {
             "系统属性是占位值时退到手填的",
         )
         assertEquals(BluetoothChoice(null, BluetoothSource.UNAVAILABLE), BluetoothAddressPolicy.chooseForWireless(null, ""))
+    }
+
+    @Test
+    fun wiredFallsBackToTheGeneratedAddressOnlyWhenNothingElseIsUsable() {
+        // 回归：有线在系统属性和手填都不可用时回退到本地生成固定地址，避免占位地址导致免码回连 errorCode 17。
+        var asked = 0
+        val generated = { asked++; "06:11:22:33:44:55" }
+        assertEquals(
+            BluetoothChoice("00:11:22:33:44:66", BluetoothSource.MANUAL),
+            BluetoothAddressPolicy.chooseForWired("00:11:22:33:44:55", "00:11:22:33:44:66", generated),
+        )
+        assertEquals(
+            BluetoothChoice("00:11:22:33:44:55", BluetoothSource.SYSTEM_PROPERTY),
+            BluetoothAddressPolicy.chooseForWired("00:11:22:33:44:55", null, generated),
+        )
+        assertEquals(0, asked, "读得到、填了的时候不生成")
+        assertEquals(
+            BluetoothChoice("06:11:22:33:44:55", BluetoothSource.GENERATED),
+            BluetoothAddressPolicy.chooseForWired("02:00:00:00:00:00", "", generated),
+        )
+        assertEquals(1, asked)
+        // 无线路径不受影响：读不到且没手填仍返回 UNAVAILABLE。
+        assertEquals(BluetoothChoice(null, BluetoothSource.UNAVAILABLE), BluetoothAddressPolicy.chooseForWireless("02:00:00:00:00:00", ""))
+    }
+
+    @Test
+    fun generatedAddressesAreLocallyAdministeredUnicastAndNeverThePlaceholder() {
+        val address = BluetoothAddressPolicy.generate(byteArrayOf(0x01, 0x23, 0x45, 0x67, 0x89.toByte(), 0xAB.toByte()))
+        assertEquals("02:23:45:67:89:AB", address)
+        assertTrue(BluetoothAddressPolicy.isLocallyAdministered(address))
+        assertEquals("FE:FF:FF:FF:FF:FF", BluetoothAddressPolicy.generate(ByteArray(6) { 0xFF.toByte() }))
+        // 全 0 会变成占位值 02:00:00:00:00:00，要换掉。
+        assertEquals("02:00:00:00:00:01", BluetoothAddressPolicy.generate(ByteArray(6)))
+        assertEquals("02:00:00:00:00:01", BluetoothAddressPolicy.normalize(BluetoothAddressPolicy.generate(ByteArray(6))))
+        // 6 字节全同（如 AA:AA:AA:AA:AA:AA）也会被 normalize 拦截，需兜底为合法固定地址。
+        assertEquals("02:00:00:00:00:01", BluetoothAddressPolicy.generate(ByteArray(6) { 0xAA.toByte() }))
+    }
+
+    @Test
+    fun generatedWiredAddressIsPersistedAndReusedAcrossConnections() {
+        var stored: String? = null
+        var writes = 0
+        var randomCalls = 0
+        val seeds = listOf(
+            byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55, 0x66),
+            byteArrayOf(0x77, 0x88.toByte(), 0x99.toByte(), 0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte()),
+        )
+        val first = AppSettings.resolveOrGenerateBluetoothAddress(
+            read = { stored },
+            write = { writes++; stored = it },
+            randomBytes = { seeds[randomCalls++] },
+        )
+        val second = AppSettings.resolveOrGenerateBluetoothAddress(
+            read = { stored },
+            write = { writes++; stored = it },
+            randomBytes = { seeds[randomCalls++] },
+        )
+        assertEquals("12:22:33:44:55:66", first)
+        assertEquals(first, second, "后续有线连接必须复用同一持久化地址")
+        assertEquals(1, writes)
+        assertEquals(1, randomCalls)
+
+        // 若持久化值意外损坏为占位值，重新生成并写回有效地址。
+        stored = "02:00:00:00:00:00"
+        val recovered = AppSettings.resolveOrGenerateBluetoothAddress(
+            read = { stored },
+            write = { writes++; stored = it },
+            randomBytes = { seeds[randomCalls++] },
+        )
+        assertEquals("76:88:99:AA:BB:CC", recovered)
+        assertEquals(recovered, stored)
+        assertEquals(2, writes)
     }
 
     @Test

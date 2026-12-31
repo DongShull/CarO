@@ -122,7 +122,7 @@
     <string name="settings_bt">车机蓝牙地址</string>
     <string name="settings_bt_current_property">当前使用：%1$s（读自车机系统）</string>
     <string name="settings_bt_current_manual">当前使用：%1$s（手动填写）</string>
-    <string name="settings_bt_current_unavailable">当前：没有取到，按 02:00:00:00:00:00 处理（有线照样能连）</string>
+    <string name="settings_bt_current_unavailable">当前：车机系统里读不到。有线照样能连（使用本机生成的固定地址）；无线需手动填写车机真实蓝牙地址。</string>
     <string name="settings_bt_manual_label">手动填写（格式 AA:BB:CC:DD:EE:FF）</string>
     <string name="settings_bt_invalid">格式不对，或者是占位地址</string>
     <string name="settings_bt_saved">已保存手动蓝牙地址：%1$s</string>

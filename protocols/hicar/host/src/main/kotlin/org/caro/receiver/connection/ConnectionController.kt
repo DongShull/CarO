@@ -556,7 +556,12 @@ class ConnectionController(context: Context) {
             return block(Notice.TrustStoreUnavailable(e.message ?: e.javaClass.simpleName))
         }
         org.caro.receiver.platform.host.HostRuntimeCallbacks.awaitBluetoothPreProbe?.invoke()
-        val bluetooth = BluetoothAddressPolicy.choose(DeviceInfo.systemBluetoothAddress(app), settings.manualBluetoothAddress)
+        // 读不到也没手填时用本机生成的固定地址：按占位地址算身份，手机免码回连会一直验签失败。
+        val bluetooth = BluetoothAddressPolicy.chooseForWired(
+            DeviceInfo.systemBluetoothAddress(app),
+            settings.manualBluetoothAddress,
+            settings::generatedBluetoothAddress,
+        )
         DiagnosticDecisionLog.decisionIfChanged(
             "wired_bt_mac",
             "有线蓝牙 MAC 决策：来源=${bluetooth.source}，地址=${bluetooth.address}",

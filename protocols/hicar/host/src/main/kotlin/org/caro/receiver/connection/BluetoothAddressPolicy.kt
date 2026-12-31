@@ -10,8 +10,15 @@ enum class BluetoothSource {
     /** 用户在设置里手填。 */
     MANUAL,
 
-    /** 都没有：按取不到处理（线上发 `02:00:00:00:00:00`，设备 ID 按退化规则算），有线照样能连。 */
+    /** 都没有：按取不到处理（线上发 `02:00:00:00:00:00`，设备 ID 按退化规则算）。 */
     UNAVAILABLE,
+
+    /**
+     * 有线专用：系统里读不到、也没手填时，本应用生成一个固定的地址存在本机（[BluetoothAddressPolicy.generate]）。
+     * 按占位地址算身份时，手机第一次配对能过，之后免码回连一律验签失败（errorCode 17）；换成一个固定的普通地址就好。
+     * 无线不用它：二维码、广播里的地址手机要拿去直接连车机蓝牙，必须是真的。
+     */
+    GENERATED,
 }
 
 /** 选定的车机蓝牙地址。[address] 是大写、冒号分隔的文本；取不到时为 null。 */
@@ -74,6 +81,28 @@ object BluetoothAddressPolicy {
         normalize(manual)?.let { return BluetoothChoice(it, BluetoothSource.MANUAL) }
         normalize(systemProperty)?.let { return BluetoothChoice(it, BluetoothSource.SYSTEM_PROPERTY) }
         return BluetoothChoice(null, BluetoothSource.UNAVAILABLE)
+    }
+
+    /**
+     * 有线连接用的地址：手填的优先，其次系统属性；都没有时用 [generated] 给的本机固定地址（见 [BluetoothSource.GENERATED]）。
+     */
+    fun chooseForWired(systemProperty: String?, manual: String?, generated: () -> String): BluetoothChoice {
+        val chosen = choose(systemProperty, manual)
+        if (chosen.address != null) return chosen
+        return BluetoothChoice(normalize(generated()), BluetoothSource.GENERATED)
+    }
+
+    /**
+     * 由 6 个随机字节生成一个固定地址：置「本地管理」位、清组播位（单播），避开占位值。结果要存起来一直用，
+     * 地址变了手机会把车机当成另一台车。
+     */
+    fun generate(random: ByteArray): String {
+        require(random.size == 6) { "要 6 个随机字节" }
+        val bytes = random.copyOf()
+        bytes[0] = ((bytes[0].toInt() or 0x02) and 0xFE).toByte()
+        val text = bytes.joinToString(":") { "%02X".format(it.toInt() and 0xFF) }
+        // 只剩 0 和本地管理位（占位值）或 6 字节全同时换一个合法单播本地管理地址。
+        return if (normalize(text) == null) "02:00:00:00:00:01" else text
     }
 
     /**
