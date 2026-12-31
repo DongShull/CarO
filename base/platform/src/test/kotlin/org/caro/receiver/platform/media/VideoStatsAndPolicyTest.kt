@@ -3,6 +3,7 @@ package org.caro.receiver.platform.media
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class VideoStatsAndPolicyTest {
@@ -204,11 +205,22 @@ class VideoStatsAndPolicyTest {
         assertEquals(listOf("vendor.rtc-ext-dec-low-latency.enable" to 1), VendorLowLatency.keys("c2.exynos.h264.decoder", true))
         assertEquals(listOf("vendor.low-latency.enable" to 1), VendorLowLatency.keys("OMX.amlogic.avc.decoder.awesome", true))
         assertEquals(
-            listOf("vendor.mtk.ext.dec.low-latency.enable" to 1, "vdec-lowlatency" to 1),
+            listOf("vdec-lowlatency" to 1, "vdec-no-record" to 1),
             VendorLowLatency.keys("OMX.MTK.VIDEO.DECODER.AVC", true),
         )
+        assertEquals(listOf("vdec-lowlatency" to 1), VendorLowLatency.keys("OMX.MTK.VIDEO.DECODER.AVC", false))
+        // 联发科新的 Codec2 解码器不认这两个 OMX 私有键。
+        assertEquals(emptyList(), VendorLowLatency.keys("c2.mtk.avc.decoder", true))
         assertEquals(listOf("vendor.sprd-low-latency.enable" to 1), VendorLowLatency.keys("c2.unisoc.avc.decoder", true))
         assertEquals(listOf("vendor.rk-low-latency.enable" to 1), VendorLowLatency.keys("OMX.rk.video_decoder.avc", true))
         assertEquals(emptyList(), VendorLowLatency.keys("c2.android.avc.decoder", true))
+    }
+
+    @Test
+    fun dedicatedLowLatencyDecodersAreRecognisedByName() {
+        assertTrue(VendorLowLatency.isDedicated("c2.mtk.avc.decoder.lowlatency"))
+        assertTrue(VendorLowLatency.isDedicated("c2.vendor.avc.decoder.low_latency"))
+        assertFalse(VendorLowLatency.isDedicated("c2.mtk.avc.decoder"))
+        assertFalse(VendorLowLatency.isDedicated("OMX.qcom.video.decoder.avc"))
     }
 }

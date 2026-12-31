@@ -6,7 +6,9 @@ import java.util.Locale
  * 各芯片厂商解码器私有的低延迟配置键，按解码器名字的前缀挑。纯逻辑，不引用安卓类。
  *
  * 这些键不在安卓标准里，不认识的解码器一般会忽略；万一因此配置失败，[VideoDecoder] 会去掉它们重试。
- * 没列出的厂商（联发科、全志、瑞芯微等）没有可靠的公开键，只用标准键。
+ * 联发科只有老的 OMX 解码器认私有键（`vdec-lowlatency`；不重排是 `vdec-no-record`，键名就是这么拼的）；新的 Codec2
+ * 解码器不认，联发科另外提供名字以 `.lowlatency` 结尾的专用低延迟解码器，由 [DecoderCatalog] 排在前面。
+ * 没列出的厂商（全志等）没有可靠的公开键，只用标准键。
  */
 internal object VendorLowLatency {
 
@@ -29,15 +31,21 @@ internal object VendorLowLatency {
                 listOf("vendor.rtc-ext-dec-low-latency.enable" to 1)
             name.startsWith("omx.amlogic.") || name.startsWith("c2.amlogic.") ->
                 listOf("vendor.low-latency.enable" to 1)
-            name.startsWith("omx.mtk.") || name.startsWith("c2.mtk.") -> listOf(
-                "vendor.mtk.ext.dec.low-latency.enable" to 1,
-                "vdec-lowlatency" to 1,
-            )
+            name.startsWith("omx.mtk.") -> buildList {
+                add("vdec-lowlatency" to 1)
+                if (decodeOrderAllowed) add("vdec-no-record" to 1)
+            }
             name.startsWith("omx.sprd.") || name.startsWith("c2.unisoc.") || name.startsWith("c2.sprd.") ->
                 listOf("vendor.sprd-low-latency.enable" to 1)
             name.startsWith("omx.rk.") || name.startsWith("c2.rk.") ->
                 listOf("vendor.rk-low-latency.enable" to 1)
             else -> emptyList()
         }
+    }
+
+    /** 厂商专门做的低延迟解码器（例如联发科名字以 `.lowlatency`、`.low_latency` 结尾的那个）：同一档里排在前面。 */
+    fun isDedicated(codecName: String): Boolean {
+        val name = codecName.lowercase(Locale.ROOT)
+        return name.endsWith(".lowlatency") || name.endsWith(".low_latency")
     }
 }
