@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CarPlay 扩展模块专属清单：仅当启用 :extensions:carplay 时才并入最终 APK；切割本模块后下列权限与服务自动消失。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <permission
+        android:name="${applicationId}.USB_PERMISSION_RESULT"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.USB_PERMISSION_RESULT" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+
+    <application>
+        <!-- CarPlay 有线 USB IPv6 NCM 虚拟网卡（仅在启动有线 CarPlay 时激活，绝不干扰华为 HiCar 的 WiredVpnService）。 -->
+        <service
+            android:name="com.shilapi.xcertplay.network.CarPlayVpnService"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="false" />
+        </service>
+    </application>
+</manifest>

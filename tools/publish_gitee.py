@@ -166,7 +166,7 @@ def main():
             ask = Path(tmp) / "askpass"
             ask.write_text("""#!/bin/sh
 case "$1" in
-  *Username*) echo Car_O ;;
+  *Username*) echo "${GITEE_USER:-Car_O}" ;;
   *) printf '%s' "$GITEE_TOKEN" ;;
 esac
 """)
@@ -198,12 +198,12 @@ esac
                     key=lambda p: tuple(map(int, p.name.split("."))))
         apk = args.apk
         if args.build:
-            subprocess.run(["./gradlew", ":app:assembleRelease", f"-Pcaro.versionName={version}",
+            subprocess.run(["./gradlew", ":base:app:assembleRelease", f"-Pcaro.versionName={version}",
                             f"-Pcaro.versionCode={code}", "-Pcaro.giteeOwner=Car_O", "-Pcaro.giteeRepo=CarO",
                             f"-Pcaro.channel={channel}", "-Pcaro.includeUpdater=true", "--max-workers=3"], cwd=ROOT, check=True,
                            env=dict(os.environ, ANDROID_HOME=str(sdk)))
-            check_reported_version(ROOT / "app/build/generated/source/buildConfig/release/org/caro/receiver/BuildConfig.java", version, code)
-            apk = ROOT / "app/build/outputs/apk/release/app-release.apk"
+            check_reported_version(ROOT / "protocols/hicar/host/build/generated/source/buildConfig/release/org/caro/receiver/protocol/hicar/host/BuildConfig.java", version, code)
+            apk = ROOT / "base/app/build/outputs/apk/release/app-release.apk"
         name = f"CarO-{version}.apk"
         target = folder / name
         if target.exists() or target.is_symlink() or readme.is_symlink():

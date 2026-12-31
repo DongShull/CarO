@@ -1,0 +1,325 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 和手机之间的 TCP/UDP（经 USB 网卡）。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
+    <!-- 仅用于感知宿主机自身联网状态（Wi-Fi / 4G / 5G / 以太网，跳过本应用 VPN 通道），以便有网时静默检查更新并展示网络徽章。 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 连接期间留在前台，切到后台不断（安卓 9 起要声明）。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- 投屏期间保持 CPU 与无线网卡低延迟唤醒，防止车机切后台或关屏听歌时 Wi-Fi 进省电休眠抖动断流。 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 安卓 14 起前台服务要按类型声明权限（含 CarPlay 后台保活、切后台麦克风与车机 GPS 定位转发）。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- CarPlay 通话期间切换 MODE_IN_COMMUNICATION 与扬声器路由必需。 -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!--
+        安卓 14 起 connectedDevice 类型的前台服务还要满足运行时前置条件之一（声明几种网络类普通权限之一、
+        拿到蓝牙运行时权限，或已有 USB 设备授权）。开始等插线时手机还没插上、没有 USB 授权可用，
+        所以声明这个普通权限（安装即授予）来满足；本应用不用它改任何网络设置。
+    -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- 安卓 13 起显示前台服务通知要用户授权；拒绝了连接照常进行，只是看不到通知。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
+        development 级权限，普通安装不会授予，需要电脑连车机 ADB 一次性授权：
+        adb shell pm grant（包名以安装包为准，见设置页里可复制的命令原文）
+        用途仅一个：无障碍假绑定时由应用自行改写 enabled_accessibility_services 触发系统重绑，
+        不依赖车机自身网络 ADB 是否开启。未授权时代码先查权限再写，绝不裸写。
+    -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!--
+        车机麦克风交给手机（打电话、语音助手）：运行时权限，开始连接前申请。拒绝了连接照常进行，只是不声明麦克风，
+        手机继续用自己的麦克风。
+    -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!--
+        无线连接（扫码 → 蓝牙 → WiFi：车机开热点）：
+        - 蓝牙：安卓 11 及以前是安装即授予的旧权限；安卓 12 起开 RFCOMM 监听要运行时权限「附近的设备」。
+        - WiFi：读写 WiFi 状态是普通权限；开本地热点在安卓 13 起要「附近的 WiFi 设备」（声明不用于定位），
+          更早的版本要精确位置（安卓 12/12L 上要和大致位置一起申请，系统框里才能选精确；安卓 8～12 开热点还要系统定位开关打开）。
+          安卓 9 及以下「退出后恢复车机 WiFi」用 CHANGE_WIFI_STATE 打开 WiFi。本应用不读取位置。
+    -->
+    <!-- 保留不带 maxSdkVersion 的旧蓝牙权限声明，兼容部分 Android 12 ROM（如 MIUI 13）校验 RFCOMM 权限。 -->
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!--
+        无线自动回连：车机发 BLE 广播、挂 GATT 服务，让配对过的手机靠近时自己连上来。安卓 12 起发广播要运行时权限
+        （也在「附近的设备」里），开始无线连接时一起申请；拒绝了照样能扫码，只是不能自动回连。更早用上面的旧权限。
+        设置「补全手机蓝牙配对」也用这几个：临时改车机蓝牙名称、挂 GATT 服务、发带名称的广播，结束时改回名称。
+    -->
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- 不限 maxSdkVersion：Android 8~12 开本地热点与 Android 13+ 车机高精度 GPS 转发给手机导航均需此权限。 -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- 若已获授权则读取粗略定位以精确计算本地日出日落（不主动弹窗索要，未授权时自动按设备时区推算）。 -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- 这个属性安卓 12 起才有、这个权限安卓 13 起才有，老版本上两者都不起作用。 -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:ignore="UnusedAttribute" />
+
+    <!-- 兼容无触屏电视 / 投影仪与安卓车机桌面。 -->
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+    <uses-feature
+        android:name="android.software.leanback"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.wifi"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.location"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.location.gps"
+        android:required="false" />
+
+    <!-- 没有蓝牙的车机仍可安装，只是用不了无线连接。 -->
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
+
+    <!--
+        设置「开机自动打开 CarO」（默认关）：收开机广播（熄火后再点火时有的车机会重发），收到后打开界面。
+        安卓 10 起后台应用打开界面要悬浮窗权限，由车主在系统里给；没给时开机打不开界面，其余功能不受影响。
+        再开着「开机静默连接」时开机不打开界面，在后台起前台服务等手机，手机连上时才把界面带到前台（同样要悬浮窗权限）。
+    -->
+    <!-- 开机自动打开权限与设置页应用内检查更新后的覆盖安装权限（安卓 8.0 起系统安装器要求声明）。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- 有线连接要车机支持 USB 主机模式；不支持的车机仍可安装，只是用不了有线。 -->
+    <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
+
+    <!-- 车机系统入口、系统包安装器与文件管理查询声明（安卓 11 起需显式声明）。 -->
+    <queries>
+        <package android:name="com.autonavi.amapauto" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.INSTALL_PACKAGE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW_DOWNLOADS" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="application/zip" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" />
+            <data android:scheme="package" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.APPLICATION_DETAILS_SETTINGS" />
+            <data android:scheme="package" />
+        </intent>
+        <package android:name="com.android.fileexplorer" />
+        <package android:name="com.android.documentsui" />
+        <package android:name="com.google.android.documentsui" />
+    </queries>
+
+    <application
+        android:name=".CaroApp"
+        android:allowBackup="false"
+        android:banner="@drawable/tv_banner"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@drawable/ic_launcher"
+        android:label="${appLabel}"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <!--
+            车机屏幕可能会旋转、切换昼夜，界面自己处理，不重建 Activity。
+            singleTop：插线拉起时（会话中途手机重新枚举也会再拉一次）交给已有的界面（onNewIntent），不叠新界面。
+            桌面入口由四个手动选择的别名承接，默认 LauncherLight。
+        -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/CaroLaunchTheme" />
+
+        <!-- 浅色/标准桌面图标入口（安装默认启用）。 -->
+        <activity-alias
+            android:name=".LauncherLight"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="${appLabel}"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 深色主题桌面图标入口（手动启用，与浅色入口互斥）。 -->
+        <activity-alias
+            android:name=".LauncherDark"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_dark"
+            android:label="${appLabel}"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherLightRoot"
+            android:banner="@drawable/tv_banner_root"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_root"
+            android:label="${appLabel}"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherDarkRoot"
+            android:banner="@drawable/tv_banner_root"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_dark_root"
+            android:label="${appLabel}"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!--
+            插线就连（设置「插线时不再弹窗」，默认关，开关启停这个别名）：启用时插上华为、荣耀手机，系统问用不用本应用打开，
+            授权框也带「默认使用」勾选框；勾过以后系统直接授权并拉起 MainActivity。停用时系统不认本应用能处理手机，
+            插线不拉起，框里也没有「默认使用」。
+        -->
+        <activity-alias
+            android:name=".UsbAttachAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_device_filter" />
+        </activity-alias>
+
+        <!-- 开机自动打开（设置里的开关启停它，默认停用）：开机广播只有系统能发（含部分车机快启广播）。 -->
+        <receiver
+            android:name=".startup.BootStartReceiver"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.ACTION_BOOT_IPO" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 有线投屏的前台服务：只由本应用自己启动。 -->
+        <service
+            android:name=".connection.ConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|microphone" />
+
+        <!-- 无线投屏的前台服务：只由本应用自己启动。 -->
+        <service
+            android:name=".wireless.WirelessService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|microphone" />
+
+        <!-- 可拔插扩展协议（如 CarPlay）统一前台保活服务：防后台被杀、保活切后台麦克风/GPS 转发与划掉任务强清理。 -->
+        <service
+            android:name=".projection.ExtensionSessionService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|microphone|location" />
+
+        <!-- 可选全局方向盘物理按键捕获服务（仅过滤硬件按键，不读取屏幕内容；HiCar 与 CarPlay 通用）。 -->
+        <service
+            android:name=".input.CaroWheelKeyService"
+            android:exported="true"
+            android:label="@string/wheel_key_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/caro_wheel_key_service" />
+        </service>
+
+        <!--
+            系统蓝牙广播接收器默认启用，是否启动连接由接收器根据用户设置判断。
+            这两个广播只有系统能发，所以导出也无妨（不导出的话系统蓝牙进程发的广播收不到）。
+        -->
+        <receiver
+            android:name=".wireless.BluetoothConnectionReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 接收 PackageInstaller.Session 覆盖安装回调，用于兼容屏蔽 ACTION_VIEW 的车机 ROM。 -->
+        <receiver
+            android:name=".update.ApkInstallReceiver"
+            android:exported="false" />
+
+        <!-- 仅开放应用私有 cache/updates/ 目录给系统包安装器做版本覆盖安装。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <service android:name=".input.UsbApprovalService" android:exported="true" android:label="@string/usb_approval_title" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/caro_usb_approval" />
+        </service>
+    </application>
+</manifest>

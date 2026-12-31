@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 电视/车机 Leanback 桌面横幅（新版双弧中心点品牌徽标）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M0,0h320v180h-320z" />
+    <group
+        android:translateX="42"
+        android:translateY="32"
+        android:scaleX="0.2265625"
+        android:scaleY="0.2265625">
+        <path
+            android:fillColor="#3656D8"
+            android:pathData="M140,32 H372 A108,108 0 0,1 480,140 V372 A108,108 0 0,1 372,480 H140 A108,108 0 0,1 32,372 V140 A108,108 0 0,1 140,32 Z" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M334,167 A116,116 0 1,0 334,345"
+            android:strokeColor="#DBEAFE"
+            android:strokeLineCap="round"
+            android:strokeWidth="36" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M299,208 A64,64 0 1,0 299,304"
+            android:strokeColor="#30D158"
+            android:strokeLineCap="round"
+            android:strokeWidth="26" />
+        <path
+            android:fillColor="#BFDBFE"
+            android:pathData="M256,234 A22,22 0 1,0 256,278 A22,22 0 1,0 256,234 Z" />
+    </group>
+    <path
+        android:fillColor="#F3F4F6"
+        android:pathData="M178,74h92a6,6 0,0 1,0 12h-92a6,6 0,0 1,0 -12z" />
+    <path
+        android:fillColor="#60A5FA"
+        android:pathData="M178,100h62a5,5 0,0 1,0 10h-62a5,5 0,0 1,0 -10z" />
+</vector>

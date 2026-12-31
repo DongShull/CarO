@@ -83,7 +83,13 @@ def verify_release_apk(
         for original in (b"IdentityLoader", b"AppUpdateLogic", b"ModelIdPolicy"):
             if any(b"/" + original + b";" in blob for blob in dex_blobs):
                 raise ValueError("核心类未混淆，禁止发布")
-        for required_cls in (b"HotspotSwitchMain", b"ScanSwitchMain", b"BydCallPopupTool", b"BydClusterSongMain"):
+        required_classes = [b"HotspotSwitchMain", b"ScanSwitchMain"]
+        vehicles_dir = Path(__file__).resolve().parent.parent / "vehicles"
+        for marker in sorted(vehicles_dir.glob("*/release-required-classes.txt")):
+            required_classes.extend(
+                line.strip().encode() for line in marker.read_text(encoding="utf-8").splitlines() if line.strip()
+            )
+        for required_cls in required_classes:
             if not any(required_cls in blob for blob in dex_blobs):
                 raise ValueError(f"R8 裁剪检查失败：classes.dex 中缺少 {required_cls.decode()}")
 
