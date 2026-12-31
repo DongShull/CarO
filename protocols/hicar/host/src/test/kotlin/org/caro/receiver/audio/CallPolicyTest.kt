@@ -66,4 +66,24 @@ class CallPolicyTest {
             )
         }
     }
+
+    @Test fun hangupModeMismatchRetriesAtMostThreeTimesAndStopsOnNewCallOrSuccess() {
+        val tasks = ArrayDeque<() -> Unit>()
+        val retry = ModeRestoreRetry { delay, task -> assertEquals(750L, delay); tasks.add(task) }
+        var attempts = 0
+        var idle = true
+        fun start(stuck: Boolean) = retry.schedule({ idle }) { attempts++; stuck }
+        start(true)
+        start(true)
+        repeat(3) { tasks.removeFirst()() }
+        assertTrue(tasks.isEmpty())
+        assertEquals(3, attempts)
+        start(false)
+        tasks.removeFirst()()
+        assertTrue(tasks.isEmpty())
+        start(true)
+        idle = false
+        tasks.removeFirst()()
+        assertEquals(4, attempts)
+    }
 }

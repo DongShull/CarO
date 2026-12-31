@@ -146,6 +146,21 @@ class AudioOutput(
     private var callWatchdogScheduled = false
     private var voiceTimeoutScheduled = false
     private var voiceAssistantActivatedAt = 0L
+    private val modeSession = modeGeneration.incrementAndGet()
+    private val modeRetry = ModeRestoreRetry { delay, task ->
+        callHandler.postDelayed({ synchronized(lock) { task() } }, delay)
+    }
+
+    private fun verifyModeAfterHangup() {
+        modeRetry.schedule(
+            eligible = { modeGeneration.get() == modeSession && !shouldUseCommunicationMode() && callPhase == PhoneCallPhase.IDLE },
+            restore = {
+                updateCommunicationMode(false, "挂断延迟复核", notifyMicRestart = false, retry = true)
+                runCatching { audioManager?.mode }.getOrNull() == AudioManager.MODE_IN_COMMUNICATION
+            },
+        )
+    }
+
     private var previousAudioMode: Int? = null
     private var restoreRoute: (() -> Unit)? = null
     private val plugListener: (Int, Boolean) -> Unit = { type, plugged ->
@@ -381,7 +396,8 @@ class AudioOutput(
     }
 
     // 由播放器锁串行化。仅恢复本会话实际切换过的系统模式，且绝不把 MODE_IN_COMMUNICATION 当成恢复目标。
-    private fun updateCommunicationMode(active: Boolean, reason: String = "", notifyMicRestart: Boolean = true) {
+    private fun updateCommunicationMode(active: Boolean, reason: String = "", notifyMicRestart: Boolean = true, retry: Boolean = false) {
+        if (active) modeRetry.cancel()
         val manager = audioManager ?: return
         val reasonSuffix = if (reason.isNotEmpty()) "（原因=$reason）" else ""
         if (active && previousAudioMode != null) {
@@ -412,6 +428,7 @@ class AudioOutput(
                 if (!active) previousAudioMode = null
                 Log.i(TAG, "[$attemptId] 通话音频模式已确认：$current → $actual$reasonSuffix | ${audioRouteSummary()}")
             } else {
+                if (!active && !retry) verifyModeAfterHangup()
                 Log.w(TAG, "[$attemptId] 通话音频模式读回不符：请求 $requested，实际 $actual$reasonSuffix")
             }
         } catch (e: RuntimeException) {
@@ -680,6 +697,7 @@ class AudioOutput(
                     handleCallPhase(rawPhase)
                     focusController()?.callStateChanged(phase)
                     if (phase == AudioFocusPolicy.CallPhase.IDLE) {
+                        synchronized(lock) { verifyModeAfterHangup() }
                         callHandler.postDelayed({
                             Log.i(TAG, "523 挂断后+1s 音量恢复核对 ${audioRouteSummary()}")
                         }, 1000L)
@@ -1168,6 +1186,7 @@ class AudioOutput(
     }
 
     companion object {
+        private val modeGeneration = java.util.concurrent.atomic.AtomicLong()
         private const val TAG = "CarO-Audio"
 
         /** 退出通话模式时的目标模式校正：绝不把残留的 MODE_IN_COMMUNICATION(3) 当作恢复目标。 */
@@ -1278,3 +1297,25 @@ fun nextCallWatchdogDelayMs(
 
 fun alignmentDelay(classic: Boolean, playingMedia: Int, audioPriority: Boolean, delay: Int): Int =
     if (classic && playingMedia > 0 && !audioPriority) delay else 0
+
+/** 调用和延时回调都在播放器锁内。新通话取消旧任务，同轮重复核对共用三次预算。 */
+internal class ModeRestoreRetry(private val post: (Long, () -> Unit) -> Unit) {
+    private var pending: Any? = null
+
+    fun cancel() { pending = null }
+
+    fun schedule(eligible: () -> Boolean, restore: () -> Boolean) {
+        if (pending != null) return
+        val token = Any()
+        pending = token
+        fun check(remaining: Int) {
+            post(750L) {
+                if (pending === token) {
+                    if (eligible() && restore() && remaining > 1) check(remaining - 1)
+                    else pending = null
+                }
+            }
+        }
+        check(3)
+    }
+}
