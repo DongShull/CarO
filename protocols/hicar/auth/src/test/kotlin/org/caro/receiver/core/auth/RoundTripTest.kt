@@ -50,6 +50,30 @@ class RoundTripTest {
     private fun Outcome.localError() = assertIs<AuthFailure.Local>(assertIs<AccessoryAction.Failed>(car.last()).failure).error
 
     @Test
+    fun sts2RequiresTrailingNonceButKeepsLegacyVersionAndChallengeAad() {
+        checkSts2("2.0.0", useNonceAad = false)
+    }
+
+    @Test
+    fun sts2FallsBackToNonceAadForPeerSignature() {
+        checkSts2("2.0.31", useNonceAad = true)
+    }
+
+    private fun checkSts2(version: String, useNonceAad: Boolean) {
+        val store = InMemoryTrustStore()
+        val phoneStore = TestPhone.Store()
+        pair(store, phoneStore).carKey()
+        val car = KotlinAccessoryAuthenticator(carConfig(pin = null), store, random)
+        val phone = TestPhone(Synthetic.SERVICE, Synthetic.PHONE_ID, Synthetic.CAR_ID, null, random, phoneStore, useNonceAad)
+        val result = converse(car, phone, phone.startSts(version))
+        val start = result.car.sent().first()
+        assertTrue(start.contains(""""message":32785,"payload":{"""))
+        assertTrue(start.contains(""""version":{"currentVersion":"1.0.0","minVersion":"1.0.0"}"""))
+        assertTrue(Regex(""","nonce":"[0-9A-F]{32}"}}$""").containsMatchIn(start))
+        assertContentEquals(phone.sessionKey, result.carKey())
+    }
+
+    @Test
     fun pairThenRestartThenStsReconnect() {
         val store = InMemoryTrustStore()
         val phoneStore = TestPhone.Store()

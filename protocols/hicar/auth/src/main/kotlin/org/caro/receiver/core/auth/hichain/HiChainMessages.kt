@@ -252,11 +252,13 @@ internal object HiChainBuild {
         salt: ByteArray,
         selfAuthId: ByteArray,
         peerUserType: Int,
+        nonce: ByteArray? = null,
     ): String =
         "{\"authForm\":0,\"message\":${HiChainCode.AUTH_START_RESPONSE},\"payload\":{" +
             "\"authData\":\"${hex(authData)}\",\"challenge\":\"${hex(challenge)}\",\"epk\":\"${hex(epk)}\"," +
             "\"salt\":\"${hex(salt)}\",$VERSION_FIELDS,\"peerAuthId\":\"${hex(selfAuthId)}\"," +
-            "\"peerUserType\":\"$peerUserType\"}}"
+            "\"peerUserType\":\"$peerUserType\"" +
+            (nonce?.let { ",\"nonce\":\"${hex(it)}\"" } ?: "") + "}}"
 
     fun authAckResponse(authReturn: ByteArray): String =
         "{\"authForm\":0,\"message\":${HiChainCode.AUTH_ACK_RESPONSE},\"payload\":{\"authReturn\":\"${hex(authReturn)}\"}}"

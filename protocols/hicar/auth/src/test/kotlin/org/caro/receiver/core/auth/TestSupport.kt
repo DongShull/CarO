@@ -140,6 +140,7 @@ internal class TestPhone(
     pin: String?,
     private val random: SecureRandom,
     val store: Store = Store(),
+    private val useNonceAad: Boolean = false,
 ) {
     /** 手机自己的长期身份种子和车机公钥。 */
     class Store {
@@ -183,12 +184,12 @@ internal class TestPhone(
     fun startPake(): String =
         "{\"message\":1,\"payload\":{\"version\":{\"currentVersion\":\"1.0.0\",\"minVersion\":\"1.0.0\"},\"support256mod\":true,\"operationCode\":1}}"
 
-    fun startSts(): String {
+    fun startSts(version: String = "1.0.0"): String {
         stsPrivate = random.draw(32)
         stsPublic = X25519Keys.publicKey(stsPrivate)
         selfChallenge = random.draw(16)
         return "{\"authForm\":0,\"message\":17,\"payload\":{\"challenge\":\"${hex(selfChallenge)}\",\"epk\":\"${hex(stsPublic)}\"," +
-            "\"operationCode\":2,\"version\":{\"currentVersion\":\"1.0.0\",\"minVersion\":\"1.0.0\"}," +
+            "\"operationCode\":2,\"version\":{\"currentVersion\":\"$version\",\"minVersion\":\"1.0.0\"}," +
             "\"pkgName\":\"${service.packageName}\",\"serviceType\":\"${hex(service.serviceType.toByteArray())}\"," +
             "\"peerAuthId\":\"${hex(selfId)}\",\"peerUserType\":\"1\",\"keyLength\":\"16\"}}"
     }
@@ -265,7 +266,8 @@ internal class TestPhone(
         val message = peerStsPublic + peerId + stsPublic + selfId
         check(Ed25519Keys.verify(store.carPublicKey!!, Sha256.digest(message), carSign)) { "车机签名不对" }
         val sign = Ed25519Keys.sign(store.seed!!, Sha256.digest(stsPublic + selfId + peerStsPublic + peerId))
-        val cipher = encryptPayload(stsSessionKey, sign, peerChallenge, random)
+        val aad = if (useNonceAad) payload.hexValue("nonce", 16)!! else peerChallenge
+        val cipher = encryptPayload(stsSessionKey, sign, aad, random)
         return "{\"authForm\":0,\"message\":18,\"payload\":{\"authData\":\"${hex(cipher)}\"}}"
     }
 

@@ -254,6 +254,7 @@ internal class StsServer(
     private var peerEphemeralPublic = ByteArray(0)
     private var peerChallenge = ByteArray(0)
     private var myChallenge = ByteArray(0)
+    private var nonce: ByteArray? = null
     private var salt = ByteArray(0)
     private var sessionKey = ByteArray(0)
     var serviceKey = ByteArray(0)
@@ -288,7 +289,11 @@ internal class StsServer(
         if (base.state == ProtocolState.INIT) {
             myChallenge = random.draw(KeyAgreementConst.CHALLENGE_LENGTH)
         }
-        val text = HiChainBuild.authStartResponse(authData, myChallenge, selfEphemeralPublic, salt, selfId, PEER_USER_TYPE_ACCESSORY)
+        // 2.x 手机要求 nonce，但回显 2.x 版本会让对端改用不兼容的 0x0012 格式。
+        nonce = if (request.current.first >= 2) random.draw(STS_NONCE_LENGTH) else null
+        val text = HiChainBuild.authStartResponse(
+            authData, myChallenge, selfEphemeralPublic, salt, selfId, PEER_USER_TYPE_ACCESSORY, nonce,
+        )
         base.setState(ProtocolState.START_RESPONSE)
         cachedStartResponse = text
         return text
@@ -297,10 +302,12 @@ internal class StsServer(
     fun endResponse(request: StsEndRequest): String {
         cachedEndResponse?.let { return it }
         if (!base.canSendEndResponse()) throw HcFailure(HcError.PROTOCOL_STATE_ERROR)
-        val signature = decryptPayload(sessionKey, request.authData, myChallenge, KeyAgreementConst.STS_PLAIN_MAX) ?: run {
-            base.setState(ProtocolState.ERROR)
-            throw HcFailure(HcError.DECRYPT_FAILED)
-        }
+        val signature = decryptPayload(sessionKey, request.authData, myChallenge, KeyAgreementConst.STS_PLAIN_MAX)
+            ?: nonce?.let { decryptPayload(sessionKey, request.authData, it, KeyAgreementConst.STS_PLAIN_MAX) }
+            ?: run {
+                base.setState(ProtocolState.ERROR)
+                throw HcFailure(HcError.DECRYPT_FAILED)
+            }
         if (signature.size > Ed25519Keys.SIGNATURE_LENGTH) {
             base.setState(ProtocolState.ERROR)
             throw HcFailure(HcError.MEMCPY_ERROR)
@@ -326,6 +333,8 @@ internal class StsServer(
     }
 
     private companion object {
+        const val STS_NONCE_LENGTH = 16
+
         /** 应答里的 peerUserType 是发送方自己的角色：配件（车机）为 0。 */
         const val PEER_USER_TYPE_ACCESSORY = 0
     }

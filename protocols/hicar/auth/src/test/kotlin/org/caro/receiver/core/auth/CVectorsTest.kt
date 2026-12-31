@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -75,6 +76,7 @@ class CVectorsTest {
         val auth = KotlinAccessoryAuthenticator(carConfig(pin = null), restored, random)
         assertEquals(true, auth.peerTrusted)
         val run = replay(auth, Vectors.phoneMessages("sts"))
+        assertFalse(run.outputs.first().contains("\"nonce\""))
         assertEquals(Vectors.carMessages("sts"), run.outputs)
         assertEquals(listOf(2, 0), run.results)
         val success = assertIs<AccessoryAction.Succeeded>(run.actions.last())
