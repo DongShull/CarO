@@ -152,4 +152,17 @@ class WifiMacPolicyTest {
         assertEquals(real, probe.read { error("缓存命中后不应再探测") })
         assertEquals(real, probe.snapshot().address)
     }
+
+    @Test
+    fun idleRefreshDoesNotRepeatFailedOrSuccessfulProbeForTenMinutes() {
+        var now = 0L
+        val probe = WifiMacProbe({ now }) { _, _ -> }
+        assertNull(probe.read { emptySequence() })
+        now = 599_999
+        assertNull(probe.read { error("失败后重复探测") })
+        now++
+        assertEquals(real, probe.read { sequenceOf(WifiMacPath("test", WifiMacEvidence.SYSFS) { real }) })
+        now += 599_999
+        assertEquals(real, probe.read { error("成功后重复探测") })
+    }
 }

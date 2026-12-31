@@ -202,7 +202,7 @@ object WifiMacPolicy {
 
 class WifiMacProbe(
     private val now: () -> Long,
-    private val retryMillis: Long,
+    private val retryMillis: Long = DEFAULT_VERIFIED_TTL_MS,
     private val verifiedTtlMillis: Long = DEFAULT_VERIFIED_TTL_MS,
     private val report: (String, String) -> Unit,
 ) {
@@ -260,8 +260,8 @@ class WifiMacProbe(
     }
 
     companion object {
-        /** 已验证 MAC 的缓存时长；网卡 MAC 不常变，5 分钟够用。 */
-        const val DEFAULT_VERIFIED_TTL_MS = 300_000L
+        /** 已验证 MAC 的缓存时长；网卡 MAC 不常变，与失败重试间隔默认均为 10 分钟。 */
+        const val DEFAULT_VERIFIED_TTL_MS = 600_000L
     }
 }
 
@@ -272,8 +272,8 @@ object HostWifiMac {
     private const val ADB_TIMEOUT_MS = 1_500
     private val WLAN_NAME = Regex("wlan\\d+")
 
-    private val probe = WifiMacProbe(SystemClock::elapsedRealtime, 60_000L) { source, result ->
-        Log.i(TAG, "$source：$result")
+    private val probe = WifiMacProbe(SystemClock::elapsedRealtime) { source, result ->
+        Log.d(TAG, "$source：$result")
     }
 
     @SuppressLint("PrivateApi")
@@ -323,7 +323,7 @@ object HostWifiMac {
                 },
             )
         } else {
-            Log.i(TAG, "ADB ip -o link show wlan0：跳过（没有既有 ADB 钥匙）")
+            Log.d(TAG, "ADB ip -o link show wlan0：跳过（没有既有 ADB 钥匙）")
         }
     }
 
