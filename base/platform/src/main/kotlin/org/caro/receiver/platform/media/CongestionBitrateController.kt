@@ -58,10 +58,10 @@ class CongestionBitrateController(
         replaying: Boolean = false,
     ): Decision {
         val start = startedAt ?: nowMillis.also { startedAt = it }
-        if (replaying) {
+        if (replaying || inputFps <= 0f) {
             healthySinceMs = -1L
             jitterWindows = 0
-            return Decision(null, reason = "前台重放，跳过拥塞采样")
+            return Decision(null, reason = if (replaying) "前台重放，跳过拥塞采样" else "无输入帧，跳过拥塞采样")
         }
         val still = inputFps in 0f..3f && waitingForInput == 0
         jitterWindows = if (!still && nowMillis - start >= 500 && maxArrivalJitterMs >= JITTER_THRESHOLD_MS) jitterWindows + 1 else 0
@@ -91,7 +91,7 @@ class CongestionBitrateController(
         }
 
         // 未拥塞：如果之前降过码率，且输入帧率健康无积压，尽快恢复满码率。
-        if (currentBitrateBps < fullBitrateBps && (still || maxArrivalJitterMs < 150f) && waitingForInput == 0) {
+        if (currentBitrateBps < fullBitrateBps && inputFps >= 10f && maxArrivalJitterMs in 0f..150f && waitingForInput == 0) {
             graceUsed = false
             if (healthySinceMs < 0L) {
                 healthySinceMs = nowMillis
@@ -108,7 +108,7 @@ class CongestionBitrateController(
                     reason = "投屏流恢复稳定（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps），逐步恢复码率 ${currentBitrateBps / 1000} kbps",
                 )
             }
-        } else if (healthySinceMs >= 0 && waitingForInput == 0 && !graceUsed) {
+        } else if (healthySinceMs >= 0 && inputFps >= 10f && maxArrivalJitterMs >= 0f && waitingForInput == 0 && !graceUsed) {
             graceUsed = true
         } else {
             healthySinceMs = -1L
