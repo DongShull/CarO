@@ -164,7 +164,7 @@ class ReceiverSession internal constructor(
     private var hisightEnded = false
     private var playAccepted = false
     private var lastVideoDataAtMillis = 0L
-    private var lastHiSightKeepAliveAtMillis = 0L
+    private var projectionVisible = true
     private var lastHiSightRecoveryAtMillis = 0L
     private var consecutiveRecoveryCount = 0
 
@@ -214,14 +214,10 @@ class ReceiverSession internal constructor(
             if (ended) return null
             var due = nearby?.takeIf { control?.state == State.OPEN }?.nextTickAtMillis
             due = minDeadline(due, dmsdp?.nextTickAtMillis)
-            if (playAccepted && framesDelivered > 0L && !hisightEnded && hisight != null && hisightControl?.state == State.OPEN) {
-                val silentThresholdDue = lastVideoDataAtMillis + VIDEO_STALL_THRESHOLD_MS
-                val hisightDue = if (consecutiveRecoveryCount < MAX_SILENT_RECOVERIES) {
-                    maxOf(silentThresholdDue, lastHiSightRecoveryAtMillis + VIDEO_RECOVERY_COOLDOWN_MS)
-                } else {
-                    maxOf(silentThresholdDue, lastHiSightKeepAliveAtMillis + HISIGHT_SILENT_KEEPALIVE_INTERVAL_MS)
-                }
-                due = minDeadline(due, hisightDue)
+            if (watchVideo()) {
+                val timeout = lastVideoDataAtMillis + VIDEO_TIMEOUT_MS
+                val recovery = maxOf(lastVideoDataAtMillis + VIDEO_STALL_THRESHOLD_MS, lastHiSightRecoveryAtMillis + VIDEO_RECOVERY_COOLDOWN_MS)
+                due = minDeadline(due, if (consecutiveRecoveryCount < MAX_SILENT_RECOVERIES) minOf(timeout, recovery) else timeout)
             }
             return due
         }
@@ -484,28 +480,28 @@ class ReceiverSession internal constructor(
         }
         val d = dmsdp
         if (!ended && d != null) handleDmsdp(call(SessionLayer.DMSDP) { d.onTick(nowMillis) }, out)
-        val hs = hisight
-        if (!ended && playAccepted && framesDelivered > 0L && !hisightEnded && hs != null && hisightControl?.state == State.OPEN) {
-            // 仅在首帧已到达且连续静默超过阈值时触发断流恢复/保活；正常有视频流时绝不主动发额外 RTSP 探测。
-            val stalled = nowMillis - lastVideoDataAtMillis >= VIDEO_STALL_THRESHOLD_MS
-            if (stalled) {
-                val canRecover = consecutiveRecoveryCount < MAX_SILENT_RECOVERIES &&
-                    nowMillis - lastHiSightRecoveryAtMillis >= VIDEO_RECOVERY_COOLDOWN_MS
-                if (canRecover) {
-                    consecutiveRecoveryCount++
-                    lastHiSightRecoveryAtMillis = nowMillis
-                    lastHiSightKeepAliveAtMillis = nowMillis
-                    val wallClock = config.wallClock()
-                    handleHiSight(call(SessionLayer.HISIGHT) { hs.requestRecovery(wallClock) }, out, nowMillis)
-                } else if (consecutiveRecoveryCount >= MAX_SILENT_RECOVERIES &&
-                    nowMillis - lastHiSightKeepAliveAtMillis >= HISIGHT_SILENT_KEEPALIVE_INTERVAL_MS
-                ) {
-                    lastHiSightKeepAliveAtMillis = nowMillis
-                    val wallClock = config.wallClock()
-                    handleHiSight(call(SessionLayer.HISIGHT) { hs.keepAlive(wallClock) }, out, nowMillis)
-                }
+        if (!ended && watchVideo()) {
+            val silence = nowMillis - lastVideoDataAtMillis
+            if (silence >= VIDEO_TIMEOUT_MS) {
+                finish(EndReason.NetworkError(SessionChannel.VIDEO, "投屏画面连续 15 秒未收到视频，请重新连接"), out)
+            } else if (silence >= VIDEO_STALL_THRESHOLD_MS) {
+                recoverVideo(nowMillis, out)
             }
         }
+    }
+
+    private fun watchVideo() = projectionVisible && !mirrorSecure && playAccepted && framesDelivered > 0L &&
+        !hisightEnded && hisight != null && hisightControl?.state == State.OPEN
+
+    /** 界面切换由协议线程串行处理，隐藏的时间不计入断流。 */
+    fun setProjectionVisible(visible: Boolean, nowMillis: Long): List<SessionOutput> {
+        if (ended || projectionVisible == visible) return emptyList()
+        projectionVisible = visible
+        if (!watchVideo()) return emptyList()
+        lastVideoDataAtMillis = nowMillis
+        consecutiveRecoveryCount = 0
+        lastHiSightRecoveryAtMillis = nowMillis - VIDEO_RECOVERY_COOLDOWN_MS
+        return requestVideoRecovery(nowMillis)
     }
 
     override fun stop(nowMillis: Long): List<SessionOutput> = session { out -> finish(EndReason.LocalStop, out) }
@@ -762,16 +758,17 @@ class ReceiverSession internal constructor(
 
     /** 请求 HiSight 投屏通道发送关键帧刷新与续流提示（防断流 / 解码器丢帧后自恢复，带冷却节流）。 */
     fun requestVideoRecovery(nowMillis: Long): List<SessionOutput> {
-        if (ended || hisightEnded || !playAccepted) return emptyList()
-        val hs = hisight ?: return emptyList()
-        if (hisightControl?.state != State.OPEN) return emptyList()
-        if (nowMillis - lastHiSightRecoveryAtMillis < VIDEO_RECOVERY_COOLDOWN_MS) return emptyList()
+        if (ended || !projectionVisible || mirrorSecure || hisightEnded || !playAccepted) return emptyList()
+        return session { out -> recoverVideo(nowMillis, out) }
+    }
+
+    private fun recoverVideo(nowMillis: Long, out: Out) {
+        val hs = hisight ?: return
+        if (hisightControl?.state != State.OPEN || consecutiveRecoveryCount >= MAX_SILENT_RECOVERIES) return
+        if (nowMillis - lastHiSightRecoveryAtMillis < VIDEO_RECOVERY_COOLDOWN_MS) return
+        consecutiveRecoveryCount++
         lastHiSightRecoveryAtMillis = nowMillis
-        lastHiSightKeepAliveAtMillis = nowMillis
-        return session { out ->
-            val wallClock = config.wallClock()
-            handleHiSight(call(SessionLayer.HISIGHT) { hs.requestRecovery(wallClock) }, out, nowMillis)
-        }
+        handleHiSight(call(SessionLayer.HISIGHT) { hs.requestRecovery(config.wallClock()) }, out, nowMillis)
     }
 
     /** 拥塞/全景共存时的纯码率提示（bit/s，绝不改变分辨率与帧率）；未进入投屏或控制通道不可用时返回空列表。 */
@@ -924,7 +921,12 @@ class ReceiverSession internal constructor(
 
     private fun feedDmsdp(channel: DmsdpChannel, data: ByteArray, offset: Int, length: Int, now: Long, out: Out) {
         val layer = checkNotNull(dmsdp)
+        val wasSecure = mirrorSecure
         handleDmsdp(call(SessionLayer.DMSDP) { layer.feed(channel, data, offset, length, now) }, out)
+        if (wasSecure && !mirrorSecure && !ended && watchVideo()) {
+            lastVideoDataAtMillis = now
+            consecutiveRecoveryCount = 0
+        }
     }
 
     private fun handleDmsdp(outputs: List<DmsdpOutput>, out: Out) {
@@ -1211,9 +1213,9 @@ class ReceiverSession internal constructor(
                     out.add(SessionEvent.VideoNegotiated(params))
                 }
                 HiSightOutput.PlayAccepted -> {
+                    if (playAccepted) continue
                     playAccepted = true
                     lastVideoDataAtMillis = nowMillis
-                    lastHiSightKeepAliveAtMillis = nowMillis
                     lastHiSightRecoveryAtMillis = nowMillis
                     consecutiveRecoveryCount = 0
                     out.add(SessionEvent.PlayAccepted)
@@ -1526,8 +1528,8 @@ class ReceiverSession internal constructor(
         const val AUDIO_PORT_MAX = 59_998
         const val AUDIO_PORT_ATTEMPTS = 8
 
-        /** 连续静默且重试完恢复后，低频维持 HiSight 控制信道活跃的保活周期（毫秒）。 */
-        const val HISIGHT_SILENT_KEEPALIVE_INTERVAL_MS = 15_000L
+        /** 可见且已有画面后连续无数据的上限。 */
+        const val VIDEO_TIMEOUT_MS = 15_000L
 
         /** 视频连续无数据达到该时长（毫秒）时触发一次关键帧与续流保活请求。 */
         const val VIDEO_STALL_THRESHOLD_MS = 3_000L

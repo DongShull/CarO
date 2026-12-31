@@ -105,6 +105,7 @@ class WirelessReceiverSession internal constructor(
 
     private var nearby: BluetoothNearbyLayer? = null
     private var auth: AuthLayer? = null
+    private var projectionVisible = true
     private var wired: ReceiverSession? = null
 
     private var started = false
@@ -725,6 +726,11 @@ class WirelessReceiverSession internal constructor(
         return w.sendDeviceData(module, type, data).map { WirelessOutput.Common(it) }
     }
 
+    fun setProjectionVisible(visible: Boolean, nowMillis: Long): List<WirelessOutput> {
+        projectionVisible = visible
+        return wired?.setProjectionVisible(visible, nowMillis)?.map { WirelessOutput.Common(it) }.orEmpty()
+    }
+
     /** 请求 HiSight 投屏通道发送关键帧刷新与续流提示，规则同 [ReceiverSession.requestVideoRecovery]。 */
     fun requestVideoRecovery(nowMillis: Long): List<WirelessOutput> {
         if (ended) return emptyList()
@@ -1070,7 +1076,7 @@ class WirelessReceiverSession internal constructor(
         val net = checkNotNull(networkInfo)
         val key = checkNotNull(sessionKey) { "认证成功之前不该进 WiFi 阶段" }
         val phaseConfig = config.wifiPhaseConfig(net.localIp, softApConfig = encodeSoftApConfig(net))
-        wired = ReceiverSession(phaseConfig, videoSink, layers.wifiPhase(phaseConfig), ControlLink.wifi(net.localIp, key, phoneVersion), ids)
+        wired = ReceiverSession(phaseConfig, videoSink, layers.wifiPhase(phaseConfig), ControlLink.wifi(net.localIp, key, phoneVersion), ids).apply { setProjectionVisible(projectionVisible, 0L) }
         // 内嵌的编排器已经拿到自己的副本。
         wipeKey()
         routeWired(nowMillis, out) { it.start(nowMillis) }

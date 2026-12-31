@@ -786,4 +786,58 @@ class ReceiverSessionTest {
         d.data(SessionChannel.HISIGHT_CONTROL, "x")
         assertTrue("hisight.shutdown" !in d.layers.calls)
     }
+
+    @Test
+    fun hiddenProjectionSuspendsBothRecoverySourcesAndVisibleStallEndsOnce() {
+        val d = Driver()
+        d.toPlaying()
+        d.data(SessionChannel.VIDEO, "frame")
+        d.session.setProjectionVisible(false, 2000)
+        d.tick(60000)
+        d.session.requestVideoRecovery(61000)
+        assertEquals(0, d.layers.hisight.recoveries)
+        d.session.setProjectionVisible(true, 62000)
+        d.session.setProjectionVisible(true, 62001)
+        assertEquals(1, d.layers.hisight.recoveries)
+        d.session.requestVideoRecovery(66000)
+        d.tick(70000)
+        d.session.requestVideoRecovery(74000)
+        assertEquals(3, d.layers.hisight.recoveries)
+        assertEquals(77000L, d.session.nextTickAtMillis)
+        d.tick(76999)
+        assertFalse(d.session.isEnded)
+        assertTrue(d.tick(77000).endReason().contains("15 秒"))
+        assertTrue(d.tick(78000).isEmpty())
+    }
+
+    @Test
+    fun resumedVideoResetsVisibleTimeoutButRepeatedPlayDoesNot() {
+        val d = Driver()
+        d.toPlaying()
+        d.data(SessionChannel.VIDEO, "frame")
+        d.now = 14000
+        d.data(SessionChannel.VIDEO, "frame")
+        d.tick(17000)
+        assertFalse(d.session.isEnded)
+        d.now = 26000
+        d.data(SessionChannel.HISIGHT_CONTROL, "play-ok")
+        d.tick(29000)
+        assertTrue(d.session.isEnded)
+    }
+
+    @Test
+    fun secureMirrorPauseDoesNotConsumeVisibleTimeout() {
+        val d = Driver(mirrorConfig())
+        d.toPlaying()
+        val state = d.config.mirror!!.initialState
+        d.layers.dmsdp.onFeed = { _, text -> listOf(DmsdpEvent.MirrorChanged(state.copy(secure = text == "hide"))) }
+        d.data(SessionChannel.VIDEO, "frame")
+        d.data(SessionChannel.DMSDP_CONTROL, "hide")
+        d.tick(60000)
+        d.now = 61000
+        d.data(SessionChannel.DMSDP_CONTROL, "show")
+        d.tick(62000)
+        assertFalse(d.session.isEnded)
+        assertEquals(0, d.layers.hisight.recoveries)
+    }
 }

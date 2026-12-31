@@ -185,6 +185,9 @@ class WirelessRunnerBridge(
     fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<SessionOutput> =
         route(session.sendDeviceData(module, type, data))
 
+    fun setProjectionVisible(visible: Boolean, nowMillis: Long): List<SessionOutput> =
+        route(session.setProjectionVisible(visible, nowMillis))
+
     /** 请求 HiSight 投屏通道发送关键帧刷新与续流提示；在协议线程上调用。 */
     fun requestVideoRecovery(nowMillis: Long): List<SessionOutput> =
         route(session.requestVideoRecovery(nowMillis))

@@ -308,6 +308,12 @@ internal class FakeHiSight(private val calls: MutableList<String>) : HiSightLaye
         return onFeedControl(text)
     }
 
+    var recoveries = 0
+    override fun requestRecovery(wallClockMillis: Long): List<HiSightOutput> {
+        recoveries++
+        return emptyList()
+    }
+
     override fun onControlClosed(): List<HiSightOutput> {
         calls += "hisight.onControlClosed"
         if (ended) return emptyList()

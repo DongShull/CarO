@@ -138,6 +138,11 @@ class ConnectionController(context: Context) {
     private val mutableFusion = MutableStateFlow<FusionPresentation?>(null)
     val fusionWindow = mutableFusion.asStateFlow()
 
+    fun setProjectionVisible(visible: Boolean) {
+        val current = inputTarget ?: return
+        current.post { now -> current.session.setProjectionVisible(visible, now) }
+    }
+
     internal fun sendMirror(command: MirrorCommand) {
         val current = inputTarget ?: return
         current.post {
@@ -823,7 +828,7 @@ class ConnectionController(context: Context) {
             audioStateSummary = { audio.audioRouteSummary() },
             onMicActiveChanged = { active -> audio.onMicActive(active) },
         )
-        val session: ReceiverSession = ReceiverSession(config, sink, audio, mic)
+        val session: ReceiverSession = ReceiverSession(config, sink, audio, mic).apply { setProjectionVisible(false, 0L) }
         /** 有线用户态协议栈执行器（免 VPN 模式）；TUN 模式下为 null，由 [usbRunnerLock] 保护与收尾竞态。 */
         val usbRunnerLock = Any()
         @Volatile

@@ -195,6 +195,11 @@ class WirelessController(
     private val mutableFusion = MutableStateFlow<FusionPresentation?>(null)
     val fusionWindow = mutableFusion.asStateFlow()
 
+    fun setProjectionVisible(visible: Boolean) {
+        val current = inputTarget ?: return
+        current.runner.submit { now -> current.bridge.setProjectionVisible(visible, now) }
+    }
+
     internal fun sendMirror(command: MirrorCommand) {
         val current = inputTarget ?: return
         current.runner.submit {
@@ -1851,7 +1856,7 @@ class WirelessController(
             audioStateSummary = { audio.audioRouteSummary() },
             onMicActiveChanged = { active -> audio.onMicActive(active) },
         )
-        val session: WirelessReceiverSession = WirelessReceiverSession(config, sink, audio, mic)
+        val session: WirelessReceiverSession = WirelessReceiverSession(config, sink, audio, mic).apply { setProjectionVisible(false, 0L) }
         private val results = RunnerResults()
         val executor = WirelessPlatformExecutor(
             openRfcomm = { name, uuid, events -> RfcommServer(adapter, name, uuid, events, "CarO-Rfcomm-$id") },

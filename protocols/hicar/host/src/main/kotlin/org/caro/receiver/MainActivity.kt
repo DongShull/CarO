@@ -487,6 +487,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         activityForeground = false
+        controller.setProjectionVisible(false)
+        wireless.setProjectionVisible(false)
         org.caro.receiver.vehicle.VehicleBridge.releaseCallPopupShield(application, this)
         org.caro.receiver.diagnostics.LogRecorder.syncArchiveNowAsync()
         unregisterReceiver(themeClockReceiver)
@@ -796,6 +798,11 @@ private fun AppRoot(
         } else {
             org.caro.receiver.vehicle.VehicleBridge.releaseCallPopupShield(app, context)
         }
+    }
+    val hiCarVisible = activityForeground && isHiCar && screen == Screen.PROJECTION
+    LaunchedEffect(hiCarVisible, projectionWireless, state.attempt, wState.attempt, videoReady) {
+        controller.setProjectionVisible(hiCarVisible && !projectionWireless)
+        wireless.setProjectionVisible(hiCarVisible && projectionWireless)
     }
     var previousScreen by remember { mutableStateOf(screen) }
     LaunchedEffect(screen) {
