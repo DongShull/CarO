@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import org.caro.receiver.diagnostics.DiagnosticDecisionLog
 import org.caro.receiver.platform.log.Log
 import org.caro.receiver.settings.AppSettings
+import org.caro.receiver.settings.AudioPreferences
 import org.caro.receiver.settings.WirelessPreferences
 
 /**
@@ -45,24 +46,28 @@ internal class WirelessStartFlow(
             controller().start()
             return
         }
-        val missing = WirelessPermissions.missing(sdk, ::granted)
         // 通知权限只问一次（和有线共用这个记号），拒绝了也照常连接。
         val askNotifications = sdk >= Build.VERSION_CODES.TIRAMISU && !settings.notificationPermissionAsked &&
             !granted(WirelessPermissions.POST_NOTIFICATIONS)
         // 广播权限被拒过也照样再问（系统拒绝两次后自己就不再弹框）：没有它就不能自动回连。
         val askAdvertise = wirelessPrefs.autoReconnect && WirelessPermissions.advertise(sdk).any { !granted(it) }
-        if (missing.isEmpty() && !askNotifications && !askAdvertise) {
+        // 手动连接才申请可选录音权限，与有线共用首次询问标记；拒绝不影响无线连接。
+        val audio = AudioPreferences(activity)
+        val askMic = audio.micEnabled && !audio.micPermissionAsked && !granted(WirelessPermissions.RECORD_AUDIO)
+        val request = WirelessPermissions.manualStartToRequest(
+            sdkInt = sdk,
+            granted = ::granted,
+            askNotifications = askNotifications,
+            askAdvertise = askAdvertise,
+            askRecordAudio = askMic,
+        )
+        if (request.isEmpty()) {
             DiagnosticDecisionLog.decisionIfChanged("wireless_perm_ready", "无线启动权限校验通过：必需权限齐全（SDK=$sdk）")
             controller().start()
             return
         }
         if (askNotifications) settings.notificationPermissionAsked = true
-        val request = if (missing.isEmpty()) {
-            (if (askAdvertise) WirelessPermissions.advertise(sdk) else emptyList()) +
-                (if (askNotifications) listOf(WirelessPermissions.POST_NOTIFICATIONS) else emptyList())
-        } else {
-            WirelessPermissions.toRequest(sdk, askNotifications, askAdvertise)
-        }
+        if (askMic) audio.micPermissionAsked = true
         Log.i(TAG, "申请权限：${request.joinToString()}")
         try {
             launcher.launch(request.toTypedArray())

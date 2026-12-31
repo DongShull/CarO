@@ -23,6 +23,7 @@ object WirelessPermissions {
     const val FINE_LOCATION = "android.permission.ACCESS_FINE_LOCATION"
     const val COARSE_LOCATION = "android.permission.ACCESS_COARSE_LOCATION"
     const val POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+    const val RECORD_AUDIO = "android.permission.RECORD_AUDIO"
 
     private const val S = 31
     private const val TIRAMISU = 33
@@ -51,6 +52,30 @@ object WirelessPermissions {
         if (advertise) list += advertise(sdkInt)
         if (askNotifications && sdkInt >= TIRAMISU) list += POST_NOTIFICATIONS
         return list
+    }
+
+    /**
+     * 手动点击「开始无线连接」时本次需要向系统申请的权限列表；返回空列表说明无需弹权限框、可直接启动连接。
+     *
+     * [askRecordAudio] 仅在首次手动启动且开启车机麦克风、尚未授予录音权限时为 true；它与通知、广播权限一样属于可选权限，
+     * 拒绝不会阻断无线连接（[afterRequest] 只校验 [required]）。
+     */
+    fun manualStartToRequest(
+        sdkInt: Int,
+        granted: (String) -> Boolean,
+        askNotifications: Boolean,
+        askAdvertise: Boolean,
+        askRecordAudio: Boolean,
+    ): List<String> {
+        val missing = missing(sdkInt, granted)
+        if (missing.isEmpty() && !askNotifications && !askAdvertise && !askRecordAudio) return emptyList()
+        val base = if (missing.isEmpty()) {
+            (if (askAdvertise) advertise(sdkInt) else emptyList()) +
+                (if (askNotifications && sdkInt >= TIRAMISU) listOf(POST_NOTIFICATIONS) else emptyList())
+        } else {
+            toRequest(sdkInt, askNotifications, askAdvertise)
+        }
+        return if (askRecordAudio) base + RECORD_AUDIO else base
     }
 
     /**

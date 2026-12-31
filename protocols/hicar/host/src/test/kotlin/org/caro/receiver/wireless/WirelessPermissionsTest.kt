@@ -6,6 +6,7 @@ import org.caro.receiver.wireless.WirelessPermissions.COARSE_LOCATION
 import org.caro.receiver.wireless.WirelessPermissions.FINE_LOCATION
 import org.caro.receiver.wireless.WirelessPermissions.NEARBY_WIFI_DEVICES
 import org.caro.receiver.wireless.WirelessPermissions.POST_NOTIFICATIONS
+import org.caro.receiver.wireless.WirelessPermissions.RECORD_AUDIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -77,5 +78,47 @@ class WirelessPermissionsTest {
         assertEquals(listOf(FINE_LOCATION), approximate.missing)
         // 老版本没有「大致位置」这一选：缺精确位置就是缺。
         assertFalse(assertNotNull(WirelessPermissions.afterRequest(29, { it == COARSE_LOCATION }, { true })).approximateOnly)
+    }
+
+    @Test
+    fun manualStartRequestsOptionalRecordAudioOnceAndDenialNeverBlocks() {
+        // 回归：首次手动启动无线时，即使必需权限已齐全，也要补问一次可选 RECORD_AUDIO；之后不再重复问，且拒绝不阻断连接。
+        val allRequiredGranted: (String) -> Boolean = { it != RECORD_AUDIO }
+        assertEquals(
+            listOf(RECORD_AUDIO),
+            WirelessPermissions.manualStartToRequest(
+                sdkInt = 33,
+                granted = allRequiredGranted,
+                askNotifications = false,
+                askAdvertise = false,
+                askRecordAudio = true,
+            ),
+        )
+        // 已经问过一次（或录音已关/已授权）时不再弹框。
+        assertEquals(
+            emptyList(),
+            WirelessPermissions.manualStartToRequest(
+                sdkInt = 33,
+                granted = allRequiredGranted,
+                askNotifications = false,
+                askAdvertise = false,
+                askRecordAudio = false,
+            ),
+        )
+        // 缺必需权限时与必需权限合并一次申请。
+        assertEquals(
+            listOf(BLUETOOTH_CONNECT, NEARBY_WIFI_DEVICES, POST_NOTIFICATIONS, RECORD_AUDIO),
+            WirelessPermissions.manualStartToRequest(
+                sdkInt = 33,
+                granted = { false },
+                askNotifications = true,
+                askAdvertise = false,
+                askRecordAudio = true,
+            ),
+        )
+        // 拒绝 RECORD_AUDIO（甚至勾了不再询问）不能阻断无线连接。
+        assertTrue(RECORD_AUDIO !in WirelessPermissions.required(33))
+        assertNull(WirelessPermissions.afterRequest(33, allRequiredGranted) { false })
+        assertNull(WirelessPermissions.afterRequest(29, allRequiredGranted) { false })
     }
 }
