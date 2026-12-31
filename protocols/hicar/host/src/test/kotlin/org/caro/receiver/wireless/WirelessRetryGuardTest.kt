@@ -139,4 +139,17 @@ class WirelessRetryGuardTest {
         assertEquals(0, guard.authCounter.failures)
         assertEquals(0, guard.hotspotCounter.failures)
     }
+
+    @Test
+    fun foregroundAuthenticationFailureSchedulesRetryAfterFiveSecondsUnlessStopped() {
+        val guard = WirelessRetryGuard(log = {})
+        val failure = WirelessEndReason.AuthFailed(AuthFailure.Peer(-2147483646))
+        fun delay(stopped: Boolean) = guard.retryDelay(
+            guard.onAttemptEnded(failure, false, stopped, true, 1000), 1000,
+        )
+        assertNull(delay(true))
+        assertEquals(5000L, delay(false))
+        assertEquals(10000L, delay(false))
+        assertNull(delay(false))
+    }
 }

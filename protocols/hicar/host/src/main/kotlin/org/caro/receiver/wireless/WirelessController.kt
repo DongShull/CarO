@@ -3723,21 +3723,17 @@ class WirelessController(
             begin(Kind.MANUAL)
             if (attempt != null) return
         }
+        val retryAddr = current.phoneAddress ?: current.dialTarget?.address
+        val delay = retryGuard.retryDelay(retryDecision, SystemClock.elapsedRealtime())
         if (current.projected) {
             silentRetriedAddress = null
-        } else if (current.silentBackground && current.stopReason == null && current.phoneAddress != null &&
-            !silentRetriedAddress.equals(current.phoneAddress, ignoreCase = true) &&
-            retryDecision !is org.caro.receiver.diagnostics.RetryCounter.Decision.Exhausted &&
-            retryGuard.activeHold() == null &&
-            !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
-        ) {
-            val retryAddr = current.phoneAddress!!
-            silentRetriedAddress = retryAddr
-            val delayMs = maxOf(
-                SILENT_RETRY_DELAY_MS,
-                (retryDecision as? org.caro.receiver.diagnostics.RetryCounter.Decision.Retry)?.delayMillis ?: 0L,
-            )
-            scheduleSilentRetry(retryAddr, delayMs)
+        } else if (delay != null && retryAddr != null && !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()) {
+            if (!current.silentBackground) {
+                scheduleRetry(retryAddr, delay, silent = false)
+            } else if (!silentRetriedAddress.equals(retryAddr, ignoreCase = true)) {
+                silentRetriedAddress = retryAddr
+                scheduleRetry(retryAddr, maxOf(SILENT_RETRY_DELAY_MS, delay), silent = true)
+            }
         }
         refreshIdleStatus("上一次连接结束")
     }
@@ -3777,14 +3773,19 @@ class WirelessController(
         WirelessMode.CAR_HOTSPOT -> "车机自带热点"
     }
 
-    /** 蓝牙触发静默连接首次失败后（非用户停止且未触达重试上限），遵守退避与全局冷却后执行单次后台自动重拨。 */
-    private fun scheduleSilentRetry(address: String, delayMillis: Long = SILENT_RETRY_DELAY_MS) {
+    /** 前台按重试决策重拨，后台另受蓝牙静默策略约束。 */
+    private fun scheduleRetry(address: String, delayMillis: Long, silent: Boolean) {
         cancelAutoRetry()
-        Log.i(TAG, "蓝牙触发静默运行首拨未成，${delayMillis / 1000} 秒后执行单次自动重拨（${(address ?: "(无)")}）")
+        Log.i(TAG, "连接未成，${delayMillis / 1000} 秒后执行单次自动重拨（${(address ?: "(无)")}）")
         val retry = Runnable {
             autoRetry = null
             autoRetryPending = false
             if (attempt != null || wiredActive() || otherProtocolActive() || phoneOnCable()) return@Runnable
+            if (retryGuard.activeHold() != null || wirelessPrefs.wiredOnly) return@Runnable
+            if (!silent) {
+                if (uiVisible()) beginReconnect(address, "连接失败退避后重拨", preemptWired = false)
+                return@Runnable
+            }
             val decision = BluetoothSilentPolicy.evaluateTrigger(
                 silentEnabled = wirelessPrefs.bluetoothSilentMode,
                 bootStartEnabled = (org.caro.receiver.platform.host.HostRuntimeCallbacks.bootStartEnabled?.invoke(app) == true),

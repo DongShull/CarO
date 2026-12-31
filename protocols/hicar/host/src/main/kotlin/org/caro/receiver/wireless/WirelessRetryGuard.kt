@@ -47,6 +47,14 @@ class WirelessRetryGuard(
         data class Blocked(val hold: AutoHold?, val reason: String) : CheckResult()
     }
 
+    /** 热点与拨号失败可能同时触发全局退避，避免任务提前执行后被门禁吞掉。 */
+    fun retryDelay(decision: RetryCounter.Decision?, nowMillis: Long): Long? {
+        if (decision !is RetryCounter.Decision.Retry || activeHold() != null) return null
+        return listOf(authCounter, hotspotCounter, dialCounter, autoReconnectCounter).fold(decision.delayMillis) { delay, counter ->
+            maxOf(delay, (counter.canAttempt(nowMillis) as? RetryCounter.Gate.Backoff)?.remainingMillis ?: 0L)
+        }
+    }
+
     /** 当前是否因某路重试耗尽需要停掉自动回连并在界面提示。 */
     fun activeHold(): AutoHold? = when {
         authCounter.exhausted -> AutoHold.AUTH_RETRY_EXHAUSTED
