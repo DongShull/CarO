@@ -109,6 +109,19 @@ object ReconnectPolicy {
         else -> AutoHold.READY
     }
 
+    /** 点「开始连接」时顺带拨号的目标手机（蓝牙地址 + 设备名）。 */
+    data class ManualDialTarget(val address: String, val name: String)
+
+    /**
+     * 点「开始连接」时顺带拨的手机：有最近连成功过的手机且读得到设备名就直接拨，
+     * 不再要求经典蓝牙预先连着车机（拨号本身会拉起蓝牙连接；拨不通时继续等扫码）。
+     */
+    fun manualDialTarget(lastPhone: String?, readName: (String) -> String?): ManualDialTarget? {
+        val last = lastPhone?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val name = readName(last)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return ManualDialTarget(last, name)
+    }
+
     /**
      * 无线挡不挡有线（点「开始」、开机等插线这类有线开始）：在进行的无线连接要挡；扫码等待里手机还没连上时
      * （[WirelessUiState.waitingForReconnect]），有线来了就让给有线。

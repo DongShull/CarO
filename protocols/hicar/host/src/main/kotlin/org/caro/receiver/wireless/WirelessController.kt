@@ -440,7 +440,7 @@ class WirelessController(
     // ---------------------------------------------------------------- 对外操作（任意线程）
 
     /**
-     * 「开始无线连接」：亮二维码等扫码；最近连成功的那台手机蓝牙正连着车机时，同时由车机去拨它，谁先连上走谁
+     * 「开始无线连接」：亮二维码等扫码；有最近连成功的那台手机且读得到设备名时，同时由车机去拨它，谁先连上走谁
      * （手机自己回连在断开后一段时间内不会来，车机拨号不受这个限制）。运行时权限由界面先申请好（见 [WirelessStartFlow]）。
      */
     fun start() = post {
@@ -455,15 +455,18 @@ class WirelessController(
     }
 
     /**
-     * 点「开始」时顺带拨的手机：最近连成功的那台、蓝牙正连着车机、读得到设备名才拨。是用户点的，不看「自动连接手机」开关、
+     * 点「开始」时顺带拨的手机：最近连成功的那台，读得到设备名就拨。是用户点的，不看「自动连接手机」开关、
      * 冷却和「一次蓝牙连接只拨一次」。
+     *
+     * 不再要求经典蓝牙已经连着车机：点「开始」时人就在车里，拨号本身会把蓝牙连接拉起来，手机先从车机这边收到
+     * HiCar 请求就不用扫码了；拨不通只记一笔，接着等扫码（[WirelessReceiverSession.startWithDial]）。
+     * 名字读不到时不拨：拨号要拿它当业务标签。
      */
     private fun manualDialTarget(): ReconnectTarget? {
         val last = wirelessPrefs.lastPhone ?: return null
         val adapter = BluetoothStatus.adapter(app) ?: return null
-        if (phoneConnected(adapter, last) != true) return null
-        val name = phoneName(adapter, last) ?: return null
-        return ReconnectTarget(last, name)
+        val target = ReconnectPolicy.manualDialTarget(last) { phoneName(adapter, it) } ?: return null
+        return ReconnectTarget(target.address, target.name)
     }
 
     /**

@@ -252,4 +252,18 @@ class ReconnectPolicyTest {
         val scanned = WirelessReducer.reduce(scanning, WirelessSignal.Wireless(WirelessEvent.PhoneBluetoothConnected("02:00:00:00:00:02")))
         assertTrue(ReconnectPolicy.phoneOnWireless(scanned))
     }
+
+    @Test
+    fun manualStartDialDoesNotRequireClassicBluetoothConnected() {
+        // 回归：点「开始连接」时不再要求经典蓝牙已连着车机，只要有最近配对手机且读得到名字就允许直接拨号。
+        val target = ReconnectPolicy.manualDialTarget(phone) { addr ->
+            assertEquals(phone, addr)
+            "合成手机"
+        }
+        assertEquals(ReconnectPolicy.ManualDialTarget(phone, "合成手机"), target)
+        assertEquals(null, ReconnectPolicy.manualDialTarget(null) { "合成手机" })
+        assertEquals(null, ReconnectPolicy.manualDialTarget("  ") { "合成手机" })
+        assertEquals(null, ReconnectPolicy.manualDialTarget(phone) { null })
+        assertEquals(null, ReconnectPolicy.manualDialTarget(phone) { "   " })
+    }
 }
