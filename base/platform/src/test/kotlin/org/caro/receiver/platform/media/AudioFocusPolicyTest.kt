@@ -418,18 +418,18 @@ class AudioFocusPolicyTest {
     }
 
     @Test
-    fun theCallAudioTailPlaysOutAfterHangUp() {
+    fun hangUpReleasesFocusEvenWithCallAudioTail() {
         val policy = AudioFocusPolicy(systemDucks = true)
         policy.granted(policy.callStateChanged(AudioFocusPolicy.CallPhase.ACTIVE, 0), 0)
         assertEquals(emptyList(), policy.soundStarted(call, 100), "已经拿着，不再申请")
         assertEquals(
-            listOf<Command>(Command.Volume(media, Level.NORMAL)),
+            listOf<Command>(Command.Volume(media, Level.NORMAL), Command.Abandon(call)),
             policy.callStateChanged(AudioFocusPolicy.CallPhase.IDLE, 10_000),
-            "媒体恢复；通话那一路还在响，等它放完再放焦点",
+            "媒体恢复并立即释放通话焦点",
         )
         policy.soundStopped(call, 10_200)
         assertEquals(emptyList(), policy.onTick(10_699))
-        assertEquals(listOf<Command>(Command.Abandon(call)), policy.onTick(10_700))
+        assertEquals(emptyList(), policy.onTick(10_700))
     }
 
     @Test
@@ -613,5 +613,20 @@ class AudioFocusPolicyTest {
         )
         assertTrue(policy.stateSummary(media).contains("call=IDLE"))
         assertEquals(emptyList(), policy.stuckCallWatchdog(6_000, micActive = false, lastCallAudioAt = 1_000))
+    }
+
+    @Test
+    fun activeCallStaysAudibleOnRefusalAndTransientLossAndAcceptsLateGain() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.callStateChanged(AudioFocusPolicy.CallPhase.ACTIVE, 0)
+        assertTrue(policy.requestResult(call, Result.FAILED, 1).isEmpty())
+        policy.focusChanged(call, Change.GAIN, 2)
+        assertTrue(policy.stateSummary(call).contains("state=HELD"))
+        assertTrue(policy.focusChanged(call, Change.LOSS_TRANSIENT, 3).isEmpty())
+        assertTrue(policy.stateSummary(call).contains("appliedVol=1.0"))
+        policy.focusChanged(call, Change.LOSS, 4)
+        assertTrue(Command.Volume(call, Level.NORMAL) in policy.callStateChanged(AudioFocusPolicy.CallPhase.IDLE, 5))
+        policy.focusChanged(call, Change.GAIN, 6)
+        assertTrue(policy.stateSummary(call).contains("state=IDLE"))
     }
 }

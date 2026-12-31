@@ -299,7 +299,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             }
             Result.FAILED -> {
                 slot.state = State.LOST
-                setLevel(slot, Level.MUTED, out)
+                setLevel(slot, if (slot.pinned && callPhase == CallPhase.ACTIVE) Level.NORMAL else Level.MUTED, out)
                 if (usage == AudioUsage.MEDIA) tellPhone(PhoneChange.LOST_TRANSIENT, out)
                 expectSelfChanges(slot, slot.gain, -1, nowMillis)
             }
@@ -312,7 +312,8 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     fun focusChanged(usage: AudioUsage, change: Change, nowMillis: Long): List<Command> {
         val slot = slot(usage)
         val out = ArrayList<Command>(3)
-        if (!slot.state.active || consumeSelfChange(slot, change, nowMillis)) return out
+        val recovering = change == Change.GAIN && slot.state == State.LOST && slot.gain != null
+        if (!recovering && (!slot.state.active || consumeSelfChange(slot, change, nowMillis))) return out
         val media = usage == AudioUsage.MEDIA
         when (change) {
             Change.GAIN -> {
@@ -328,6 +329,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             }
             Change.LOSS -> {
                 slot.state = State.LOST
+                slot.gain = null
                 slot.clearSelf()
                 setLevel(slot, Level.MUTED, out)
                 out += Command.Abandon(usage)
@@ -335,7 +337,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             }
             Change.LOSS_TRANSIENT -> {
                 slot.state = State.LOST_TRANSIENT
-                setLevel(slot, Level.MUTED, out)
+                setLevel(slot, if (slot.pinned && callPhase == CallPhase.ACTIVE) Level.NORMAL else Level.MUTED, out)
                 if (media) tellPhone(PhoneChange.LOST_TRANSIENT, out)
             }
             Change.LOSS_TRANSIENT_CAN_DUCK -> {
@@ -349,23 +351,31 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     }
 
     /**
-     * 手机报通话状态：来电、通话中时申请通话焦点（短暂）并钉住，媒体在本地静音；挂断后通话焦点按短暂的规则放掉
-     * （等通话那一路放完），媒体恢复。不告诉手机。
+     * 手机报通话状态：来电、通话中时申请通话焦点（短暂）并钉住，媒体在本地静音；挂断后立即释放通话焦点，媒体恢复。不告诉手机。
      */
     fun callStateChanged(phase: CallPhase, nowMillis: Long): List<Command> {
         val out = ArrayList<Command>(3)
-        if (phase != callPhase) {
+        if (phase != callPhase || phase == CallPhase.IDLE) {
             callPhase = phase
             val call = slot(AudioUsage.CALL)
             if (phase == CallPhase.IDLE) {
                 call.pinned = false
                 call.phoneWants = false
-                call.phoneAbandonedAt = nowMillis
+                call.phoneAbandonedAt = null
+                applyAll(out)
+                if (call.state.active) out += Command.Abandon(call.usage)
+                call.state = State.IDLE
+                call.gain = null
+                call.clearSelf()
+                setLevel(call, Level.NORMAL, out)
             } else {
+                if (phase == CallPhase.ACTIVE && call.state in listOf(State.LOST, State.LOST_TRANSIENT)) {
+                    setLevel(call, Level.NORMAL, out)
+                }
                 call.pinned = true
                 if (!call.state.active) request(call, Gain.TRANSIENT, nowMillis, out)
+                applyAll(out)
             }
-            applyAll(out)
         }
         update(nowMillis, out)
         return out
