@@ -100,4 +100,18 @@ class AudioDeepBufferAndVideoActivityTest {
         assertFalse(ThreadBoost.isTopTierLabel("socket-DMSDP_CONTROL"))
         assertFalse(ThreadBoost.isTopTierLabel("CarO-MicCapture"))
     }
+
+    @Test
+    fun justBelowNewCeilingStillGetsTransitionWindowAndReportsLargestDrop() {
+        var now = 0L
+        val queue = AudioJitterQueue(100, 300, 9000, softOverflowDrop = true) { now }
+        repeat(23) { queue.offer(ByteArray(400), 100) }
+        queue.updateThresholds(320, 480, 2380)
+        repeat(10) { assertEquals(0L, queue.offer(ByteArray(400), 100)) }
+        now = 3_000_000_000L
+        assertEquals(0L, queue.offer(ByteArray(400), 100))
+        repeat(11) { queue.take(0) }
+        assertEquals(100L, queue.offer(ByteArray(400), 100))
+        assertEquals(100L, queue.largestDropFrames)
+    }
 }

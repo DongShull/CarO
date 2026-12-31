@@ -107,8 +107,8 @@ class AudioPlayer(
         }
 
         /** 积压超限丢了数据；[totalFrames] 是累计丢掉的帧数。 */
-        class Dropped(val totalFrames: Long, val totalMillis: Long) : Event() {
-            override fun toString() = "积压超限丢掉旧数据（累计 $totalFrames 帧，约 ${totalMillis}ms）"
+        class Dropped(val totalFrames: Long, val totalMillis: Long, val largestMillis: Long) : Event() {
+            override fun toString() = "积压超限丢掉旧数据（累计 $totalFrames 帧，约 ${totalMillis}ms，单次最多 ${largestMillis}ms）"
         }
 
         /** 缓冲高出追赶目标，微速快放平滑追回（不丢块）；[excessMillis] 是超出毫秒数，[rate] 是当前倍率。 */
@@ -707,7 +707,7 @@ class AudioPlayer(
         val dropped = queue.droppedFrames
         if (dropped == reportedDropped) return
         reportedDropped = dropped
-        emit(Event.Dropped(dropped, dropped * 1000 / format.sampleRate))
+        emit(Event.Dropped(dropped, dropped * 1000 / format.sampleRate, queue.largestDropFrames * 1000 / format.sampleRate))
     }
 
     // ---------------- AAC ----------------

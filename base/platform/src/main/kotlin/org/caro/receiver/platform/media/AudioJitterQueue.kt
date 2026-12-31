@@ -70,6 +70,10 @@ class AudioJitterQueue(
     private val bytePool = ArrayDeque<ByteArray>(MAX_POOL_SIZE)
 
     private var transitionLimit = 0
+    private var transitionUntil = 0L
+    @Volatile
+    internal var largestDropFrames = 0L
+        private set
     @Volatile
     private var buffered = 0L
     private var releasing = false
@@ -127,7 +131,12 @@ class AudioJitterQueue(
         lock.withLock {
             startFrames = start
             targetFrames = target
-            transitionLimit = if (softOverflowDrop && buffered > max) maxOf(maxFrames, transitionLimit) else 0
+            if (softOverflowDrop && max < maxFrames) {
+                transitionLimit = maxOf(maxFrames, transitionLimit)
+                transitionUntil = clockNanos() + TimeUnit.SECONDS.toNanos(2)
+            } else if (max > maxFrames) {
+                transitionLimit = 0
+            }
             maxFrames = max
             if (!releasing && buffered >= startFrames) {
                 releasing = true
@@ -242,7 +251,8 @@ class AudioJitterQueue(
         chunks.addLast(chunk)
         val frames = chunk.frames
         buffered += frames
-        if (buffered - frames <= maxFrames) transitionLimit = 0
+        // 至少保留两秒吸收切换突发；积压仍高时等播放追赶，避免一次砍掉整段。
+        if (transitionLimit > 0 && now >= transitionUntil && buffered - frames <= maxFrames) transitionLimit = 0
         val limit = maxOf(maxFrames, transitionLimit)
         if (buffered > limit) {
             // 软化模式仅丢弃压回 maxFrames 以内所需的最小必要量，其余交由快放追赶平滑排空；
@@ -266,6 +276,7 @@ class AudioJitterQueue(
             lastStartTrim = null
         }
         if (waiters > 0 && (releasing || (wasEmpty && tailFlushMillis > 0))) ready.signalAll()
+        if (droppedNow > largestDropFrames) largestDropFrames = droppedNow
         return droppedNow
     }
 
