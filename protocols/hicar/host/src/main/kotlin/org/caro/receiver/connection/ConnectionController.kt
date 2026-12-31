@@ -1531,7 +1531,7 @@ class ConnectionController(context: Context) {
                     TAG,
                     "[${current.id}] RECV module=1 type=533 payload=${event.rawPreview} -> " +
                         "status=${event.status} appType=${event.appType} appName=${event.appName} " +
-                        "mapsCarInstalled=$mapsCarInstalled -> 原厂分支=${decision.branch} targetDelayBuffer=${decision.delayBuffer} -> " +
+                        "mapsCarInstalled=$mapsCarInstalled -> 缓冲策略分支=${decision.branch} targetDelayBuffer=${decision.delayBuffer} -> " +
                         if (plugged) "REPLY $replyDesc" else "BLOCKED(插头断开)",
                 )
                 org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.update(
@@ -1675,7 +1675,7 @@ class ConnectionController(context: Context) {
                             "RECV 545（插头已拔出阻断，未清缓存）",
                             stepRaw = "RECV 545 ${event.rawPreview}",
                             stepTranslated = "插头已拔出，未重置缓存",
-                            stepAck = "原厂无回包",
+                            stepAck = "无需回包",
                         )
                     } else {
                         val (beforeApps, beforeIcons) = current.fusion.onResetSdkData(
@@ -1702,8 +1702,8 @@ class ConnectionController(context: Context) {
                             missingSignal = "无缺失（收到 545 已清缓存并重拉列表）",
                             stepRaw = "RECV 545 ${event.rawPreview}",
                             stepTranslated = "清理内存应用 $beforeApps->0、内存图标 $beforeIcons->0 及磁盘缓存",
-                            stepSend = if (current.config.desktop?.fusionActive == true) "已重新触发 528 全量拉取（原厂 545 无回包）" else "下次融合连接自动重拉（原厂 545 无回包）",
-                            stepAck = "单向通知（原厂无回包）",
+                            stepSend = if (current.config.desktop?.fusionActive == true) "已重新触发 528 全量拉取（545 无回包）" else "下次融合连接自动重拉（545 无回包）",
+                            stepAck = "单向通知（无需回包）",
                         )
                     }
                     return
@@ -1717,7 +1717,7 @@ class ConnectionController(context: Context) {
                             org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.Availability.RESERVED,
                             "已中断（插头已拔出，停止日志探针）",
                             stepRaw = "已中断（插头已拔出，停止日志探针）",
-                            stepTranslated = "QUERY_REMAINING_561 · 官方未公开定义/SDK未查到",
+                            stepTranslated = "QUERY_REMAINING_561 · 字段与响应格式待确认",
                             stepSend = "已阻断（探针已停，不回编造ACK）",
                             stepAck = "已中断",
                         )
@@ -1730,7 +1730,7 @@ class ConnectionController(context: Context) {
                             "RECV 561 探针 payload=${event.rawPreview.take(120)}（不编造回包）",
                             stepRaw = "RECV module=1 type=561 ${event.rawPreview}",
                             stepTranslated = "${event.name} · ${event.disposition}",
-                            stepSend = "未发送（官方未公开定义、SDK未查到，禁止编造回包）",
+                            stepSend = "未发送（字段与响应格式待确认，仅记录诊断）",
                             stepAck = "无回包（仅探针）",
                         )
                     }
@@ -2002,7 +2002,7 @@ class ConnectionController(context: Context) {
         val mask = maskConfig.mask
         val source = maskConfig.source
         val payloadJson = """{"RequestAAData":$mask}"""
-        val maskDesc = if (mask == AppSettings.META_514_MASK_MEDIA_ONLY) "1(仅媒体原厂)" else "63(音频/通话/导航/日历/天气/情景全请)"
+        val maskDesc = if (mask == AppSettings.META_514_MASK_MEDIA_ONLY) "1(仅媒体)" else "63(音频/通话/导航/日历/天气/情景全请)"
         current.post {
             val now = SystemClock.elapsedRealtime()
             val rel101 = current.peer101AtMillis.takeIf { it > 0L }?.let { "${(now - it).coerceAtLeast(0L)}ms" } ?: "未到101"

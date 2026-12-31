@@ -103,7 +103,7 @@ private class FileAudioCapture(private val dir: File, private val attemptId: Int
         }
         executor.shutdown()
         try {
-            if (!executor.awaitTermination(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS)) Log.w(TAG, "抓包没能按时写完")
+            if (!executor.awaitTermination(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS)) Log.w(TAG, "音频诊断数据未能按时写完")
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         }
@@ -113,7 +113,7 @@ private class FileAudioCapture(private val dir: File, private val attemptId: Int
 
     private fun text(dataSessionId: String?): Writer = texts.getOrPut(dataSessionId ?: "") {
         val file = File(dir, baseName(dataSessionId) + ".txt")
-        Log.i(TAG, "[$attemptId] 音频抓包记录写到 ${dir.name}/${file.name}")
+        Log.i(TAG, "[$attemptId] 音频诊断记录写到 ${dir.name}/${file.name}")
         file.bufferedWriter(Charsets.UTF_8)
     }
 
@@ -147,7 +147,7 @@ private class FileAudioCapture(private val dir: File, private val attemptId: Int
                     task()
                 } catch (e: IOException) {
                     broken = true
-                    Log.w(TAG, "[$attemptId] 音频抓包写不下去了，之后不再抓：${e.message}")
+                    Log.w(TAG, "[$attemptId] 音频诊断数据写入失败，已停止记录：${e.message}")
                     closeFiles()
                 }
             }

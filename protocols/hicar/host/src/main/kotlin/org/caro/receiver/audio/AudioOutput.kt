@@ -797,7 +797,7 @@ class AudioOutput(
             if (closed) return DeliverOutcome()
             if (!packet.playable) {
                 muted++
-                if (muted == 1L) Log.w(TAG, "[$attemptId] 载荷不像声音（多半还有一层没解开），静音不放；看分帧识别的日志和抓包")
+                if (muted == 1L) Log.w(TAG, "[$attemptId] 未识别出有效音频，已静音；请查看分帧识别日志和音频诊断记录")
                 return DeliverOutcome()
             }
             val now = SystemClock.elapsedRealtime()

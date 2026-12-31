@@ -230,8 +230,8 @@ object FusionProbeLogger {
         val formDesc = when (event.form) {
             "AuthorizedData" -> "AuthorizedData(Authorized=${event.authorized},stringified=${event.stringified}) -> " +
                 when (event.authorized) {
-                    true -> "已授权/回融合页(onAuthed=true->finishActivity)"
-                    false -> "未授权/拉投屏页(onAuthed=false->toHiCarActivityAuth)"
+                    true -> "已授权/回融合页(Authorized=true->隐藏投屏)"
+                    false -> "未授权/拉投屏页(Authorized=false->显示投屏)"
                     null -> "未解析"
                 }
             "ProjectAction" -> "ProjectAction(Background=${event.background},RespCode=${event.respCode ?: "-"},stringified=${event.stringified}) -> " +
@@ -241,17 +241,17 @@ object FusionProbeLogger {
         Log.i(
             tag,
             "[$attemptId] RECV module=1 type=532 mode=$modeDesc plug532=$plugged payload=${event.rawPreview} -> " +
-                "$formDesc -> 按原厂SDK不发532回包",
+                "$formDesc -> 单向通知，不发532回包",
         )
         ProtocolCapabilityRegistry.update(
             532,
             ProtocolCapabilityRegistry.Availability.AVAILABLE,
-            "RECV 532 ${event.form ?: "?"} bg=${event.background} auth=${event.authorized} resp=${event.respCode ?: "-"}（按原厂不回包）",
-            missingSignal = "已收到 532（${event.form ?: "未知形态"}，对齐原厂 SDK 不发 532 回包）",
+            "RECV 532 ${event.form ?: "?"} bg=${event.background} auth=${event.authorized} resp=${event.respCode ?: "-"}（单向通知，不回包）",
+            missingSignal = "已收到 532（${event.form ?: "未知形态"}，不发 532 回包）",
             stepRaw = "RECV 532 ${event.rawPreview}",
             stepTranslated = "mode=$modeDesc | $formDesc",
-            stepSend = "不发回包（对齐比亚迪 PhoneCar SDK：原厂无 ProjectActionResp）",
-            stepAck = if (plugged) "单向通知（原厂无回包）" else "插头已拔出（仅记录不切层）",
+            stepSend = "不发回包（单向通知，无需 ProjectActionResp）",
+            stepAck = if (plugged) "单向通知（无需回包）" else "插头已拔出（仅记录不切层）",
         )
     }
 

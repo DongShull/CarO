@@ -86,7 +86,7 @@ internal class DeviceMessageHandler(
             val props = local["properties"] as JsonObject
             val sanitizedProps = sanitizePropertiesForLog(props)
             val omittedNotes = buildList {
-                if ("1020" !in props) add("1020=absent(codecConfigureFlag=${config.codecConfigureFlag ?: "null"},SDK规则<=0不发)")
+                if ("1020" !in props) add("1020=absent(codecConfigureFlag=${config.codecConfigureFlag ?: "null"},取值<=0不发)")
                 if ("2015" !in props) add("2015=absent(无相机形态:5017=${props["5017"] ?: "absent"},cameraCustomDefine=null)")
                 if ("2028" !in props) add("2028=absent(无活跃SoftAp真实配置)")
             }

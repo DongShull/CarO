@@ -1061,7 +1061,7 @@ class DmsdpSession(
                 config.traceHiCar(
                     "532 RX form=${event.form ?: "unknown"} stringified=${event.stringified} " +
                         "background=${event.background} authorized=${event.authorized} respCode=${event.respCode ?: "-"} " +
-                        "payload=${event.rawPreview} -> 按原厂SDK不回532应答",
+                        "payload=${event.rawPreview} -> 单向通知，不回532应答",
                 )
                 out.event(event)
             }
@@ -1150,7 +1150,7 @@ class DmsdpSession(
                 val rawFull = record.data.decodeToString()
                 // 545 是单向重置通知，无需回包。
                 val disposition = if (plugged) {
-                    "收到545重置SDK数据，通知清理528列表与图标缓存并刷新（原厂无回包）"
+                    "收到545重置SDK数据，通知清理528列表与图标缓存并刷新（单向通知，无回包）"
                 } else {
                     "插头已拔出(阻断545缓存清理)"
                 }
@@ -1427,13 +1427,13 @@ class DmsdpSession(
                         "non-json"
                     }
                     config.traceHiCar(
-                        "561 RX 探针 module=${record.module} type=561 len=${record.data.size} keys=[$keys] payload=$rawFull -> 官方未公开定义/SDK未查到，仅探针记录不编造回包",
+                        "561 RX 探针 module=${record.module} type=561 len=${record.data.size} keys=[$keys] payload=$rawFull -> 字段与响应格式待确认，仅记录诊断，不回包",
                     )
                     out.event(
                         DmsdpEvent.ControlDataHandled(
                             TYPE_QUERY_REMAINING_561,
                             "QUERY_REMAINING_561",
-                            "官方未公开定义/SDK未查到，仅探针记录不编造回包(len=${record.data.size}B,keys=$keys)",
+                            "字段与响应格式待确认，仅记录诊断，不回包(len=${record.data.size}B,keys=$keys)",
                             rawFull,
                         ),
                     )

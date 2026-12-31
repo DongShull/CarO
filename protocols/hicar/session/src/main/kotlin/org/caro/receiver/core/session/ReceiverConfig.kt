@@ -282,7 +282,7 @@ class ReceiverConfig(
             val emptyKeys = target.entries.filter { (k, v) -> k.isBlank() || v.isEmpty() }.map { it.key }
             if (emptyKeys.isNotEmpty()) {
                 for (key in emptyKeys) target.remove(key)
-                trace("carDetail 拦截并移除空值键=$emptyKeys（对齐原厂 CarInfo.setCarDetail 禁发空串规则）")
+                trace("carDetail 拦截并移除空值键=$emptyKeys（不发送空字符串）")
             }
         }
 
@@ -300,7 +300,7 @@ class ReceiverConfig(
                 desktop == null -> "无桌面会话不发"
                 desktopKeyVal != null -> "多桌面协商"
                 desktop.mode == DesktopMode.CLASSIC -> "经典档不发"
-                desktop.mode == DesktopMode.FUSION && desktop.fusionActive -> "单桌面融合按原厂规范不发"
+                desktop.mode == DesktopMode.FUSION && desktop.fusionActive -> "单桌面融合模式省略该字段"
                 else -> "协商未声明不发"
             }
             trace(

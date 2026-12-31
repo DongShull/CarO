@@ -74,8 +74,8 @@ internal class FusionManagementChannel(
                     networkReplied = true
                     val reply = buildNetworkInfoReply()
                     config.traceHiCar(
-                        "融合 type=17 TX cmdId=2 网络信息(语义已核实: carIp=车机本端IP=${config.localIp} 对齐SDK getRemoteIp, " +
-                            "phoneIp=手机对端IP=${config.phoneIp} 对齐SDK getLocalIp) payload=$reply",
+                        "融合 type=17 TX cmdId=2 网络信息(地址映射: carIp=车机本端IP=${config.localIp}, " +
+                            "phoneIp=手机对端IP=${config.phoneIp}) payload=$reply",
                     )
                     sendManagement(reply.encodeToByteArray())
                 } else {

@@ -98,7 +98,7 @@ class DesktopSession(
             info.remove("DESKTOP_INFO_KEY")
             // 三档均发送 ENABLE_INTEGRATION="true"。
             info["ENABLE_INTEGRATION"] = "true"
-            val desktopKeySource = if (supported) "单桌面模式(fusionOnly=true)按原厂规范不发" else "单桌面模式手机不支持不发"
+            val desktopKeySource = if (supported) "单桌面模式(fusionOnly=true)省略该字段" else "单桌面模式手机不支持不发"
             trace(
                 "桌面 translated mode=${mode.key} phoneList=$list 单桌面=true currentDesktop=${pending ?: "无"} " +
                     "enableIntegration=$supported DESKTOP_INFO_KEY=缺席 来源=$desktopKeySource ENABLE_INTEGRATION=true",

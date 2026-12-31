@@ -888,7 +888,7 @@ private fun HiCarSpecExpandedDetail(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf(
-                        AppSettings.META_514_MASK_MEDIA_ONLY to "1 · 仅媒体（原厂）",
+                        AppSettings.META_514_MASK_MEDIA_ONLY to "1 · 仅媒体",
                         AppSettings.META_514_MASK_ALL to "63 · 全部元数据",
                     ).forEach { (value, label) ->
                         val selected = mask == value
@@ -1252,13 +1252,13 @@ private fun shortDescriptionFor(type: Int): String? = when (type) {
     532 -> "融合桌面投屏前后台切换"
     533 -> "视频等娱乐应用前后台通知"
     535 -> "解码拥塞时动态调帧协商"
-    536 -> "壁纸同步（实测经典/融合均无下发）"
+    536 -> "壁纸同步（经典/融合均未收到消息）"
     537 -> "HarmonyOS 4+ 前台应用切换"
     542 -> "手机目的地经纬度/地址导航接力"
     545 -> "重置 528 列表与图标缓存并刷新"
     546 -> "镜像窗口尺寸、独立投屏与隐私遮挡"
     555 -> "媒体控制并行通道（默认拔出）"
     556 -> "播放状态与播控能力查询（默认拔出）"
-    561 -> "queryRemaining（官方/SDK 未查到，仅探针不编造回包）"
+    561 -> "queryRemaining（响应格式待确认，仅记录诊断，不回包）"
     else -> null
 }
