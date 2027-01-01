@@ -204,7 +204,10 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
         return when (code) {
             AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> AudioFocusPolicy.Result.GRANTED
             AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> AudioFocusPolicy.Result.DELAYED
-            else -> AudioFocusPolicy.Result.FAILED
+            else -> {
+                listener.onLog("系统拒绝焦点申请，返回码=$code，${policy.stateSummary(usage)}")
+                AudioFocusPolicy.Result.FAILED
+            }
         }
     }
 

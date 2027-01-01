@@ -13,6 +13,24 @@ import kotlin.test.assertTrue
 
 /** 音频焦点状态机：申请与放弃的时机、失去焦点时压低或静音、告诉手机什么、自己的导航不算「被抢」。 */
 class AudioFocusPolicyTest {
+    @Test fun deniedCallRetriesTwiceAndIdleReassertsAllThreeVolumes() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.callStateChanged(AudioFocusPolicy.CallPhase.ACTIVE, 0)
+        policy.requestResult(call, Result.FAILED, 0)
+        assertEquals(1000L, policy.nextDeadlineMillis)
+        assertEquals(listOf(Command.Request(call, Gain.TRANSIENT)), policy.onTick(1000))
+        policy.requestResult(call, Result.FAILED, 1000)
+        assertEquals(listOf(Command.Request(call, Gain.TRANSIENT)), policy.onTick(3000))
+        policy.requestResult(call, Result.FAILED, 3000)
+        assertNull(policy.nextDeadlineMillis)
+        repeat(2) {
+            val commands = policy.callStateChanged(AudioFocusPolicy.CallPhase.IDLE, 4000)
+            for (usage in listOf(media, call, AudioUsage.RINGTONE)) {
+                assertTrue(Command.Volume(usage, Level.NORMAL) in commands)
+            }
+        }
+    }
+
 
     private val media = AudioUsage.MEDIA
     private val nav = AudioUsage.NAVIGATION
@@ -351,7 +369,7 @@ class AudioFocusPolicyTest {
         assertEquals(emptyList(), policy.callStateChanged(AudioFocusPolicy.CallPhase.ACTIVE, 5_000))
         assertEquals(emptyList(), policy.onTick(60_000), "通话中一直拿着")
         assertEquals(
-            listOf(Command.Volume(media, Level.NORMAL), Command.Abandon(call)),
+            listOf(Command.Volume(media, Level.NORMAL), Command.Volume(call, Level.NORMAL), Command.Volume(AudioUsage.RINGTONE, Level.NORMAL), Command.Abandon(call)),
             policy.callStateChanged(AudioFocusPolicy.CallPhase.IDLE, 90_000),
         )
         assertEquals(emptyList(), policy.focusChanged(media, Change.GAIN, 90_001), "没告诉过手机暂停")
@@ -423,7 +441,7 @@ class AudioFocusPolicyTest {
         policy.granted(policy.callStateChanged(AudioFocusPolicy.CallPhase.ACTIVE, 0), 0)
         assertEquals(emptyList(), policy.soundStarted(call, 100), "已经拿着，不再申请")
         assertEquals(
-            listOf<Command>(Command.Volume(media, Level.NORMAL), Command.Abandon(call)),
+            listOf<Command>(Command.Volume(media, Level.NORMAL), Command.Volume(call, Level.NORMAL), Command.Volume(AudioUsage.RINGTONE, Level.NORMAL), Command.Abandon(call)),
             policy.callStateChanged(AudioFocusPolicy.CallPhase.IDLE, 10_000),
             "媒体恢复并立即释放通话焦点",
         )
@@ -608,7 +626,7 @@ class AudioFocusPolicyTest {
     fun normalCallStateZeroStillHangsUpWithoutWatchdog() {
         val policy = stuckActiveCallPolicy()
         assertEquals(
-            listOf(Command.Volume(media, Level.NORMAL), Command.Abandon(call)),
+            listOf(Command.Volume(media, Level.NORMAL), Command.Volume(call, Level.NORMAL), Command.Volume(AudioUsage.RINGTONE, Level.NORMAL), Command.Abandon(call)),
             policy.callStateChanged(AudioFocusPolicy.CallPhase.IDLE, 5_000),
         )
         assertTrue(policy.stateSummary(media).contains("call=IDLE"))

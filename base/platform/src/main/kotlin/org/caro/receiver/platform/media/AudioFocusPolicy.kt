@@ -186,6 +186,8 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     private var phoneToldLoss = false
 
     private var callPhase = CallPhase.IDLE
+    private var callRetryAt: Long? = null
+    private var callRetries = 0
 
     /** 语音助手在用：到这个时间还没报空闲就当空闲；null 表示空闲。 */
     private var assistantUntil: Long? = null
@@ -298,6 +300,9 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
                 expectSelfChanges(slot, slot.gain, -1, nowMillis)
             }
             Result.FAILED -> {
+                if (usage == AudioUsage.CALL && callPhase == CallPhase.ACTIVE && callRetries < 2) {
+                    callRetryAt = nowMillis + 1000L * (++callRetries)
+                }
                 slot.state = State.LOST
                 setLevel(slot, if (slot.pinned && callPhase == CallPhase.ACTIVE) Level.NORMAL else Level.MUTED, out)
                 if (usage == AudioUsage.MEDIA) tellPhone(PhoneChange.LOST_TRANSIENT, out)
@@ -337,7 +342,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             }
             Change.LOSS_TRANSIENT -> {
                 slot.state = State.LOST_TRANSIENT
-                setLevel(slot, if (slot.pinned && callPhase == CallPhase.ACTIVE) Level.NORMAL else Level.MUTED, out)
+                setLevel(slot, if (usage == AudioUsage.CALL) Level.NORMAL else Level.MUTED, out)
                 if (media) tellPhone(PhoneChange.LOST_TRANSIENT, out)
             }
             Change.LOSS_TRANSIENT_CAN_DUCK -> {
@@ -357,12 +362,20 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         val out = ArrayList<Command>(3)
         if (phase != callPhase || phase == CallPhase.IDLE) {
             callPhase = phase
+            callRetryAt = null
+            callRetries = 0
             val call = slot(AudioUsage.CALL)
             if (phase == CallPhase.IDLE) {
                 call.pinned = false
                 call.phoneWants = false
                 call.phoneAbandonedAt = null
-                applyAll(out)
+                // 挂断时重新下发三路音量，覆盖播放器与焦点缓存不一致的情况。
+                for (usage in listOf(AudioUsage.MEDIA, AudioUsage.CALL, AudioUsage.RINGTONE)) {
+                    val track = slot(usage)
+                    track.focusLevel = Level.NORMAL
+                    track.applied = Level.NORMAL
+                    out += Command.Volume(usage, Level.NORMAL)
+                }
                 if (call.state.active) out += Command.Abandon(call.usage)
                 call.state = State.IDLE
                 call.gain = null
@@ -451,7 +464,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
 
     /** 下一次需要 [onTick] 的时间；没有等着的为 null。 */
     val nextDeadlineMillis: Long?
-        get() = (slots.values.mapNotNull { releaseAt(it) } + listOfNotNull(assistantUntil)).minOrNull()
+        get() = (slots.values.mapNotNull { releaseAt(it) } + listOfNotNull(assistantUntil, callRetryAt)).minOrNull()
 
     /**
      * 一次数据会话被手机拆掉：除了通话中钉住的通话焦点，其余放掉、音量恢复，不告诉手机。之后又回到「手机还没发过焦点消息」：
@@ -465,6 +478,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     private fun release(keepCall: Boolean): List<Command> {
         val out = ArrayList<Command>()
         if (!keepCall) {
+            callRetryAt = null
             callPhase = CallPhase.IDLE
             assistantUntil = null
             assistantSeparate = false
@@ -504,6 +518,15 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
 
     /** 到点就放掉；语音助手过期就当空闲。 */
     private fun update(nowMillis: Long, out: MutableList<Command>) {
+        callRetryAt?.let { at ->
+            val call = slot(AudioUsage.CALL)
+            if (callPhase != CallPhase.ACTIVE || call.state != State.LOST) {
+                callRetryAt = null
+            } else if (nowMillis >= at) {
+                callRetryAt = null
+                request(call, Gain.TRANSIENT, nowMillis, out)
+            }
+        }
         assistantUntil?.let { until ->
             if (nowMillis >= until) {
                 assistantUntil = null
