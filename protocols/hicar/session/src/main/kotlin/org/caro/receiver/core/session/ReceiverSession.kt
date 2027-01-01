@@ -163,7 +163,8 @@ class ReceiverSession internal constructor(
     private var hisightPort = 0
     private var hisightEnded = false
     private var playAccepted = false
-    private var lastVideoDataAtMillis = 0L
+    private var lastVideoFrameAtMillis = 0L
+    private var repeatedSetups = 0
     private var projectionVisible = true
     private var lastHiSightRecoveryAtMillis = 0L
     private var consecutiveRecoveryCount = 0
@@ -215,9 +216,9 @@ class ReceiverSession internal constructor(
             var due = nearby?.takeIf { control?.state == State.OPEN }?.nextTickAtMillis
             due = minDeadline(due, dmsdp?.nextTickAtMillis)
             if (watchVideo()) {
-                val timeout = lastVideoDataAtMillis + VIDEO_TIMEOUT_MS
-                val recovery = maxOf(lastVideoDataAtMillis + VIDEO_STALL_THRESHOLD_MS, lastHiSightRecoveryAtMillis + VIDEO_RECOVERY_COOLDOWN_MS)
-                due = minDeadline(due, if (consecutiveRecoveryCount < MAX_SILENT_RECOVERIES) minOf(timeout, recovery) else timeout)
+                val timeout = lastVideoFrameAtMillis + VIDEO_TIMEOUT_MS
+                val recovery = maxOf(lastVideoFrameAtMillis + VIDEO_STALL_THRESHOLD_MS, lastHiSightRecoveryAtMillis + VIDEO_RECOVERY_COOLDOWN_MS)
+                due = minDeadline(due, if (hisightControl?.state == State.OPEN && consecutiveRecoveryCount < MAX_SILENT_RECOVERIES) minOf(timeout, recovery) else timeout)
             }
             return due
         }
@@ -481,7 +482,7 @@ class ReceiverSession internal constructor(
         val d = dmsdp
         if (!ended && d != null) handleDmsdp(call(SessionLayer.DMSDP) { d.onTick(nowMillis) }, out)
         if (!ended && watchVideo()) {
-            val silence = nowMillis - lastVideoDataAtMillis
+            val silence = nowMillis - lastVideoFrameAtMillis
             if (silence >= VIDEO_TIMEOUT_MS) {
                 finish(EndReason.NetworkError(SessionChannel.VIDEO, "投屏画面连续 15 秒未收到视频，请重新连接"), out)
             } else if (silence >= VIDEO_STALL_THRESHOLD_MS) {
@@ -490,15 +491,15 @@ class ReceiverSession internal constructor(
         }
     }
 
-    private fun watchVideo() = projectionVisible && !mirrorSecure && playAccepted && framesDelivered > 0L &&
-        !hisightEnded && hisight != null && hisightControl?.state == State.OPEN
+    private fun watchVideo() = projectionVisible && !mirrorSecure && playAccepted && hisightActive()
 
     /** 界面切换由协议线程串行处理，隐藏的时间不计入断流。 */
     fun setProjectionVisible(visible: Boolean, nowMillis: Long): List<SessionOutput> {
         if (ended || projectionVisible == visible) return emptyList()
         projectionVisible = visible
+        repeatedSetups = 0
         if (!watchVideo()) return emptyList()
-        lastVideoDataAtMillis = nowMillis
+        lastVideoFrameAtMillis = nowMillis
         consecutiveRecoveryCount = 0
         lastHiSightRecoveryAtMillis = nowMillis - VIDEO_RECOVERY_COOLDOWN_MS
         return requestVideoRecovery(nowMillis)
@@ -924,7 +925,8 @@ class ReceiverSession internal constructor(
         val wasSecure = mirrorSecure
         handleDmsdp(call(SessionLayer.DMSDP) { layer.feed(channel, data, offset, length, now) }, out)
         if (wasSecure && !mirrorSecure && !ended && watchVideo()) {
-            lastVideoDataAtMillis = now
+            lastVideoFrameAtMillis = now
+            repeatedSetups = 0
             consecutiveRecoveryCount = 0
         }
     }
@@ -1215,7 +1217,7 @@ class ReceiverSession internal constructor(
                 HiSightOutput.PlayAccepted -> {
                     if (playAccepted) continue
                     playAccepted = true
-                    lastVideoDataAtMillis = nowMillis
+                    lastVideoFrameAtMillis = nowMillis
                     lastHiSightRecoveryAtMillis = nowMillis
                     consecutiveRecoveryCount = 0
                     out.add(SessionEvent.PlayAccepted)
@@ -1233,7 +1235,15 @@ class ReceiverSession internal constructor(
                     close(video, out)
                     close(remote, out)
                 }
-                is HiSightOutput.Note -> diag(SessionLayer.HISIGHT, o.text, out)
+                is HiSightOutput.Note -> {
+                    diag(SessionLayer.HISIGHT, o.text, out)
+                    if (o.repeatedSetup && watchVideo() && ++repeatedSetups >= 3 &&
+                        nowMillis - lastVideoFrameAtMillis >= 10_000L
+                    ) {
+                        finish(EndReason.NetworkError(SessionChannel.VIDEO, "重复协商后仍未收到画面，请重新连接"), out)
+                        return
+                    }
+                }
                 is HiSightOutput.Ended -> {
                     hisightEnded = true
                     finish(EndReason.ProjectionEnded(o.reason), out)
@@ -1243,13 +1253,14 @@ class ReceiverSession internal constructor(
     }
 
     private fun feedVideo(data: ByteArray, offset: Int, length: Int, nowMillis: Long, out: Out) {
-        if (length > 0) {
-            lastVideoDataAtMillis = nowMillis
-            consecutiveRecoveryCount = 0
-        }
         val hs = checkNotNull(hisight)
         val before = framesDelivered
         call(SessionLayer.HISIGHT) { hs.feedVideo(data, offset, length) }
+        if (framesDelivered > before) {
+            lastVideoFrameAtMillis = nowMillis
+            consecutiveRecoveryCount = 0
+            repeatedSetups = 0
+        }
         if (mirrorSecure && length > 0) suppressPartialFrame = hs.hasPartialVideoFrame
         for (gap in videoGaps) {
             diag(SessionLayer.HISIGHT, "视频断档：$gap（手机发送端拥塞时会整批丢掉普通帧），从下一帧接上，解码等关键帧", out)
@@ -1528,7 +1539,7 @@ class ReceiverSession internal constructor(
         const val AUDIO_PORT_MAX = 59_998
         const val AUDIO_PORT_ATTEMPTS = 8
 
-        /** 可见且已有画面后连续无数据的上限。 */
+        /** 可见且开始播放后连续无完整帧的上限。 */
         const val VIDEO_TIMEOUT_MS = 15_000L
 
         /** 视频连续无数据达到该时长（毫秒）时触发一次关键帧与续流保活请求。 */
@@ -1537,7 +1548,7 @@ class ReceiverSession internal constructor(
         /** 两次关键帧/续流恢复请求的最小间隔（毫秒）。 */
         const val VIDEO_RECOVERY_COOLDOWN_MS = 3_500L
 
-        /** 单次静默期最多自动重试次数（避免静态画面无限重试；收到任意视频包立即归零）。 */
+        /** 单次静默期最多自动重试次数（避免静态画面无限重试；收到完整视频帧立即归零）。 */
         const val MAX_SILENT_RECOVERIES = 3
 
         /** 融合 cmdId=5 客户端随机绑定的车机源端口区间为 30000..59999。 */

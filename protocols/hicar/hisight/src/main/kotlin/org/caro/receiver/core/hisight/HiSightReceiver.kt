@@ -513,7 +513,7 @@ class HiSightReceiver(
                 pending[cseq] = SETUP
                 return
             }
-            out += HiSightOutput.Note("手机重复触发 SETUP，确认收到并沿用本次协商")
+            out += HiSightOutput.Note("手机重复触发 SETUP，确认收到并沿用本次协商", repeatedSetup = true)
             out += sendControl(RtspTemplates.ok(message.cseq, date(wallClockMillis)))
             return
         }

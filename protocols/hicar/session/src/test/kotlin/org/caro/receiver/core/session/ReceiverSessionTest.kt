@@ -30,6 +30,23 @@ import kotlin.test.assertTrue
 
 /** 用假的层驱动编排器：验证层间交接的顺序（与参考实现一致）和各种异常路径。 */
 class ReceiverSessionTest {
+    @Test fun missingFirstFrameTimesOutEvenAfterPlayAccepted() {
+        val d = Driver()
+        d.toPlaying()
+        d.tick(5000)
+        assertEquals(1, d.layers.hisight.recoveries)
+        assertTrue(d.tick(16000).endReason().contains("15 秒"))
+    }
+
+    @Test fun repeatedSetupDuringVisibleStallEndsSession() {
+        val d = Driver()
+        d.toPlaying()
+        d.layers.hisight.onFeedControl = { listOf(HiSightOutput.Note("SETUP", repeatedSetup = true)) }
+        d.now = 11000
+        repeat(2) { d.data(SessionChannel.HISIGHT_CONTROL, "setup") }
+        assertTrue(d.data(SessionChannel.HISIGHT_CONTROL, "setup").endReason().contains("重复协商"))
+    }
+
 
     /** 记下动作里出现的 id 与通道，把输出描述成便于比较的短文本。 */
     private class Driver(
