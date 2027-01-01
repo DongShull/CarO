@@ -93,3 +93,13 @@ object DirectGroupRules {
 
     private const val ALPHABET = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 }
+
+internal class GroupCleanupRetry {
+    private var used = false
+
+    fun claim(internalError: Boolean): Boolean {
+        if (!internalError || used) return false
+        used = true
+        return true
+    }
+}

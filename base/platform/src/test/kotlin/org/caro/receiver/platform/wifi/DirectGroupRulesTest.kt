@@ -6,6 +6,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class DirectGroupRulesTest {
+    @Test fun internalErrorGetsOnlyOneCleanupRetryAcrossFrequencies() {
+        val retry = GroupCleanupRetry()
+        assertTrue(!retry.claim(false))
+        assertTrue(retry.claim(true))
+        repeat(5) { assertTrue(!retry.claim(true)) }
+    }
+
 
     @Test
     fun preferLessOccupiedChannelUnlessStationNeedsAlignment() {

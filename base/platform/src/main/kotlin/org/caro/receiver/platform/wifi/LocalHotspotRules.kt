@@ -246,7 +246,11 @@ class HotspotRequestMachine(
             lastReleasedAt = now
             val current = owner
             owner = null
-            if (current != null) listOf(HotspotEffect.Lost(current)) else emptyList()
+            buildList {
+                add(HotspotEffect.Release)
+                if (current != null) add(HotspotEffect.Lost(current))
+                if (held) addAll(hold(now))
+            }
         }
         Phase.REQUESTED -> giveUp(now)
         else -> emptyList()

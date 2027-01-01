@@ -15,6 +15,15 @@ import kotlin.test.assertTrue
 
 /** 本地热点的纯逻辑：申请的间隔与状态机、认热点网卡、频率推测、BSSID 与加密方式。测试数据都是合成值。 */
 class LocalHotspotRulesTest {
+    @Test fun reclaimedStandbyReleasesBeforeRebuildingInSameProcess() {
+        val machine = HotspotRequestMachine()
+        machine.hold(0)
+        machine.onStarted(100)
+        assertEquals(listOf(Release, WakeAt(200 + gap)), machine.onStopped(200))
+        assertTrue(machine.onStopped(201).isEmpty())
+        assertEquals(listOf(Request, WakeAt(200 + gap + answer)), machine.onTick(200 + gap))
+    }
+
 
     private val gap = HotspotRequestMachine.MIN_GAP_MILLIS
     private val answer = HotspotRequestMachine.ANSWER_TIMEOUT_MILLIS
@@ -104,7 +113,7 @@ class LocalHotspotRulesTest {
         val m = HotspotRequestMachine()
         m.start(1, 0)
         m.onStarted(600)
-        assertEquals(listOf<HotspotEffect>(Lost(1)), m.onStopped(30_000))
+        assertEquals(listOf<HotspotEffect>(Release, Lost(1)), m.onStopped(30_000))
         assertEquals(HotspotRequestMachine.Phase.IDLE, m.phase)
         assertNull(m.owner)
         // 之后主人再来关：不是主人了，什么都不做。

@@ -108,6 +108,7 @@ class WifiDirectGroupOwner(
     private var channel: WifiP2pManager.Channel? = null
     private var plan: List<Int?> = emptyList()
     private var index = 0
+    private val cleanupRetry = GroupCleanupRetry()
     private var requested: Int? = null
     private var name = ""
     private var pass = ""
@@ -392,6 +393,12 @@ class WifiDirectGroupOwner(
 
     private fun onCreateRejected(reason: Int) {
         if (stopped || stage != Stage.CREATING) return
+        if (cleanupRetry.claim(reason == WifiP2pManager.ERROR)) {
+            val retryIndex = index
+            log("直连建组返回内部错误，清理残留组后重试一次")
+            removeGroup { handler.postDelayed({ attempt(retryIndex) }, RETRY_GAP_MS) }
+            return
+        }
         log("按 ${label(requested)} 建组被系统拒绝（${reasonText(reason)}），换下一个")
         next()
     }

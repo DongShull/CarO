@@ -234,7 +234,7 @@ object HostHotspotPolicy {
             return HostHotspotDecision.Blocked(
                 reason = "无法多路确证系统热点无配置且已关闭（独立空证据 ${absentRoutes.size}/$MIN_ABSENT_ROUTES），不写入任何配置，请在系统设置中手动配置或填写热点",
                 state = HostHotspotState.UNKNOWN_OR_CONFLICT,
-                allowManualFallback = allUnreadable || (!active && radioStates.size <= 1),
+                allowManualFallback = allUnreadable || !active || absentRoutes.size == 1,
             )
         }
         return HostHotspotDecision.Blocked("系统未配置热点，普通应用无权写入，请在车机系统中手动配置并开启热点", HostHotspotState.CONFIRMED_ABSENT)

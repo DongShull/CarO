@@ -12,6 +12,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class HostHotspotPolicyTest {
+    @Test fun singleEmptyRouteWithActiveApAllowsSavedManualSettingsOnly() {
+        val decision = assertIs<HostHotspotDecision.Blocked>(
+            decide(emptyAbsent(3), HotspotReading(7, "状态", HotspotReadStatus.FOUND, active = true)),
+        )
+        val saved = CarHotspotSettings("ManualAP", "manual-pass", WifiBand.GHZ_5)
+        assertEquals(saved, HostHotspotPolicy.fallbackToManual(decision, saved))
+        assertNull(HostHotspotPolicy.fallbackToManual(decision, null))
+    }
+
     private val band = WifiBand.GHZ_2
     private val pass = "synthetic-key"
 

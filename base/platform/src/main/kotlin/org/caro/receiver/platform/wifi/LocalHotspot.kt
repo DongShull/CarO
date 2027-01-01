@@ -322,7 +322,7 @@ class LocalHotspotOwner private constructor(context: Context) {
                     }
                 }
                 is HotspotEffect.Failed -> runs[effect.owner]?.fail(failureText(effect.failure))
-                is HotspotEffect.Lost -> runs[effect.owner]?.lose("热点被系统收回了（例如车机 WiFi 被关、开了个人热点）")
+                is HotspotEffect.Lost -> runs[effect.owner]?.lose("热点被系统收回，请在系统设置关闭个人热点、打开 WiFi 后重试")
                 is HotspotEffect.Deferred ->
                     runs[effect.owner]?.log("刚关掉热点 ${MIN_GAP_TEXT}内，${effect.delayMillis} 毫秒后再申请（太快重新申请系统会卡住不回话）")
                 is HotspotEffect.WakeAt -> Unit
@@ -380,7 +380,7 @@ class LocalHotspotOwner private constructor(context: Context) {
             rejected("系统不让开热点（${e.message}）：安卓 8～12 要精确位置权限、系统定位开关要打开，安卓 13 起要「附近的 WiFi 设备」权限")
         } catch (e: IllegalStateException) {
             // 系统按进程记申请：上一次申请还没了结时再申请会被拒。
-            rejected("系统说本应用上一次开热点的申请还没了结（${e.message}），稍后再试")
+            rejected("上次热点申请尚未结束，请在系统设置关闭个人热点、打开 WiFi 后重试")
         } catch (e: RuntimeException) {
             rejected("开热点出错：${e.javaClass.simpleName}：${e.message}")
         } finally {
@@ -422,11 +422,9 @@ class LocalHotspotOwner private constructor(context: Context) {
         drive { machine.onStarted(now()) }
     }
 
-    /** 系统回话：热点被收回了。系统已经收回，手里的这个不用再关，但要留着（见 [retired]）。 */
+    /** 收回后先释放本次申请，再按待机状态决定是否重新申请。 */
     private fun onSystemStopped() {
         note("系统回话：热点被收回了")
-        reservation?.let { retire(it) }
-        reservation = null
         drive { machine.onStopped(now()) }
     }
 
@@ -525,7 +523,7 @@ class LocalHotspotOwner private constructor(context: Context) {
         WifiManager.LocalOnlyHotspotCallback.ERROR_GENERIC ->
             "系统内部错误（刚关掉热点又马上申请、或安卓 8～12 系统定位开关没开时常见）"
         WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE ->
-            "系统不让再开一个热点：车机设置里的个人热点可能正开着，或者本应用不在前台"
+            "系统拒绝热点申请，请在系统设置关闭个人热点、打开 WiFi，再回到前台重试"
         WifiManager.LocalOnlyHotspotCallback.ERROR_TETHERING_DISALLOWED -> "系统策略不允许开热点"
         else -> "原因 $reason"
     }
