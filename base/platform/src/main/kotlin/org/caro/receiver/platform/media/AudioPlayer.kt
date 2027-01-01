@@ -201,7 +201,7 @@ class AudioPlayer(
     private var catchUp = 1.0
     private var appliedPlaybackRate = 0
     private var lastCatchUpUpdateNanos = 0L
-    private var lastCatchUpLogNanos = 0L
+    private var lastCatchUpLogNanos: Long? = null
     /** 上次观测到的播放头位置及卡住起始时间（解决部分车机快放空时读头停在离尾部几毫秒不动导致导航焦点不放）。 */
     private var lastHead = -1L
     private var headStuckSinceNanos = 0L
@@ -373,7 +373,6 @@ class AudioPlayer(
         catchUp = 1.0
         appliedPlaybackRate = sampleRate
         lastCatchUpUpdateNanos = 0L
-        lastCatchUpLogNanos = 0L
         lastHead = -1L
         headStuckSinceNanos = 0L
         latency = null
@@ -637,7 +636,6 @@ class AudioPlayer(
         catchUp = 1.0
         appliedPlaybackRate = trackRate
         lastCatchUpUpdateNanos = 0L
-        lastCatchUpLogNanos = 0L
         lastHead = -1L
         headStuckSinceNanos = 0L
         queue.onStarved()
@@ -679,7 +677,7 @@ class AudioPlayer(
             t.playbackRate = rate
         } catch (_: IllegalStateException) {
         }
-        if ((wanted > 1.0) != wasCatchingUp) {
+        if (!wasCatchingUp && shouldLogCatchUp(wanted, now, lastCatchUpLogNanos)) {
             lastCatchUpLogNanos = now
             emit(Event.CatchUp(AudioTuning.millisFor(trackRate, frames - target), wanted))
         }
@@ -906,7 +904,6 @@ class AudioPlayer(
         private const val BURST_MAX_HOLD_MILLIS = 400L
         private const val LATENCY_REFRESH_NANOS = 250_000_000L
         private const val CATCH_UP_MIN_UPDATE_NANOS = 250_000_000L
-        private const val CATCH_UP_LOG_INTERVAL_NANOS = 3_000_000_000L
 
         /** 计算 16 位小端 PCM 峰值（0..32768），按步进采样兼顾精度与极低开销。 */
         internal fun pcm16LePeak(data: ByteArray, offset: Int, length: Int): Int {
@@ -953,3 +950,6 @@ class AudioPlayer(
 }
 
 internal fun AudioUsage.softOverflow() = this == AudioUsage.MEDIA || this == AudioUsage.CALL
+
+internal fun shouldLogCatchUp(rate: Double, now: Long, previous: Long?) =
+    rate >= 1.01 && (previous == null || now - previous >= 1_000_000_000L)

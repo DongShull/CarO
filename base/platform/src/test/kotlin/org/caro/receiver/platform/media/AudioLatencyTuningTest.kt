@@ -9,6 +9,13 @@ import kotlin.test.assertTrue
 
 /** 降延迟的纯逻辑：缓冲参数与声音延后的帧数换算、队列的稳态削峰、延迟拆分的推算。 */
 class AudioLatencyTuningTest {
+    @Test fun catchUpOscillationLogsOnlyAccelerationOncePerSecond() {
+        assertTrue(!shouldLogCatchUp(1.0, 0, null))
+        assertTrue(shouldLogCatchUp(1.02, 0, null))
+        repeat(14) { assertTrue(!shouldLogCatchUp(1.02, it * 70_000_000L, 0)) }
+        assertTrue(shouldLogCatchUp(1.02, 1_000_000_000, 0))
+    }
+
 
     // ---------------- 参数换算 ----------------
 
