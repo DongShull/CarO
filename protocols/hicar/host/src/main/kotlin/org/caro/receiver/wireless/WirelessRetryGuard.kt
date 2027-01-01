@@ -56,6 +56,8 @@ class WirelessRetryGuard(
     }
 
     /** 当前是否因某路重试耗尽需要停掉自动回连并在界面提示。 */
+    fun requiresManualPairing(): Boolean = authCounter.exhausted
+
     fun activeHold(): AutoHold? = when {
         authCounter.exhausted -> AutoHold.AUTH_RETRY_EXHAUSTED
         hotspotCounter.exhausted -> AutoHold.HOTSPOT_RETRY_EXHAUSTED

@@ -369,7 +369,6 @@ class WirelessController(
     private val triggers = ReconnectTriggers(RECONNECT_COOLDOWN_MS)
 
     /** 统一重试与熔断守卫：自动回连、认证失败、热点开启、蓝牙拨号四路计数/退避/上限/成功清零。 */
-    private var pinRecoveryStarted: Long? = null
     private val retryGuard = WirelessRetryGuard(log = { Log.i(TAG, it) })
 
     /** 有线在等插线时来了要拨的手机：先请有线停下，等它停好再拨（[onWiredChanged]）。 */
@@ -445,13 +444,13 @@ class WirelessController(
      */
     fun start() = post {
         if (attempt != null) return@post
-        pinRecoveryStarted = null
+        val scanOnly = retryGuard.requiresManualPairing()
         Log.i(TAG, "点击无线开始，等待蓝牙")
         retryGuard.onManualStart()
         cancelAutoRetry()
         cancelPendingSurfaceDial()
         cancelPendingBluetoothDial()
-        begin(Kind.MANUAL, dial = manualDialTarget())
+        begin(Kind.MANUAL, dial = if (scanOnly) null else manualDialTarget())
     }
 
     /**
@@ -2158,10 +2157,6 @@ class WirelessController(
             is SessionEvent.AuthStarted -> current.stageTracer.mark("auth_started", detail = "mode=${event.mode}")
             is SessionEvent.Authenticated -> {
                 current.stageTracer.mark(ConnectStageTracer.STAGE_AUTH_DONE, detail = "mode=${event.mode}")
-                pinRecoveryStarted?.let {
-                    Log.i(TAG, "PIN 重连认证成功 mode=${event.mode} 等待=${SystemClock.elapsedRealtime() - it}ms")
-                    pinRecoveryStarted = null
-                }
                 retryGuard.onAuthenticated()
                 if (event.mode == org.caro.receiver.core.auth.AuthMode.TRUSTED_RECONNECT) {
                     current.phoneAddress?.let { wirelessPrefs.rememberPhone(it, current.sessionTrust.sessionPeer) }
@@ -3688,12 +3683,8 @@ class WirelessController(
             releaseForeground()
             return
         }
-        // 点「开始」时车机拨通了手机、手机却没跟着连（没确认、要输码……）：再亮一次二维码等扫码，这次不拨，不会来回重复。
         val reason = (current.causes.result() as? WirelessEndCause.Session)?.reason
-        val recovery = pinRecoveryStarted
-        pinRecoveryStarted = null
-        if (recovery != null) Log.i(TAG, "PIN 等待结束，耗时=${SystemClock.elapsedRealtime() - recovery}ms，结果=$reason")
-        if (recovery == null && reason is WirelessEndReason.ReconnectFailed && reason.needsPairing &&
+        if (reason is WirelessEndReason.ReconnectFailed && reason.needsPairing &&
             current.stopReason == null && !current.projected && !wirelessPrefs.wiredOnly &&
             !wiredActive() && !otherProtocolActive()
         ) {
@@ -3708,13 +3699,12 @@ class WirelessController(
                     }
                 }
                 android.widget.Toast.makeText(app, "请在手机删除旧车机记录，再输入连接码配对", android.widget.Toast.LENGTH_LONG).show()
+            } else {
+                android.widget.Toast.makeText(app, "请点「开始连接」，在手机 HiCar 扫码或输入连接码配对", android.widget.Toast.LENGTH_LONG).show()
             }
-            pinRecoveryStarted = SystemClock.elapsedRealtime()
-            Log.i(TAG, "${reason.detail}，结束旧链路 → 重新广播二维码/连接码，等待 has_pin=true")
-            retryGuard.onManualStart()
-            begin(Kind.MANUAL)
-            if (attempt != null) return
-            pinRecoveryStarted = null
+            cancelAutoRetry()
+            cancelPendingSurfaceDial()
+            cancelPendingBluetoothDial()
         }
         if (tryModeFallback(current, reason)) return
         val retryDecision = retryGuard.onAttemptEnded(
@@ -3724,7 +3714,7 @@ class WirelessController(
             automatic = current.kind != Kind.MANUAL,
             nowMillis = SystemClock.elapsedRealtime(),
         )
-        if (current.dial != null && current.stopReason == null && !current.projected && reason is WirelessEndReason.ReconnectFailed &&
+        if (!retryGuard.requiresManualPairing() && current.dial != null && current.stopReason == null && !current.projected && reason is WirelessEndReason.ReconnectFailed &&
             !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
         ) {
             Log.i(TAG, "车机拨通了手机但没连成（$reason），改为只等扫码")

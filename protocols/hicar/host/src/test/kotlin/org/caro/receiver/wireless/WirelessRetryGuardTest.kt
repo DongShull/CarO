@@ -11,6 +11,17 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WirelessRetryGuardTest {
+    @Test fun missingRecordBlocksRebroadcastUntilManualScan() {
+        val guard = WirelessRetryGuard(log = {})
+        val reason = WirelessEndReason.ReconnectFailed("免码回连缺少配对记录", needsPairing = true)
+        val decision = guard.onAttemptEnded(reason, false, false, false, 0)
+        assertNull(guard.retryDelay(decision, 200))
+        guard.onBluetoothDisconnected()
+        assertTrue(guard.requiresManualPairing())
+        guard.onManualStart()
+        assertTrue(!guard.requiresManualPairing())
+    }
+
 
     @Test
     fun authFailuresHitLimitStopAutoReconnectAndRequireManualRescan() {
