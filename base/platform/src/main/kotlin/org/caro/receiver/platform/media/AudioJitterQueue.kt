@@ -99,6 +99,7 @@ class AudioJitterQueue(
     private var lastOfferAt: Long = 0L
 
     /** 突发溢出收敛门控：记录本轮突发首次/最近一次硬上限溢出的时刻。 */
+    private var previousOverflowAt: Long? = null
     private var burstFirstOverflowAt: Long? = null
     private var burstLastOverflowAt: Long? = null
 
@@ -266,8 +267,13 @@ class AudioJitterQueue(
             }
             dropped += droppedNow
             if (burstSettleMillis > 0 && droppedNow > 0) {
-                if (burstFirstOverflowAt == null) burstFirstOverflowAt = now
-                burstLastOverflowAt = now
+                // 持续补包期间只在开头短暂停顿一次，避免反复停止消费加重积压。
+                val previous = previousOverflowAt
+                previousOverflowAt = now
+                if (!softOverflowDrop || previous == null || now - previous >= TimeUnit.SECONDS.toNanos(1)) {
+                    if (burstFirstOverflowAt == null) burstFirstOverflowAt = now
+                    burstLastOverflowAt = now
+                }
             }
         }
         if (!releasing && buffered >= startFrames) {

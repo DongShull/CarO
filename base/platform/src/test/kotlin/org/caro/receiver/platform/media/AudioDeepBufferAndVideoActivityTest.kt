@@ -8,6 +8,30 @@ import kotlin.test.assertTrue
 
 /** 媒体深缓冲软化丢弃、运行时阈值平滑切换与视频活跃度滞回判定单测。 */
 class AudioDeepBufferAndVideoActivityTest {
+    @Test fun mediaFloodKeepsDrainingAndBoundsDropReports() {
+        var now = 0L
+        val q = AudioJitterQueue(10, 20, 100, burstSettleMillis = 60,
+            steadyTrimEnabled = false, softOverflowDrop = AudioUsage.MEDIA.softOverflow()) { now }
+        val gate = DropReportGate()
+        repeat(10) { q.offer(ByteArray(10), 10) }
+        var reports = 0
+        repeat(15) {
+            q.offer(ByteArray(10), 10)
+            if (gate.accept(q.droppedFrames, 100, now)) reports++
+            now += 50_000_000
+            if (it > 0) assertFalse(q.isBurstSettling)
+        }
+        assertEquals(2, reports)
+        assertEquals(10, q.take(0)?.frames)
+    }
+
+    @Test fun navigationOverflowKeepsAllButExcess() {
+        val q = AudioJitterQueue(10, 20, 100, softOverflowDrop = AudioUsage.NAVIGATION.softOverflow())
+        repeat(11) { q.offer(ByteArray(10), 10) }
+        assertEquals(10L, q.droppedFrames)
+        assertEquals(100L, q.bufferedFrames)
+    }
+
 
     @Test
     fun firstPacketAfterLoweringMediaCeilingDoesNotDiscardBacklog() {

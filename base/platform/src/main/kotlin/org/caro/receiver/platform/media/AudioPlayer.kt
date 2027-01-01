@@ -108,7 +108,7 @@ class AudioPlayer(
 
         /** 积压超限丢了数据；[totalFrames] 是累计丢掉的帧数。 */
         class Dropped(val totalFrames: Long, val totalMillis: Long, val largestMillis: Long) : Event() {
-            override fun toString() = "积压超限丢掉旧数据（累计 $totalFrames 帧，约 ${totalMillis}ms，单次最多 ${largestMillis}ms）"
+            override fun toString() = (if (totalMillis >= 1000) "累计丢音达到一秒，" else "") + "积压超限丢掉旧数据（累计 $totalFrames 帧，约 ${totalMillis}ms，单次最多 ${largestMillis}ms）"
         }
 
         /** 缓冲高出追赶目标，微速快放平滑追回（不丢块）；[excessMillis] 是超出毫秒数，[rate] 是当前倍率。 */
@@ -150,7 +150,7 @@ class AudioPlayer(
         burstSettleMillis = if (usage == AudioUsage.MEDIA) BURST_SETTLE_MILLIS else 0L,
         burstMaxHoldMillis = if (usage == AudioUsage.MEDIA) BURST_MAX_HOLD_MILLIS else 0L,
         // 正常高水位不再靠丢块削峰，改由 AudioTrack 微速快放平滑追赶，彻底消除跳秒/咔哒听感；
-        // 媒体和通话流启用超限惩罚软化，避免单次突发洪峰整段丢弃数十秒音频。
+        // 媒体、导航和通话流启用超限惩罚软化，避免单次突发洪峰整段丢弃数十秒音频。
         steadyTrimEnabled = false,
         softOverflowDrop = usage.softOverflow(),
     )
@@ -192,7 +192,7 @@ class AudioPlayer(
     /** 加增益的临时缓冲（只在播放线程上访问）；[gain] 为 1 时不用。 */
     private var gainBuffer = ByteArray(0)
     private val info = MediaCodec.BufferInfo()
-    private var reportedDropped = 0L
+    private val dropReport = DropReportGate()
     private var appliedVolume = 1f
     private val timestamp = AudioTimestamp()
     private var latencyAt = 0L
@@ -703,8 +703,7 @@ class AudioPlayer(
 
     private fun reportDrops() {
         val dropped = queue.droppedFrames
-        if (dropped == reportedDropped) return
-        reportedDropped = dropped
+        if (!dropReport.accept(dropped, format.sampleRate, System.nanoTime())) return
         emit(Event.Dropped(dropped, dropped * 1000 / format.sampleRate, queue.largestDropFrames * 1000 / format.sampleRate))
     }
 
@@ -949,7 +948,21 @@ class AudioPlayer(
     }
 }
 
-internal fun AudioUsage.softOverflow() = this == AudioUsage.MEDIA || this == AudioUsage.CALL
+internal fun AudioUsage.softOverflow() = this == AudioUsage.MEDIA || this == AudioUsage.CALL || this == AudioUsage.NAVIGATION
 
 internal fun shouldLogCatchUp(rate: Double, now: Long, previous: Long?) =
     rate >= 1.01 && (previous == null || now - previous >= 1_000_000_000L)
+
+internal class DropReportGate {
+    private var reported = 0L
+    private var lastAt = 0L
+
+    fun accept(frames: Long, sampleRate: Int, now: Long): Boolean {
+        if (frames == reported) return false
+        val crossed = reported < sampleRate && frames >= sampleRate
+        if (!crossed && reported > 0 && now - lastAt < 1_000_000_000L) return false
+        reported = frames
+        lastAt = now
+        return true
+    }
+}
