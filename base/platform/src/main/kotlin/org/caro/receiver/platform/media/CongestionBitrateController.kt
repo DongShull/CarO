@@ -65,7 +65,7 @@ class CongestionBitrateController(
         }
         val still = inputFps in 0f..3f && waitingForInput == 0
         jitterWindows = if (!still && nowMillis - start >= 500 && maxArrivalJitterMs >= JITTER_THRESHOLD_MS) jitterWindows + 1 else 0
-        val congested = (nowMillis - start >= 500 && waitingForInput >= 4) || jitterWindows >= JITTER_REQUIRED_WINDOWS
+        val congested = (jitterWindows >= 1 && waitingForInput >= 4) || jitterWindows >= JITTER_REQUIRED_WINDOWS
 
         if (congested) {
             healthySinceMs = -1L

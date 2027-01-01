@@ -361,6 +361,9 @@ class HiSightReceiver(
     private fun handleResponse(message: RtspMessage, out: MutableList<HiSightOutput>) {
         val advisory = advisoryPending.remove(message.cseq)
         if (advisory != null) {
+            if (advisory == BITRATE_HINT && message.firstLine == "RTSP/1.0 200 OK") {
+                out += HiSightOutput.Note("手机已确认 HiSight 码率请求，实际码率以接收统计为准")
+            }
             if (message.firstLine != "RTSP/1.0 200 OK") {
                 out += HiSightOutput.Note("手机对车机主动请求 $advisory 返回 ${visible(message.firstLine)}，忽略并继续投屏")
             }
