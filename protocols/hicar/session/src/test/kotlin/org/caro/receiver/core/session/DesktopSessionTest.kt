@@ -185,6 +185,27 @@ class DesktopSessionTest {
         assertTrue(traces.any { "oper1._launcher(outer=true,data=true)" in it && "custom_ability(outer=7" in it })
     }
 
+    @Test fun sharedDpiReachesClassicAndFusionOnWiredAndWirelessLinks() {
+        for (mode in listOf(DesktopMode.CLASSIC, DesktopMode.FUSION)) {
+            for (dpi in listOf(120, 310, 640)) {
+                val canvas = DisplaySettings(1280, 720, 30, dpi, dpi / 160.0)
+                val desktop = DesktopSession(mode, { null }, { _, _ -> }, fusionDpi = dpi)
+                val wired = Synthetic.config(display = canvas, desktop = desktop)
+                val wireless = WirelessReceiverConfig(
+                    Synthetic.IDENTITY, Synthetic.BLUETOOTH, canvas, wired.trustStore, desktop = desktop,
+                )
+                assertEquals(dpi.toString(), wireless.authDeviceInfo(phone)["DPI"])
+                for (receiver in listOf(wired, wireless.wifiPhaseConfig(Synthetic.LOCAL_IP))) {
+                    assertEquals(dpi.toString(), receiver.authDeviceInfo(phone)["DPI"])
+                    val display = checkNotNull(receiver.dmsdpConfig(Synthetic.PHONE_IP).display)
+                    assertEquals(dpi, display.dpi)
+                    assertEquals(dpi / 160.0, display.density)
+                    assertEquals(dpi, receiver.hisightConfig().dpi)
+                }
+            }
+        }
+    }
+
     @Test fun fusionDpiSnapshotMatchesBothTransportsAndLeavesOtherModesAlone() {
         val base = WirelessSynthetic.config()
         for (mode in DesktopMode.entries) {

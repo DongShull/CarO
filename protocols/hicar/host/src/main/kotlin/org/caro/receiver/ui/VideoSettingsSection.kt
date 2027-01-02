@@ -142,7 +142,8 @@ fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
             }
         }
         ClaritySettingsSection()
-        UiScaleSetting(settings)
+        if (desktopMode == DesktopMode.MIRROR) UiScaleSetting(settings)
+        else GroupRow { ProjectionDpiSlider(settings) }
         FullScreenSetting(settings)
         ExpandableAdvancedSection(
             title = stringResource(R.string.settings_picture_advanced_title),

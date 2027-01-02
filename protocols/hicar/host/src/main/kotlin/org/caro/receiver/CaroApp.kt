@@ -468,7 +468,7 @@ class CaroApp : Application() {
             TAG,
             "启动配置快照：屏幕=${metrics.widthPixels}x${metrics.heightPixels}@${metrics.densityDpi}dpi，" +
                 "默认协议=${appSettings.defaultProtocolId}，清晰度=${clarity.key}，帧率=${if (appSettings.fps == 0) "自动" else "${appSettings.fps}fps"}，" +
-                "缩放=${appSettings.uiScalePercent}%，全屏=${appSettings.fullScreen}，有线方式=$wiredMode，无线方式=$wirelessModeLabel，" +
+                "全屏=${appSettings.fullScreen}，有线方式=$wiredMode，无线方式=$wirelessModeLabel，" +
                 "声音=${audioPrefs.enabled}，麦克风=${audioPrefs.micEnabled}，自动回连=${wirelessPrefs.connectOnBluetooth}，" +
                 "蓝牙静默=${wirelessPrefs.bluetoothSilentMode}，仅有线=${wirelessPrefs.wiredOnly}，" +
                 "日志脱敏=${appSettings.redactLogs}，身份参数=${if (identityLoaded) "已加载" else "缺失"}",

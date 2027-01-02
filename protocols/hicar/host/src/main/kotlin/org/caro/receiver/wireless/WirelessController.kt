@@ -971,13 +971,12 @@ class WirelessController(
         }
         val fullScreen = settings.fullScreen
         val screenSpec = org.caro.receiver.connection.DisplayArea.screenFor(app, fullScreen)
+        val desktopMode = settings.desktopMode.takeUnless {
+            it == DesktopMode.MIRROR && (!org.caro.receiver.startup.BootStart.canDrawOverlays(app) ||
+                !org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(546))
+        } ?: DesktopMode.CLASSIC
         val display = try {
-            DisplayPlan.resolve(
-                screenSpec,
-                org.caro.receiver.connection.ResolutionChoice.Auto,
-                settings.fps,
-                settings.uiScalePercent,
-            )
+            DisplayPlan.forHiCar(screenSpec, settings.fps, desktopMode, { settings.uiScalePercent }, settings::fusionDpiForConnection)
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("屏幕参数不对：${e.message}"), AutoHold.START_FAILED)
         }
@@ -1000,7 +999,7 @@ class WirelessController(
             "wireless_plan",
             "无线档位与网络决策：网络=${when (selectedMode) { WirelessMode.CAR_HOTSPOT -> "车机自带热点(${carHotspotBand.label})"; WirelessMode.DIRECT -> "WiFi直连"; else -> "本地热点" }}，" +
                 "屏幕=${screenSpec.width}x${screenSpec.height}@${screenSpec.autoFps}fps/${screenSpec.densityDpi}dpi，" +
-                "画布=${display.width}x${display.height}@${display.fps}fps/dpi=${display.dpi}(缩放=${settings.uiScalePercent}%)，" +
+                "画布=${display.width}x${display.height}@${display.fps}fps/dpi=${display.dpi}，" +
                 "清晰度=${clarity.key}(码率=${VideoClarity.describe(clarity.bitrate)})，声音=${audio != null}，麦克风=${mic != null}(权限=$micGranted)",
         )
         val (brandIdentity, brandSource) = org.caro.receiver.settings.BrandProfileStore.resolveIdentity(app, identity)
@@ -1015,10 +1014,6 @@ class WirelessController(
         } else {
             "notsupport"
         }
-        val desktopMode = settings.desktopMode.takeUnless {
-            it == DesktopMode.MIRROR && (!org.caro.receiver.startup.BootStart.canDrawOverlays(app) ||
-                !org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(546))
-        } ?: DesktopMode.CLASSIC
         val enableIntegration = desktopMode == DesktopMode.FUSION && settings.fusionEnableIntegration
         val classicAppsListProbe = desktopMode == DesktopMode.CLASSIC && settings.classicAppsListProbe
         DiagnosticDecisionLog.decision(
@@ -1056,8 +1051,7 @@ class WirelessController(
                     } else null,
                     enableIntegration = enableIntegration,
                     fusionOnly = enableIntegration && settings.fusionOnly,
-                    fusionDpi = if (desktopMode == DesktopMode.FUSION) settings.fusionDpiForConnection()
-                        else DesktopSession.DEFAULT_FUSION_DPI,
+                    fusionDpi = display.dpi,
                 ),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 modemProbe = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.modemProbe,
@@ -1108,7 +1102,7 @@ class WirelessController(
             TAG,
             "第 ${current.id} 次无线连接（${when (kind) { Kind.AUTO -> "等已配对的手机回连"; Kind.RECONNECT -> "车机主动回连"; Kind.MANUAL -> "用户开始" }}）：" +
                 "蓝牙地址来源 ${bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
-                "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%），系统 ${Build.VERSION.SDK_INT}，$wifi，" +
+                "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}，系统 ${Build.VERSION.SDK_INT}，$wifi，" +
                 "已配对手机 ${trustStore.peerCount} 台，声音 ${audio ?: "关"}，手机加入的网络 ${when { useCarHotspot -> "车机自带热点（自动探测复用/默认配置，期望频段 ${carHotspotBand.label}${if (manualCarHotspot != null) "，已填手动回退" else ""}${if (carHotspotAutoOpen) "，自动打开" else ""}）"; directGroup -> "WiFi 直连组"; else -> "本地热点" }}，" +
                 "广播 ${beacon?.let { "开（重新发布 ${it.republishMillis / 1000} 秒，GATT ${if (it.gatt) "开" else "关"}${if (it.declareRandomAddress) "，声明随机地址" else ""}）" } ?: "不发"}" +
                 (dial?.let { "，同时车机拨手机（${(it.address ?: "(无)")}）" } ?: ""),

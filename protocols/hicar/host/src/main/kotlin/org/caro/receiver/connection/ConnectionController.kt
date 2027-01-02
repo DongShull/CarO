@@ -568,8 +568,12 @@ class ConnectionController(context: Context) {
         )
         val fullScreen = settings.fullScreen
         val screenSpec = DisplayArea.screenFor(app, fullScreen)
+        val desktopMode = settings.desktopMode.takeUnless {
+            it == DesktopMode.MIRROR && (!org.caro.receiver.startup.BootStart.canDrawOverlays(app) ||
+                !org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(546))
+        } ?: DesktopMode.CLASSIC
         val display = try {
-            DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
+            DisplayPlan.forHiCar(screenSpec, settings.fps, desktopMode, { settings.uiScalePercent }, settings::fusionDpiForConnection)
         } catch (e: IllegalArgumentException) {
             return block(Notice.StartFailed("屏幕参数不对：${e.message}"))
         }
@@ -579,7 +583,7 @@ class ConnectionController(context: Context) {
             "wired_plan",
             "有线档位与路由决策：模式=${WiredNetworkPreferences(app).mode}(userStack=${wiredRoute.userStack})，" +
                 "屏幕=${screenSpec.width}x${screenSpec.height}@${screenSpec.autoFps}fps/${screenSpec.densityDpi}dpi，" +
-                "画布=${display.width}x${display.height}@${display.fps}fps/dpi=${display.dpi}(缩放=${settings.uiScalePercent}%)，" +
+                "画布=${display.width}x${display.height}@${display.fps}fps/dpi=${display.dpi}，" +
                 "清晰度=${clarity.key}(码率=${VideoClarity.describe(clarity.bitrate)})",
         )
         val port = try {
@@ -594,10 +598,6 @@ class ConnectionController(context: Context) {
         val audio = AudioPreferences(app).toSettings()
         val micGranted = MicPermission.granted(app)
         val mic = AudioPreferences(app).micSettings(micGranted)
-        val desktopMode = settings.desktopMode.takeUnless {
-            it == DesktopMode.MIRROR && (!org.caro.receiver.startup.BootStart.canDrawOverlays(app) ||
-                !org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.isPlugged(546))
-        } ?: DesktopMode.CLASSIC
         val enableIntegration = desktopMode == DesktopMode.FUSION && settings.fusionEnableIntegration
         val classicAppsListProbe = desktopMode == DesktopMode.CLASSIC && settings.classicAppsListProbe
         DiagnosticDecisionLog.decision(
@@ -631,8 +631,7 @@ class ConnectionController(context: Context) {
                     } else null,
                     enableIntegration = enableIntegration,
                     fusionOnly = enableIntegration && settings.fusionOnly,
-                    fusionDpi = if (desktopMode == DesktopMode.FUSION) settings.fusionDpiForConnection()
-                        else DesktopSession.DEFAULT_FUSION_DPI,
+                    fusionDpi = display.dpi,
                 ),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 modemProbe = org.caro.receiver.protocolhost.ProtocolCapabilityRegistry.modemProbe,
@@ -672,7 +671,7 @@ class ConnectionController(context: Context) {
         Log.i(
             TAG,
             "第 ${current.id} 次连接：蓝牙地址来源 ${bluetooth.source}，deviceId=${config.deviceId}，" +
-                "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%）GOP ${display.gop}" +
+                "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}，GOP ${display.gop}" +
                 "（全屏${if (DisplayArea.activeFullScreen) "开" else "关，让出底部导航栏 ${DisplayArea.navigationBarHeight(app)} 像素"}），控制端口 $port，" +
                 "已配对手机 ${trustStore.peerCount} 台，USB 授权宽限 ${grace}ms",
         )

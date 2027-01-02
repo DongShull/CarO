@@ -10,6 +10,8 @@ import androidx.core.content.edit
 import org.caro.receiver.connection.BluetoothAddressPolicy
 import org.caro.receiver.connection.BluetoothSource
 import org.caro.receiver.connection.DisplayPlan
+import org.caro.receiver.connection.DisplayArea
+import org.caro.receiver.connection.ProjectionDpi
 import java.security.SecureRandom
 import org.caro.receiver.core.session.DesktopMode
 import org.caro.receiver.core.session.DesktopSession
@@ -77,18 +79,32 @@ class AppSettings(context: Context) {
             putString(KEY_FUSION_APP_ORDER, JsonArray(value.distinct().map { JsonPrimitive(it) }).toString())
         }
 
-    var fusionDpi: Int
-        get() = prefs.getInt(KEY_FUSION_DPI, DEFAULT_FUSION_DPI).coerceIn(120, 640)
-        set(value) {
-            val next = value.coerceIn(120, 640)
-            Log.i("CarO-HiCarCaps", "融合 DPI $fusionDpi → $next，断开重连生效")
-            prefs.edit { putInt(KEY_FUSION_DPI, next) }
+    // 多个连接入口共享同一偏好文件。只在首次读取时换算旧档位，保留原键供镜像使用。
+    fun fusionDpiForConnection(): Int = synchronized(prefs) {
+        val values = prefs.all
+        val saved = values[KEY_FUSION_DPI]
+        if (saved is Int && saved == ProjectionDpi.normalize(saved)) return saved
+        // 标准档可能从未写入。升级时沿用经典画面大小，新安装使用共享默认值。
+        val upgraded = saved !is Int && runCatching {
+            val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            info.lastUpdateTime > info.firstInstallTime
+        }.getOrDefault(false)
+        val dpi = ProjectionDpi.initial(saved, desktopMode, values[KEY_UI_SCALE], upgraded) {
+            DisplayArea.screenFor(appContext, fullScreen)
         }
-
-    fun fusionDpiForConnection(): Int {
-        val source = if (prefs.contains(KEY_FUSION_DPI)) "设置" else "默认"
-        return fusionDpi.also { Log.i("CarO-HiCarCaps", "融合连接 DPI=$it 来源=$source，carDetail/1011 共用") }
+        prefs.edit { putInt(KEY_FUSION_DPI, dpi) }
+        dpi
     }
+
+    private val projectionDpi by lazy { mutableIntStateOf(fusionDpiForConnection()) }
+    var fusionDpi: Int
+        get() = projectionDpi.intValue
+        set(value) {
+            val next = ProjectionDpi.normalize(value)
+            if (next == fusionDpi) return
+            synchronized(prefs) { prefs.edit { putInt(KEY_FUSION_DPI, next) } }
+            projectionDpi.intValue = next
+        }
 
     // 设置页和融合页共享 Activity 的 AppSettings。首次使用时读取，滑动即时通知 Compose。
     private val gridColumns by lazy {
@@ -175,7 +191,7 @@ class AppSettings(context: Context) {
 
     /** 「界面大小」：声明给手机的 DPI 按这个百分比缩小，只认设置页列出的档位，别的值按默认。下次连接生效。 */
     var uiScalePercent: Int
-        get() = prefs.getInt(KEY_UI_SCALE, DisplayPlan.DEFAULT_UI_SCALE).takeIf { it in DisplayPlan.UI_SCALE_CHOICES }
+        get() = (prefs.all[KEY_UI_SCALE] as? Int)?.takeIf { it in DisplayPlan.UI_SCALE_CHOICES }
             ?: DisplayPlan.DEFAULT_UI_SCALE
         set(value) = prefs.edit { putInt(KEY_UI_SCALE, value) }
 

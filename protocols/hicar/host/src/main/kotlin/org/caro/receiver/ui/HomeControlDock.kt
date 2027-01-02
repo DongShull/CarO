@@ -59,6 +59,15 @@ internal fun CockpitControlDock(
     var fullScreenOn by remember(appSettings, isSessionActive) { mutableStateOf(appSettings.fullScreen) }
     var audioOn by remember(audioPrefs, isSessionActive) { mutableStateOf(audioPrefs.enabled) }
     var scalePercent by remember(appSettings, isSessionActive) { mutableStateOf(appSettings.uiScalePercent) }
+    val mirror = appSettings.desktopMode == org.caro.receiver.core.session.DesktopMode.MIRROR
+    var showDpi by remember { mutableStateOf(false) }
+    if (showDpi) {
+        DialogCard(
+            title = "投屏设置",
+            onDismiss = { showDpi = false },
+            buttons = { ActionButton("完成", onClick = { showDpi = false }) },
+        ) { ProjectionDpiSlider(appSettings) }
+    }
     val scaleChoices = DisplayPlan.UI_SCALE_CHOICES
     val onText = stringResource(R.string.home_tile_boot_on)
     val offText = stringResource(R.string.home_tile_boot_off)
@@ -88,10 +97,14 @@ internal fun CockpitControlDock(
         DockTile(
             glyph = Glyphs.AutoLink,
             title = stringResource(R.string.home_tile_scale_title),
-            status = stringResource(R.string.home_tile_scale_value, scalePercent),
+            status = if (mirror) stringResource(R.string.home_tile_scale_value, scalePercent) else "${appSettings.fusionDpi} DPI",
             checked = null,
             accentStatus = true,
         ) {
+            if (!mirror) {
+                showDpi = true
+                return@DockTile
+            }
             val index = scaleChoices.indexOf(scalePercent).coerceAtLeast(0)
             scalePercent = scaleChoices[(index + 1) % scaleChoices.size]
             appSettings.uiScalePercent = scalePercent

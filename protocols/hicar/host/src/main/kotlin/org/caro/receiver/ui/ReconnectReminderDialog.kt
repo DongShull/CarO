@@ -23,8 +23,10 @@ fun pendingSettingsSnapshot(context: Context, settings: AppSettings): Map<Pendin
     return PendingSetting.values().associateWith { key ->
         when (key) {
             PendingSetting.FPS -> settings.fps.toString()
-            PendingSetting.UI_SCALE -> settings.uiScalePercent.toString()
-            PendingSetting.FUSION_DPI -> if (settings.desktopMode == org.caro.receiver.core.session.DesktopMode.FUSION) {
+            PendingSetting.UI_SCALE -> if (settings.desktopMode == org.caro.receiver.core.session.DesktopMode.MIRROR) {
+                settings.uiScalePercent.toString()
+            } else ""
+            PendingSetting.FUSION_DPI -> if (settings.desktopMode != org.caro.receiver.core.session.DesktopMode.MIRROR) {
                 settings.fusionDpi.toString()
             } else ""
             PendingSetting.CLARITY -> ClarityPreferences(context).clarity.key

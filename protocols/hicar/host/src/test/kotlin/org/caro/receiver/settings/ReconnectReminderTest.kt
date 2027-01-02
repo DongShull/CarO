@@ -8,6 +8,18 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ReconnectReminderTest {
+    @Test fun sharedDpiRemindsBothTransportsWithoutExtraItemsOnMirrorSwitch() {
+        val dpi = PendingSetting.FUSION_DPI
+        val scale = PendingSetting.UI_SCALE
+        val before = mapOf(dpi to "170", scale to "")
+        val after = before + (dpi to "180")
+        assertEquals(listOf(dpi), ReconnectReminder.changed(before, after, true, false))
+        assertEquals(listOf(dpi), ReconnectReminder.changed(before, after, false, true))
+        val mirror = mapOf(dpi to "", scale to "85")
+        assertTrue(ReconnectReminder.changed(before, mirror, true, true).isEmpty())
+        assertTrue(ReconnectReminder.changed(mirror, before, true, true).isEmpty())
+    }
+
     @Test fun audioAndWiredMode() {
         val keys = listOf(PendingSetting.AUDIO_ENABLED, PendingSetting.NAV_GAIN, PendingSetting.WIRED_MODE)
         val updated = keys.associateWith { "changed" }
